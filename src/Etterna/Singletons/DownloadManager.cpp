@@ -234,6 +234,12 @@ initBasicCURLHandle()
 	curl_easy_setopt_log_err(curlHandle, CURLOPT_ACCEPT_ENCODING, "");
 	curl_easy_setopt_log_err(curlHandle, CURLOPT_SSL_VERIFYPEER, 1L);
 	curl_easy_setopt_log_err(curlHandle, CURLOPT_SSL_VERIFYHOST, 2L);
+#ifdef _WIN32
+	// Bundled libcurl skips CA bundle auto-detection on Windows; load the OS
+	// root store there without disabling OpenSSL X509_STORE caching elsewhere.
+	curl_easy_setopt_log_err(
+	  curlHandle, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#endif
 	curl_easy_setopt_log_err(curlHandle, CURLOPT_FOLLOWLOCATION, 1L);
 	return curlHandle;
 }
