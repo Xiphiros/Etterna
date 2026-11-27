@@ -22,6 +22,12 @@
 namespace {
 
 constexpr const char* kWhitespace = " \t\r\n\v\f";
+constexpr double kMinTimestampMs = -3.6e6;
+constexpr double kMaxTimestampMs = 8.64e7;
+constexpr double kMinBpm = 0.01;
+constexpr double kMaxBpm = 10000.0;
+constexpr double kMinScroll = 0.01;
+constexpr double kMaxScroll = 10.0;
 
 struct ParsedOsuFile
 {
@@ -221,14 +227,11 @@ TryGetKeymode(const ParsedOsuFile& parsed, int& keymodeOut)
 		return false;
 	}
 	const double rounded = std::round(circleSize);
-	if (std::fabs(circleSize - rounded) > 1e-3) {
+	if (rounded < 3.0 || rounded > 10.0 ||
+		std::fabs(circleSize - rounded) > 1e-3 || parsed.hitObjects.empty()) {
 		return false;
 	}
-	const int keymode = static_cast<int>(rounded);
-	if (keymode < 3 || keymode > 10 || parsed.hitObjects.empty()) {
-		return false;
-	}
-	keymodeOut = keymode;
+	keymodeOut = static_cast<int>(rounded);
 	return true;
 }
 
@@ -289,14 +292,15 @@ ParseHitObjects(const std::vector<std::string>& lines,
 		double ms = 0.0;
 		int typeInt = 0;
 		if (!TryParseDouble(values[0], x) || !TryParseDouble(values[2], ms) ||
-			!TryParseInt(values[3], typeInt) || typeInt < 0) {
+			!TryParseInt(values[3], typeInt) || typeInt < 0 ||
+			ms < kMinTimestampMs || ms > kMaxTimestampMs) {
 			continue;
 		}
 		const auto type = static_cast<unsigned int>(typeInt);
-		const int col = std::clamp(static_cast<int>(std::floor(
-									 x * static_cast<double>(keymode) / 512.0)),
-								   0,
-								   keymode - 1);
+		const double rawCol =
+		  std::floor(x * static_cast<double>(keymode) / 512.0);
+		const int col = static_cast<int>(
+		  std::clamp(rawCol, 0.0, static_cast<double>(keymode - 1)));
 
 		if ((type & 128u) != 0u) {
 			if (values.size() < 6) {
@@ -307,7 +311,8 @@ ParseHitObjects(const std::vector<std::string>& lines,
 								  ? values[5]
 								  : values[5].substr(0, colon);
 			double endMs = 0.0;
-			if (!TryParseDouble(endStr, endMs)) {
+			if (!TryParseDouble(endStr, endMs) || endMs < kMinTimestampMs ||
+				endMs > kMaxTimestampMs) {
 				continue;
 			}
 			holdsOut.push_back({ ms, endMs, col });
@@ -320,9 +325,19 @@ ParseHitObjects(const std::vector<std::string>& lines,
 int
 MsToNoteRow(double ms, const TimingData& timing)
 {
-	const float elapsedSec = static_cast<float>(ms / 1000.0);
+	if (!std::isfinite(ms)) {
+		return 0;
+	}
+	const float elapsedSec = static_cast<float>(
+	  std::clamp(ms, kMinTimestampMs, kMaxTimestampMs) / 1000.0);
 	const float beat = timing.GetBeatFromElapsedTimeNoOffset(elapsedSec);
-	return std::max(0, BeatToNoteRow(beat));
+	if (!std::isfinite(beat) || beat <= 0.0f) {
+		return 0;
+	}
+	const double rawRow =
+	  std::floor(static_cast<double>(beat) * ROWS_PER_BEAT + 0.5);
+	return static_cast<int>(
+	  std::clamp(rawRow, 0.0, static_cast<double>(MAX_NOTE_ROW - 2)));
 }
 
 void
@@ -341,7 +356,8 @@ BuildTimingData(const std::vector<std::string>& timingLines,
 		double timeMs = 0.0;
 		double beatLength = 0.0;
 		if (!TryParseDouble(values[0], timeMs) ||
-			!TryParseDouble(values[1], beatLength)) {
+			!TryParseDouble(values[1], beatLength) ||
+			timeMs < kMinTimestampMs || timeMs > kMaxTimestampMs) {
 			continue;
 		}
 
@@ -357,23 +373,22 @@ BuildTimingData(const std::vector<std::string>& timingLines,
 			if (beatLength <= 0.0) {
 				continue;
 			}
-			const double bpm = 60000.0 / beatLength;
-			const auto bpmFloat = static_cast<float>(bpm);
-			if (!std::isfinite(bpm) || bpm <= 0.0 || !std::isfinite(bpmFloat) ||
-				bpmFloat <= 0.0f) {
+			const double rawBpm = 60000.0 / beatLength;
+			if (std::isnan(rawBpm)) {
 				continue;
 			}
+			const double bpm = std::clamp(rawBpm, kMinBpm, kMaxBpm);
 			points.push_back({ timeMs, bpm, 1.0f, true });
 		} else {
 			if (beatLength >= 0.0) {
 				continue;
 			}
 			const double rawScroll = -100.0 / beatLength;
-			if (!std::isfinite(rawScroll)) {
+			if (std::isnan(rawScroll)) {
 				continue;
 			}
 			const float scroll =
-			  std::clamp(static_cast<float>(rawScroll), 0.01f, 10.0f);
+			  static_cast<float>(std::clamp(rawScroll, kMinScroll, kMaxScroll));
 			points.push_back({ timeMs, 0.0, scroll, false });
 		}
 	}
@@ -454,23 +469,53 @@ PopulateNoteData(Steps& out,
 	newNoteData.SetNumTracks(keymode);
 	const bool useLifts = PREFSMAN != nullptr && PREFSMAN->LiftsOnOsuHolds;
 
+	std::vector<OsuHold> sortedHolds = holds;
+	std::stable_sort(sortedHolds.begin(),
+					 sortedHolds.end(),
+					 [](const OsuHold& a, const OsuHold& b) {
+						 if (a.msStart != b.msStart) {
+							 return a.msStart < b.msStart;
+						 }
+						 return a.msEnd < b.msEnd;
+					 });
+
+	std::vector<std::pair<int, int>> tapRows;
+	tapRows.reserve(taps.size());
 	for (const auto& tap : taps) {
-		const int row = MsToNoteRow(tap.ms, timing);
-		newNoteData.SetTapNote(tap.col, row, TAP_ORIGINAL_TAP);
+		tapRows.emplace_back(tap.col, MsToNoteRow(tap.ms, timing));
 	}
-	for (const auto& hold : holds) {
+
+	std::vector<std::pair<int, int>> liftRows;
+	if (useLifts) {
+		liftRows.reserve(sortedHolds.size());
+	}
+
+	for (const auto& hold : sortedHolds) {
 		const int start = MsToNoteRow(hold.msStart, timing);
 		int end = MsToNoteRow(hold.msEnd, timing);
 		if (end - start > 0 && useLifts) {
 			end -= 1;
 		}
 		if (end <= start) {
-			newNoteData.SetTapNote(hold.col, start, TAP_ORIGINAL_TAP);
+			tapRows.emplace_back(hold.col, start);
 			continue;
 		}
 		newNoteData.AddHoldNote(hold.col, start, end, TAP_ORIGINAL_HOLD_HEAD);
 		if (useLifts) {
-			newNoteData.SetTapNote(hold.col, end + 1, TAP_ORIGINAL_LIFT);
+			liftRows.emplace_back(hold.col, end + 1);
+		}
+	}
+
+	for (const auto& [col, row] : tapRows) {
+		if (!newNoteData.IsHoldHeadOrBodyAtRow(col, row, nullptr)) {
+			newNoteData.SetTapNote(col, row, TAP_ORIGINAL_TAP);
+		}
+	}
+
+	for (const auto& [col, row] : liftRows) {
+		if (newNoteData.GetTapNote(col, row).type == TapNoteType_Empty &&
+			!newNoteData.IsHoldHeadOrBodyAtRow(col, row, nullptr)) {
+			newNoteData.SetTapNote(col, row, TAP_ORIGINAL_LIFT);
 		}
 	}
 
@@ -584,7 +629,10 @@ OsuLoader::LoadNoteDataFromSimfile(const std::string& path, Steps& out)
 		return false;
 	}
 
-	const TimingData* timing = out.GetTimingData();
+	const TimingData* timing =
+	  !out.m_Timing.empty()
+		? &out.m_Timing
+		: (out.m_pSong != nullptr ? out.GetTimingData() : nullptr);
 	TimingData fallbackTiming;
 	if (timing == nullptr || timing->empty()) {
 		BuildTimingData(
