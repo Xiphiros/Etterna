@@ -840,36 +840,44 @@ MusicWheel::BuildWheelItemDatas(
 					SongUtil::SortSongPointerArrayByGenre(arraySongs);
 					break;
 				case SORT_Overall:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(arraySongs,
-																Skill_Overall);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_Overall);
+					bUseSections = false;
 					break;
 				case SORT_Stream:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(arraySongs,
-																Skill_Stream);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_Stream);
+					bUseSections = false;
 					break;
 				case SORT_Jumpstream:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(
-					  arraySongs, Skill_Jumpstream);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_Jumpstream);
+					bUseSections = false;
 					break;
 				case SORT_Handstream:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(
-					  arraySongs, Skill_Handstream);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_Handstream);
+					bUseSections = false;
 					break;
 				case SORT_Stamina:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(arraySongs,
-																Skill_Stamina);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_Stamina);
+					bUseSections = false;
 					break;
 				case SORT_JackSpeed:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(
-					  arraySongs, Skill_JackSpeed);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_JackSpeed);
+					bUseSections = false;
 					break;
 				case SORT_Chordjack:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(
-					  arraySongs, Skill_Chordjack);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_Chordjack);
+					bUseSections = false;
 					break;
 				case SORT_Technical:
-					SongUtil::SortSongPointerArrayByGroupAndMSD(
-					  arraySongs, Skill_Technical);
+					SongUtil::SortSongPointerArrayByMSD(arraySongs,
+														Skill_Technical);
+					bUseSections = false;
 					break;
 				case SORT_LENGTH:
 					SongUtil::SortSongPointerArrayByLength(arraySongs);
@@ -967,33 +975,37 @@ MusicWheel::BuildWheelItemDatas(
 						  SongUtil::GetSectionNameFromSongAndSort(pSong, so);
 
 						if (sThisSection != sLastSection) {
-							auto iSectionCount = 0;
-							// Count songs in this section
-							unsigned j;
-							for (j = i; j < arraySongs.size(); j++) {
-								if (SongUtil::GetSectionNameFromSongAndSort(
-									  arraySongs[j], so) != sThisSection) {
-									break;
+							if (!sThisSection.empty()) {
+								auto iSectionCount = 0;
+								// Count songs in this section
+								unsigned j;
+								for (j = i; j < arraySongs.size(); j++) {
+									if (SongUtil::GetSectionNameFromSongAndSort(
+										  arraySongs[j], so) != sThisSection) {
+										break;
+									}
 								}
-							}
-							iSectionCount = j - i;
+								iSectionCount = j - i;
 
-							// new section, make a section item
-							// todo: preferred sort section color handling? -aj
-							auto colorSection =
-							  (so == SORT_GROUP)
-								? SONGMAN->GetSongGroupColor(
-									pSong->m_sGroupName)
-								: SECTION_COLORS.GetValue(iSectionColorIndex);
-							iSectionColorIndex =
-							  (iSectionColorIndex + 1) % NUM_SECTION_COLORS;
-							arrayWheelItemDatas.emplace_back(
-							  std::make_unique<MusicWheelItemData>(
-								WheelItemDataType_Section,
-								nullptr,
-								sThisSection,
-								colorSection,
-								iSectionCount));
+								// new section, make a section item
+								// todo: preferred sort section color handling?
+								// -aj
+								auto colorSection =
+								  (so == SORT_GROUP)
+									? SONGMAN->GetSongGroupColor(
+										pSong->m_sGroupName)
+									: SECTION_COLORS.GetValue(
+										iSectionColorIndex);
+								iSectionColorIndex =
+								  (iSectionColorIndex + 1) % NUM_SECTION_COLORS;
+								arrayWheelItemDatas.emplace_back(
+								  std::make_unique<MusicWheelItemData>(
+									WheelItemDataType_Section,
+									nullptr,
+									sThisSection,
+									colorSection,
+									iSectionCount));
+							}
 							sLastSection = sThisSection;
 						}
 					}
