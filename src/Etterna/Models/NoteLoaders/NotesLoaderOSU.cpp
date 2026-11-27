@@ -1,371 +1,554 @@
 #include "Etterna/Globals/global.h"
-#include "Etterna/Models/NoteData/NoteData.h"
 #include "NotesLoaderOSU.h"
-#include "RageUtil/File/RageFileManager.h"
-#include "RageUtil/File/RageFile.h"
-#include "RageUtil/Utils/RageUtil_CharConversions.h"
+#include "Etterna/Models/NoteData/NoteData.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Singletons/PrefsManager.h"
+#include "RageUtil/File/RageFile.h"
+#include "RageUtil/File/RageFileManager.h"
+#include "RageUtil/Utils/RageUtil_CharConversions.h"
 
-#include <cmath>
-#include <limits>
-#include <string>
-#include <map>
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr const char* kWhitespace = " \t\r\n\v\f";
+
+struct ParsedOsuFile
+{
+	std::map<std::string, std::string> general;
+	std::map<std::string, std::string> metadata;
+	std::map<std::string, std::string> difficulty;
+	std::vector<std::string> events;
+	std::vector<std::string> timingPoints;
+	std::vector<std::string> hitObjects;
+};
+
+struct OsuTimingPoint
+{
+	double timeMs;
+	double bpm;
+	float scrollRatio;
+	bool isUninherited;
+};
+
+struct OsuTap
+{
+	double ms;
+	int col;
+};
+
+struct OsuHold
+{
+	double msStart;
+	double msEnd;
+	int col;
+};
+
+std::string
+TrimCopy(const std::string& input)
+{
+	const auto first = input.find_first_not_of(kWhitespace);
+	if (first == std::string::npos) {
+		return {};
+	}
+	const auto last = input.find_last_not_of(kWhitespace);
+	return input.substr(first, last - first + 1);
+}
 
 std::vector<std::string>
-split(std::string str, const std::string& token)
+SplitCsv(const std::string& line)
 {
 	std::vector<std::string> result;
-	while (!str.empty()) {
-		auto index = str.find(token);
-		if (index != std::string::npos) {
-			result.push_back(str.substr(0, index));
-			str = str.substr(index + token.size());
-			if (str.empty())
-				result.push_back(str);
-		} else {
-			result.push_back(str);
-			str = "";
+	size_t start = 0;
+	while (true) {
+		const auto comma = line.find(',', start);
+		if (comma == std::string::npos) {
+			result.emplace_back(line.substr(start));
+			break;
 		}
+		result.emplace_back(line.substr(start, comma - start));
+		start = comma + 1;
 	}
 	return result;
 }
 
-std::map<std::string, std::map<std::string, std::string>>
-OsuLoader::ParseFileString(const std::string& fileContents)
+bool
+TryParseInt(const std::string& input, int& out)
 {
-	std::vector<std::string> sections;
-	std::vector<std::vector<std::string>> contents;
-
-	SeparateTagsAndContents(fileContents, sections, contents);
-
-	std::map<std::string, std::map<std::string, std::string>> parsedData;
-	bool colurz = (sections.size() == 8 &&
-				   std::count(sections.begin(), sections.end(), "Colours"));
-	if (sections.size() == 7 || colurz) {
-		for (int i = 0; i < (int)sections.size(); ++i) {
-			for (auto& content : contents[i]) {
-				auto& str = content;
-				int pos = str.find_first_of(':');
-				std::string value = str.substr(pos + 1);
-				std::string tag = str.substr(0, pos);
-				parsedData[sections[i]][tag] = value;
-			}
-		}
+	const auto trimmed = TrimCopy(input);
+	if (trimmed.empty()) {
+		return false;
 	}
-	return parsedData;
-}
-
-void
-OsuLoader::SeparateTagsAndContents(
-  std::string fileContents,
-  std::vector<std::string>& tagsOut,
-  std::vector<std::vector<std::string>>& contentsOut)
-{
-	char lastByte = '\0';
-	bool isComment = false;
-	bool isTag = false;
-	bool isContent = false;
-	std::string tag;
-	std::string content;
-
-	int tagIndex = 0;
-
-	for (int i = 0; i < static_cast<int>(fileContents.length()); ++i) {
-		char currentByte = fileContents[i];
-
-		if (isComment || currentByte == '\r') // ignore carriage return
-		{
-			if (currentByte == '\n') {
-				isComment = false;
-			}
-		} else if (currentByte == '/') {
-			if (lastByte == '/') {
-				isComment = true;
-			}
-		} else if (isTag) {
-			if (currentByte == ']') {
-				++tagIndex;
-				tagsOut.emplace_back(tag);
-				isTag = false;
-				content = "";
-				contentsOut.emplace_back(std::vector<std::string>());
-				isContent = true;
-			} else {
-				tag = tag + currentByte;
-			}
-		} else if (isContent) {
-			if ((currentByte == '[' && lastByte == '\n') ||
-				i == static_cast<int>(fileContents.length()) - 1) {
-				if (!content.empty()) // we don't want empty values on our
-									  // content vectors
-					contentsOut.back().emplace_back(content);
-				content = "";
-				isContent = false;
-				tag = "";
-				isTag = true;
-			} else if (currentByte == '\n') {
-				if (!content.empty()) // we don't want empty values on our
-									  // content vectors
-					contentsOut.back().emplace_back(content);
-				content = "";
-			} else {
-				content = content + currentByte;
-			}
-		} else if (currentByte == '[') {
-			tag = "";
-			isTag = true;
-		}
-		lastByte = currentByte;
+	errno = 0;
+	char* end = nullptr;
+	const long value = std::strtol(trimmed.c_str(), &end, 10);
+	if (end == trimmed.c_str() || *end != '\0' || errno == ERANGE ||
+		value < INT_MIN || value > INT_MAX) {
+		return false;
 	}
-}
-
-void
-OsuLoader::SetMetadata(
-  std::map<std::string, std::map<std::string, std::string>> parsedData,
-  Song& out)
-{
-	// set metadata values
-	auto& metadata = parsedData["Metadata"];
-	out.m_sSongFileName = metadata["Title"];
-	out.m_sMainTitle = metadata["Title"];
-	out.m_sSubTitle = metadata["Version"];
-	out.m_sArtist = metadata["Artist"];
-	out.m_sGenre = "";
-
-	ConvertString(out.m_sMainTitle, "utf-8,english");
-	ConvertString(out.m_sSubTitle, "utf-8,english");
-
-	out.m_sMusicFile = parsedData["General"]["AudioFilename"];
-	// out.m_sBackgroundFile = "";
-	// out.m_sCDTitleFile = "";
-}
-
-void
-OsuLoader::SetTimingData(
-  std::map<std::string, std::map<std::string, std::string>> parsedData,
-  Song& out)
-{
-	std::vector<std::pair<int, float>> tp;
-
-	for (auto& it : parsedData["TimingPoints"]) {
-		auto line = it.first;
-		auto values = split(line, ",");
-
-		tp.emplace_back(
-		  std::pair<int, float>(stoi(values[0]), stod(values[1])));
-	}
-	sort(tp.begin(),
-		 tp.end(),
-		 [](std::pair<int, float> a, std::pair<int, float> b) {
-			 return a.first < b.first;
-		 });
-
-	std::vector<std::pair<int, float>> bpms;
-	float lastpositivebpm = 0;
-	int offset = 0;
-	int lastoffset = -9999;
-	for (auto x : tp) {
-		float bpm = 0.f;
-		offset = std::max(0, x.first);
-		if (x.second > 0) {
-			bpm = 60000 / x.second;
-			lastpositivebpm = bpm;
-		} else // inherited timing points; these might be able to be ignored
-		{
-			bpm = lastpositivebpm * std::abs(x.second / 100);
-		}
-		if (offset == lastoffset) {
-			bpms[bpms.size() - 1] = std::pair<int, float>(
-			  offset, bpm); // this because of dumb stuff like
-							// in 4k Luminal dan (not robust,
-							// but works for most files)
-		} else {
-			bpms.emplace_back(std::pair<int, float>(offset, bpm));
-		}
-		lastoffset = offset;
-	}
-	if (!bpms.empty()) {
-		out.m_SongTiming.AddSegment(
-		  BPMSegment(0, bpms[0].second)); // set bpm at beat 0 (osu files don't
-										  // make this required)
-	} else {
-		out.m_SongTiming.AddSegment(BPMSegment(0, 120)); // set bpm to 120 if
-														 // there are no
-														 // specified bpms in
-														 // the file (there
-														 // should be)
-	}
-	for (auto& bpm : bpms) {
-		int row = MsToNoteRow(bpm.first, &out);
-		if (row != 0) {
-			out.m_SongTiming.AddSegment(BPMSegment(row, bpm.second));
-		}
-	}
-
-	out.m_DisplayBPMType = DISPLAY_BPM_ACTUAL;
-
-	auto general = parsedData["General"];
-	out.m_fMusicSampleStartSeconds = stof(general["PreviewTime"]) / 1000.0f;
-	out.m_fMusicSampleLengthSeconds = std::numeric_limits<float>::max();
-	// let Song::TidyUpData() does its job
+	out = static_cast<int>(value);
+	return true;
 }
 
 bool
-OsuLoader::LoadChartData(
-  Song* song,
-  Steps* chart,
-  std::map<std::string, std::map<std::string, std::string>> parsedData)
+TryParseDouble(const std::string& input, double& out)
 {
-	if (stoi(parsedData["General"]["Mode"]) != 3 ||
-		parsedData.find("HitObjects") ==
-		  parsedData.end()) // if the mode isn't mania or notedata is empty
-	{
+	const auto trimmed = TrimCopy(input);
+	if (trimmed.empty()) {
 		return false;
 	}
-
-	switch (stoi(parsedData["Difficulty"]["CircleSize"])) {
-		case (3): {
-			chart->m_StepsType = StepsType_dance_threepanel;
-			break;
-		}
-		case (4): {
-			chart->m_StepsType = StepsType_dance_single;
-			break;
-		}
-		case (5): {
-			chart->m_StepsType = StepsType_pump_single;
-			break;
-		}
-		case (6): {
-			chart->m_StepsType = StepsType_dance_solo;
-			break;
-		}
-		case (7): {
-			chart->m_StepsType = StepsType_kb7_single;
-			break;
-		}
-		case (8): {
-			chart->m_StepsType = StepsType_dance_double;
-			break;
-		}
-		case (9): {
-			chart->m_StepsType = StepsType_popn_nine;
-			break;
-		}
-		case (10): {
-			chart->m_StepsType = StepsType_pump_double;
-			break;
-		}
-		default:
-			chart->m_StepsType = StepsType_Invalid;
-			return false;
+	errno = 0;
+	char* end = nullptr;
+	const double value = std::strtod(trimmed.c_str(), &end);
+	if (end == trimmed.c_str() || *end != '\0' || errno == ERANGE ||
+		!std::isfinite(value)) {
+		return false;
 	}
-
-	chart->SetMeter(static_cast<int>(song->GetAllSteps().size()));
-
-	chart->SetDifficulty(static_cast<Difficulty>(
-	  std::min(song->GetAllSteps().size(), static_cast<size_t>(Difficulty_Edit))));
-
-	chart->TidyUpData();
-
-	chart->SetSavedToDisk(true);
-
+	out = value;
 	return true;
 }
+
+std::string
+GetField(const std::map<std::string, std::string>& section,
+		 const std::string& key)
+{
+	const auto it = section.find(key);
+	return it != section.end() ? it->second : std::string();
+}
+
+ParsedOsuFile
+ParseOsuFile(const std::string& rawContents)
+{
+	ParsedOsuFile parsed;
+	size_t pos = 0;
+	if (rawContents.size() >= 3 &&
+		static_cast<unsigned char>(rawContents[0]) == 0xEF &&
+		static_cast<unsigned char>(rawContents[1]) == 0xBB &&
+		static_cast<unsigned char>(rawContents[2]) == 0xBF) {
+		pos = 3;
+	}
+
+	std::string currentSection;
+	while (pos <= rawContents.size()) {
+		const auto nl = rawContents.find('\n', pos);
+		const size_t end = (nl == std::string::npos) ? rawContents.size() : nl;
+		std::string line = TrimCopy(rawContents.substr(pos, end - pos));
+		pos = (nl == std::string::npos) ? rawContents.size() + 1 : nl + 1;
+
+		if (line.empty() ||
+			(line.size() >= 2 && line[0] == '/' && line[1] == '/')) {
+			continue;
+		}
+		if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
+			currentSection = TrimCopy(line.substr(1, line.size() - 2));
+			continue;
+		}
+
+		if (currentSection == "General" || currentSection == "Metadata" ||
+			currentSection == "Difficulty") {
+			const auto colon = line.find(':');
+			if (colon == std::string::npos) {
+				continue;
+			}
+			const auto key = TrimCopy(line.substr(0, colon));
+			const auto value = TrimCopy(line.substr(colon + 1));
+			if (key.empty()) {
+				continue;
+			}
+			if (currentSection == "General") {
+				parsed.general[key] = value;
+			} else if (currentSection == "Metadata") {
+				parsed.metadata[key] = value;
+			} else {
+				parsed.difficulty[key] = value;
+			}
+		} else if (currentSection == "Events") {
+			parsed.events.emplace_back(std::move(line));
+		} else if (currentSection == "TimingPoints") {
+			parsed.timingPoints.emplace_back(std::move(line));
+		} else if (currentSection == "HitObjects") {
+			parsed.hitObjects.emplace_back(std::move(line));
+		}
+	}
+	return parsed;
+}
+
+StepsType
+KeymodeToStepsType(int keymode)
+{
+	switch (keymode) {
+		case 3:
+			return StepsType_dance_threepanel;
+		case 4:
+			return StepsType_dance_single;
+		case 5:
+			return StepsType_pump_single;
+		case 6:
+			return StepsType_dance_solo;
+		case 7:
+			return StepsType_kb7_single;
+		case 8:
+			return StepsType_dance_double;
+		case 9:
+			return StepsType_popn_nine;
+		case 10:
+			return StepsType_pump_double;
+		default:
+			return StepsType_Invalid;
+	}
+}
+
+bool
+TryGetKeymode(const ParsedOsuFile& parsed, int& keymodeOut)
+{
+	int mode = -1;
+	if (!TryParseInt(GetField(parsed.general, "Mode"), mode) || mode != 3) {
+		return false;
+	}
+	double circleSize = 0.0;
+	if (!TryParseDouble(GetField(parsed.difficulty, "CircleSize"),
+						circleSize)) {
+		return false;
+	}
+	const double rounded = std::round(circleSize);
+	if (std::fabs(circleSize - rounded) > 1e-3) {
+		return false;
+	}
+	const int keymode = static_cast<int>(rounded);
+	if (keymode < 3 || keymode > 10 || parsed.hitObjects.empty()) {
+		return false;
+	}
+	keymodeOut = keymode;
+	return true;
+}
+
+std::string
+ParseBackgroundEvent(const std::vector<std::string>& events)
+{
+	for (const auto& line : events) {
+		const auto firstComma = line.find(',');
+		if (firstComma == std::string::npos) {
+			continue;
+		}
+		if (TrimCopy(line.substr(0, firstComma)) != "0") {
+			continue;
+		}
+		const auto secondComma = line.find(',', firstComma + 1);
+		if (secondComma == std::string::npos) {
+			continue;
+		}
+		const auto restStart =
+		  line.find_first_not_of(kWhitespace, secondComma + 1);
+		if (restStart == std::string::npos) {
+			continue;
+		}
+		std::string filename;
+		if (line[restStart] == '"') {
+			const auto closeQuote = line.find('"', restStart + 1);
+			if (closeQuote == std::string::npos) {
+				continue;
+			}
+			filename =
+			  TrimCopy(line.substr(restStart + 1, closeQuote - restStart - 1));
+		} else {
+			const auto nextComma = line.find(',', restStart);
+			filename =
+			  TrimCopy(nextComma == std::string::npos
+						 ? line.substr(restStart)
+						 : line.substr(restStart, nextComma - restStart));
+		}
+		if (!filename.empty()) {
+			return filename;
+		}
+	}
+	return {};
+}
+
+void
+ParseHitObjects(const std::vector<std::string>& lines,
+				int keymode,
+				std::vector<OsuTap>& tapsOut,
+				std::vector<OsuHold>& holdsOut)
+{
+	for (const auto& line : lines) {
+		const auto values = SplitCsv(line);
+		if (values.size() < 4) {
+			continue;
+		}
+		double x = 0.0;
+		double ms = 0.0;
+		int typeInt = 0;
+		if (!TryParseDouble(values[0], x) || !TryParseDouble(values[2], ms) ||
+			!TryParseInt(values[3], typeInt) || typeInt < 0) {
+			continue;
+		}
+		const auto type = static_cast<unsigned int>(typeInt);
+		const int col = std::clamp(static_cast<int>(std::floor(
+									 x * static_cast<double>(keymode) / 512.0)),
+								   0,
+								   keymode - 1);
+
+		if ((type & 128u) != 0u) {
+			if (values.size() < 6) {
+				continue;
+			}
+			const auto colon = values[5].find(':');
+			const auto endStr = (colon == std::string::npos)
+								  ? values[5]
+								  : values[5].substr(0, colon);
+			double endMs = 0.0;
+			if (!TryParseDouble(endStr, endMs)) {
+				continue;
+			}
+			holdsOut.push_back({ ms, endMs, col });
+		} else if ((type & 1u) != 0u) {
+			tapsOut.push_back({ ms, col });
+		}
+	}
+}
+
+int
+MsToNoteRow(double ms, const TimingData& timing)
+{
+	const float elapsedSec = static_cast<float>(ms / 1000.0);
+	const float beat = timing.GetBeatFromElapsedTimeNoOffset(elapsedSec);
+	return std::max(0, BeatToNoteRow(beat));
+}
+
+void
+BuildTimingData(const std::vector<std::string>& timingLines,
+				double earliestNoteMs,
+				TimingData& timingOut)
+{
+	std::vector<OsuTimingPoint> points;
+	points.reserve(timingLines.size());
+
+	for (const auto& line : timingLines) {
+		const auto values = SplitCsv(line);
+		if (values.size() < 2) {
+			continue;
+		}
+		double timeMs = 0.0;
+		double beatLength = 0.0;
+		if (!TryParseDouble(values[0], timeMs) ||
+			!TryParseDouble(values[1], beatLength)) {
+			continue;
+		}
+
+		bool isUninherited = beatLength > 0.0;
+		if (values.size() >= 7) {
+			int uninherited = 0;
+			if (TryParseInt(values[6], uninherited)) {
+				isUninherited = (uninherited != 0);
+			}
+		}
+
+		if (isUninherited) {
+			if (beatLength <= 0.0) {
+				continue;
+			}
+			const double bpm = 60000.0 / beatLength;
+			const auto bpmFloat = static_cast<float>(bpm);
+			if (!std::isfinite(bpm) || bpm <= 0.0 || !std::isfinite(bpmFloat) ||
+				bpmFloat <= 0.0f) {
+				continue;
+			}
+			points.push_back({ timeMs, bpm, 1.0f, true });
+		} else {
+			if (beatLength >= 0.0) {
+				continue;
+			}
+			const double rawScroll = -100.0 / beatLength;
+			if (!std::isfinite(rawScroll)) {
+				continue;
+			}
+			const float scroll =
+			  std::clamp(static_cast<float>(rawScroll), 0.01f, 10.0f);
+			points.push_back({ timeMs, 0.0, scroll, false });
+		}
+	}
+
+	std::stable_sort(points.begin(),
+					 points.end(),
+					 [](const OsuTimingPoint& a, const OsuTimingPoint& b) {
+						 if (a.timeMs != b.timeMs) {
+							 return a.timeMs < b.timeMs;
+						 }
+						 return a.isUninherited && !b.isUninherited;
+					 });
+
+	double tFirstRed = 0.0;
+	double bpm0 = 120.0;
+	for (const auto& tp : points) {
+		if (tp.isUninherited) {
+			tFirstRed = tp.timeMs;
+			bpm0 = tp.bpm;
+			break;
+		}
+	}
+
+	double tMin = std::min(tFirstRed, earliestNoteMs);
+	for (const auto& tp : points) {
+		tMin = std::min(tMin, tp.timeMs);
+	}
+
+	double t0 = tFirstRed;
+	if (tMin < tFirstRed) {
+		const double beatLen0 = 60000.0 / bpm0;
+		const double beatsBefore = std::ceil((tFirstRed - tMin) / beatLen0);
+		t0 = tFirstRed - beatsBefore * beatLen0;
+	}
+
+	timingOut.Clear();
+	timingOut.m_fBeat0OffsetInSeconds = static_cast<float>(-t0 / 1000.0);
+	timingOut.AddSegment(BPMSegment(0, static_cast<float>(bpm0)));
+
+	for (const auto& tp : points) {
+		if (!tp.isUninherited) {
+			continue;
+		}
+		const int row = MsToNoteRow(tp.timeMs, timingOut);
+		timingOut.AddSegment(BPMSegment(row, static_cast<float>(tp.bpm)));
+	}
+
+	timingOut.AddSegment(ScrollSegment(0, 1.0f));
+	for (const auto& tp : points) {
+		const int row = MsToNoteRow(tp.timeMs, timingOut);
+		timingOut.AddSegment(
+		  ScrollSegment(row, tp.isUninherited ? 1.0f : tp.scrollRatio));
+	}
+}
+
+double
+FindEarliestNoteMs(const std::vector<OsuTap>& taps,
+				   const std::vector<OsuHold>& holds)
+{
+	double earliest = std::numeric_limits<double>::infinity();
+	for (const auto& tap : taps) {
+		earliest = std::min(earliest, tap.ms);
+	}
+	for (const auto& hold : holds) {
+		earliest = std::min(earliest, hold.msStart);
+	}
+	return std::isfinite(earliest) ? earliest : 0.0;
+}
+
+void
+PopulateNoteData(Steps& out,
+				 int keymode,
+				 const TimingData& timing,
+				 const std::vector<OsuTap>& taps,
+				 const std::vector<OsuHold>& holds)
+{
+	NoteData newNoteData;
+	newNoteData.SetNumTracks(keymode);
+	const bool useLifts = PREFSMAN != nullptr && PREFSMAN->LiftsOnOsuHolds;
+
+	for (const auto& tap : taps) {
+		const int row = MsToNoteRow(tap.ms, timing);
+		newNoteData.SetTapNote(tap.col, row, TAP_ORIGINAL_TAP);
+	}
+	for (const auto& hold : holds) {
+		const int start = MsToNoteRow(hold.msStart, timing);
+		int end = MsToNoteRow(hold.msEnd, timing);
+		if (end - start > 0 && useLifts) {
+			end -= 1;
+		}
+		if (end <= start) {
+			newNoteData.SetTapNote(hold.col, start, TAP_ORIGINAL_TAP);
+			continue;
+		}
+		newNoteData.AddHoldNote(hold.col, start, end, TAP_ORIGINAL_HOLD_HEAD);
+		if (useLifts) {
+			newNoteData.SetTapNote(hold.col, end + 1, TAP_ORIGINAL_LIFT);
+		}
+	}
+
+	out.SetNoteData(newNoteData);
+}
+
+void
+SetSongMetadata(const ParsedOsuFile& parsed,
+				const std::string& songFilePath,
+				Song& out)
+{
+	const auto title = GetField(parsed.metadata, "Title");
+	const auto titleUnicode = GetField(parsed.metadata, "TitleUnicode");
+	const auto artist = GetField(parsed.metadata, "Artist");
+	const auto artistUnicode = GetField(parsed.metadata, "ArtistUnicode");
+	const auto creator = GetField(parsed.metadata, "Creator");
+
+	out.m_sMainTitle = !titleUnicode.empty() ? titleUnicode : title;
+	out.m_sMainTitleTranslit = title;
+	out.m_sSubTitle.clear();
+	out.m_sSubTitleTranslit.clear();
+	out.m_sArtist = !artistUnicode.empty() ? artistUnicode : artist;
+	out.m_sArtistTranslit = artist;
+	out.m_sCredit = creator;
+	out.m_sGenre.clear();
+
+	ConvertString(out.m_sMainTitle, "utf-8,english");
+	ConvertString(out.m_sMainTitleTranslit, "utf-8,english");
+	ConvertString(out.m_sArtist, "utf-8,english");
+	ConvertString(out.m_sArtistTranslit, "utf-8,english");
+	ConvertString(out.m_sCredit, "utf-8,english");
+
+	out.m_sMusicFile = GetField(parsed.general, "AudioFilename");
+	out.m_sBackgroundFile = ParseBackgroundEvent(parsed.events);
+	out.m_sSongFileName = songFilePath;
+	out.m_DisplayBPMType = DISPLAY_BPM_ACTUAL;
+
+	double previewMs = -1.0;
+	if (TryParseDouble(GetField(parsed.general, "PreviewTime"), previewMs) &&
+		previewMs >= 0.0) {
+		out.m_fMusicSampleStartSeconds = static_cast<float>(previewMs / 1000.0);
+	} else {
+		out.m_fMusicSampleStartSeconds = -1.0f;
+	}
+}
+
+std::string
+MakeUniqueChartName(const std::string& preferred,
+					const std::string& fallback,
+					std::set<std::string>& used)
+{
+	std::string base = !preferred.empty() ? preferred : fallback;
+	if (used.insert(base).second) {
+		return base;
+	}
+	if (!fallback.empty() && fallback != base) {
+		const std::string withFallback = base + " (" + fallback + ")";
+		if (used.insert(withFallback).second) {
+			return withFallback;
+		}
+	}
+	for (int suffix = 2; suffix < 10000; ++suffix) {
+		const std::string candidate =
+		  base + " (" + std::to_string(suffix) + ")";
+		if (used.insert(candidate).second) {
+			return candidate;
+		}
+	}
+	return base;
+}
+
+} // namespace
 
 void
 OsuLoader::GetApplicableFiles(const std::string& sPath,
 							  std::vector<std::string>& out)
 {
 	FILEMAN->GetDirListing(sPath + std::string("*.osu"), out, ONLY_FILE);
-}
-
-int
-OsuLoader::MsToNoteRow(int ms, Song* song)
-{
-	float tempOffset = song->m_SongTiming.m_fBeat0OffsetInSeconds;
-	song->m_SongTiming.m_fBeat0OffsetInSeconds = 0;
-
-	int row = static_cast<int>(std::round(std::abs(
-	  song->m_SongTiming.GetBeatFromElapsedTimeNoOffset(static_cast<float>(ms) / 1000.f) * 48)));
-
-	song->m_SongTiming.m_fBeat0OffsetInSeconds = tempOffset;
-
-	return row;
-	// wow
-	// this is fucking hideous
-	// but it works
-}
-
-void
-OsuLoader::LoadNoteDataFromParsedData(
-  Steps* out,
-  std::map<std::string, std::map<std::string, std::string>> parsedData)
-{
-	const auto keymode = stoi(parsedData["Difficulty"]["CircleSize"]);
-	auto lane = [&keymode](int lane) { return lane / (512 / keymode); };
-
-	NoteData newNoteData;
-	newNoteData.SetNumTracks(keymode);
-
-	std::vector<OsuNote> taps;
-	std::vector<OsuHold> holds;
-	bool useLifts = PREFSMAN->LiftsOnOsuHolds;
-	for (auto& it : parsedData["HitObjects"]) {
-		auto line = it.first;
-		auto values = split(line, ",");
-		unsigned int type = stoi(values[3]);
-		if (type == 128)
-			holds.emplace_back(
-			  OsuHold(stoi(values[2]), stoi(values[5]), stoi(values[0])));
-		else if ((type & 1u) == 1)
-			taps.emplace_back(OsuNote(stoi(values[2]), stoi(values[0])));
-	}
-
-	sort(taps.begin(), taps.end(), [](OsuNote a, OsuNote b) {
-		return a.ms < b.ms;
-	});
-	sort(holds.begin(), holds.end(), [](OsuHold a, OsuHold b) {
-		return a.msStart < b.msStart;
-	});
-
-	int firstTap = 0;
-	if (!taps.empty() && !holds.empty()) {
-		firstTap = std::min(taps[0].ms, holds[0].msStart);
-	} else if (!taps.empty()) {
-		firstTap = taps[0].ms;
-	} else {
-		firstTap = holds[0].msStart;
-	}
-
-	for (auto& tap : taps) {
-		newNoteData.SetTapNote(lane(tap.lane),
-							   MsToNoteRow(tap.ms - firstTap, out->m_pSong),
-							   TAP_ORIGINAL_TAP);
-	}
-	for (auto& hold : holds) {
-		int start = MsToNoteRow(hold.msStart - firstTap, out->m_pSong);
-		int end = MsToNoteRow(hold.msEnd - firstTap, out->m_pSong);
-		if (end - start > 0 && useLifts) {
-			end = end - 1;
-		}
-		if (end <= start) {
-			// if the hold is a 0 or negative length hold, it is a tap
-			newNoteData.SetTapNote(lane(hold.lane), start, TAP_ORIGINAL_TAP);
-			continue;
-		}
-		newNoteData.AddHoldNote(
-		  lane(hold.lane), start, end, TAP_ORIGINAL_HOLD_HEAD);
-		if (useLifts)
-			newNoteData.SetTapNote(lane(hold.lane), end + 1, TAP_ORIGINAL_LIFT);
-	}
-
-	out->m_pSong->m_SongTiming.m_fBeat0OffsetInSeconds = -firstTap / 1000.0f;
-
-	out->SetNoteData(newNoteData);
 }
 
 bool
@@ -376,59 +559,124 @@ OsuLoader::LoadNoteDataFromSimfile(const std::string& path, Steps& out)
 		return false;
 	}
 
-	std::string fileRStr;
-	fileRStr.reserve(f.GetFileSize());
-	f.Read(fileRStr, -1);
+	std::string fileContents;
+	if (f.GetFileSize() > 0) {
+		fileContents.reserve(static_cast<size_t>(f.GetFileSize()));
+	}
+	if (f.Read(fileContents, -1) < 0) {
+		return false;
+	}
 
-	std::string fileStr = fileRStr;
-	auto parsedData = ParseFileString(fileStr);
-	LoadNoteDataFromParsedData(&out, parsedData);
+	const auto parsed = ParseOsuFile(fileContents);
+	int keymode = 0;
+	if (!TryGetKeymode(parsed, keymode)) {
+		return false;
+	}
+	if (out.m_StepsType != StepsType_Invalid &&
+		KeymodeToStepsType(keymode) != out.m_StepsType) {
+		return false;
+	}
 
+	std::vector<OsuTap> taps;
+	std::vector<OsuHold> holds;
+	ParseHitObjects(parsed.hitObjects, keymode, taps, holds);
+	if (taps.empty() && holds.empty()) {
+		return false;
+	}
+
+	const TimingData* timing = out.GetTimingData();
+	TimingData fallbackTiming;
+	if (timing == nullptr || timing->empty()) {
+		BuildTimingData(
+		  parsed.timingPoints, FindEarliestNoteMs(taps, holds), fallbackTiming);
+		timing = &fallbackTiming;
+	}
+
+	PopulateNoteData(out, keymode, *timing, taps, holds);
 	return !out.IsNoteDataEmpty();
 }
 
 bool
-OsuLoader::LoadFromDir(const std::string& sPath_, Song& out)
+OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 {
 	std::vector<std::string> aFileNames;
-	GetApplicableFiles(sPath_, aFileNames);
+	GetApplicableFiles(sPath, aFileNames);
+	std::sort(aFileNames.begin(), aFileNames.end());
 
-	RageFile f;
-	std::map<std::string, std::map<std::string, std::string>> parsedData;
+	bool hasValidChart = false;
+	std::map<StepsType, std::set<std::string>> usedChartNames;
 
-	for (auto& filename : aFileNames) {
-		auto p = sPath_ + filename;
-
-		if (!f.Open(p)) {
+	for (const auto& filename : aFileNames) {
+		const auto fullPath = sPath + filename;
+		RageFile f;
+		if (!f.Open(fullPath)) {
 			continue;
 		}
 		std::string fileContents;
-		f.Read(fileContents, -1);
-		parsedData = ParseFileString(fileContents);
-		if (parsedData.empty()) {
+		if (f.GetFileSize() > 0) {
+			fileContents.reserve(static_cast<size_t>(f.GetFileSize()));
+		}
+		if (f.Read(fileContents, -1) < 0) {
 			continue;
 		}
-		if (out.m_SongTiming.empty()) {
-			SetMetadata(parsedData, out);
-			SetTimingData(parsedData, out);
+
+		const auto parsed = ParseOsuFile(fileContents);
+		int keymode = 0;
+		if (!TryGetKeymode(parsed, keymode)) {
+			continue;
 		}
+		const StepsType stepsType = KeymodeToStepsType(keymode);
+		if (stepsType == StepsType_Invalid) {
+			continue;
+		}
+
+		std::vector<OsuTap> taps;
+		std::vector<OsuHold> holds;
+		ParseHitObjects(parsed.hitObjects, keymode, taps, holds);
+		if (taps.empty() && holds.empty()) {
+			continue;
+		}
+
 		auto* chart = out.CreateSteps();
-		chart->SetFilename(p);
-		if (!LoadChartData(&out, chart, parsedData)) {
+		chart->SetFilename(fullPath);
+		chart->m_StepsType = stepsType;
+		BuildTimingData(parsed.timingPoints,
+						FindEarliestNoteMs(taps, holds),
+						chart->m_Timing);
+		chart->m_Timing.m_sFile = fullPath;
+
+		auto version = GetField(parsed.metadata, "Version");
+		auto creator = GetField(parsed.metadata, "Creator");
+		ConvertString(version, "utf-8,english");
+		ConvertString(creator, "utf-8,english");
+
+		const size_t typeCount = out.GetStepsByStepsType(stepsType).size();
+		const auto diff = static_cast<Difficulty>(
+		  std::min(typeCount, static_cast<size_t>(Difficulty_Edit)));
+		chart->SetDifficultyAndDescription(diff, version);
+		chart->SetChartName(
+		  MakeUniqueChartName(version, filename, usedChartNames[stepsType]));
+		chart->SetCredit(creator);
+		chart->SetMeter(static_cast<int>(typeCount) + 1);
+		chart->TidyUpData();
+		chart->SetSavedToDisk(true);
+
+		PopulateNoteData(*chart, keymode, *chart->GetTimingData(), taps, holds);
+		if (chart->IsNoteDataEmpty()) {
 			SAFE_DELETE(chart);
 			continue;
 		}
 
-		LoadNoteDataFromParsedData(chart, parsedData);
+		if (!hasValidChart) {
+			SetSongMetadata(parsed, fullPath, out);
+			out.m_SongTiming = chart->m_Timing;
+			hasValidChart = true;
+		} else if (out.m_sBackgroundFile.empty()) {
+			out.m_sBackgroundFile = ParseBackgroundEvent(parsed.events);
+		}
+
 		out.AddSteps(chart);
 	}
 
-	// the metadata portion saves the filename/path wrong, this corrects it
-	if (!out.m_sSongFileName.empty())
-		out.m_sSongFileName = sPath_ + out.m_sSongFileName;
-
-	// this would force the game to auto convert all .osu to .ssc
-	// out.Save(false);
-
-	return true;
+	return hasValidChart;
 }
