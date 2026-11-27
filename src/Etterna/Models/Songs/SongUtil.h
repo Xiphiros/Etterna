@@ -89,7 +89,10 @@ SortSongPointerArrayByGenre(std::vector<Song*>& vpSongsInOut);
 void
 SortSongPointerArrayByGroupAndTitle(std::vector<Song*>& vpSongsInOut);
 void
-SortSongPointerArrayByGroupAndMSD(std::vector<Song*>& vpSongsInOut, Skillset ss);
+SortSongPointerArrayByMSD(std::vector<Song*>& vpSongsInOut, Skillset ss);
+void
+SortSongPointerArrayByGroupAndMSD(std::vector<Song*>& vpSongsInOut,
+								  Skillset ss);
 void
 SortSongPointerArrayByNumPlays(std::vector<Song*>& vpSongsInOut,
 							   ProfileSlot slot,
