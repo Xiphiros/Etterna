@@ -241,9 +241,22 @@ SongCacheIndex::InsertStepsTimingData(const TimingData& timing) const
 			}
 			scrolls =
 			  scrolls.substr(0, scrolls.size() - 1); // Remove trailing ','
-
 		}
 		insertTimingData.bind(timingDataIndex++, scrolls);
+	}
+	{
+		auto const& segs = timing.GetTimingSegments(SEGMENT_FAKE);
+		std::string fakes;
+		if (!segs.empty()) {
+			for (auto&& seg : segs) {
+				const FakeSegment* segment = ToFake(seg);
+				fakes.append(ssprintf("%.6f=%.6f,",
+									  NoteRowToBeat(segment->GetRow()),
+									  segment->GetLength()));
+			}
+			fakes = fakes.substr(0, fakes.size() - 1); // Remove trailing ','
+		}
+		insertTimingData.bind(timingDataIndex++, fakes);
 	}
 	{
 		auto const& segs = timing.GetTimingSegments(SEGMENT_LABEL);
@@ -258,7 +271,6 @@ SongCacheIndex::InsertStepsTimingData(const TimingData& timing) const
 				}
 			}
 			labels = labels.substr(0, labels.size() - 1); // Remove trailing ','
-
 		}
 		insertTimingData.bind(timingDataIndex++, labels);
 	}
@@ -1288,6 +1300,7 @@ SongCacheIndex::SongFromStatement(Song* song, SQLite::Statement& query) const
 					  static_cast<const char*>(
 						qTiming.getColumn(timingIndex++)),
 					  dir);
+					stepsTiming.TidyUpData(true);
 					pNewNotes->m_Timing = stepsTiming;
 				}
 			} else
