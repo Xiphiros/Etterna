@@ -20,6 +20,7 @@
 
 #include <functional>
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <map>
 
@@ -676,6 +677,53 @@ SongUtil::SortSongPointerArrayByGroupAndTitle(std::vector<Song*>& vpSongsInOut)
 		 CompareSongPointersByGroupAndTitle);
 }
 void
+SongUtil::SortSongPointerArrayByMSD(std::vector<Song*>& vpSongsInOut,
+									Skillset ss)
+{
+	const float rate =
+	  GAMESTATE->m_SongOptions.Get(ModsLevel_Current).m_fMusicRate;
+
+	struct SongMSDEntry
+	{
+		float msd;
+		Song* song;
+	};
+
+	std::vector<SongMSDEntry> entries;
+	entries.reserve(vpSongsInOut.size());
+	for (auto* pSong : vpSongsInOut) {
+		float msd = pSong->HighestMSDOfSkillset(ss, rate, true);
+		if (!std::isfinite(msd)) {
+			msd = 0.0f;
+		}
+		entries.push_back({ msd, pSong });
+	}
+
+	std::sort(entries.begin(),
+			  entries.end(),
+			  [](const SongMSDEntry& a, const SongMSDEntry& b) {
+				  if (a.msd != b.msd) {
+					  return a.msd < b.msd;
+				  }
+				  const auto& titleA = a.song->GetSortMainTitle();
+				  const auto& titleB = b.song->GetSortMainTitle();
+				  if (titleA != titleB) {
+					  return titleA < titleB;
+				  }
+				  const auto& dirA = a.song->GetSongDir();
+				  const auto& dirB = b.song->GetSongDir();
+				  const int cmp = CompareNoCase(dirA, dirB);
+				  if (cmp != 0) {
+					  return cmp < 0;
+				  }
+				  return dirA < dirB;
+			  });
+
+	for (size_t i = 0; i < entries.size(); ++i) {
+		vpSongsInOut[i] = entries[i].song;
+	}
+}
+void
 SongUtil::SortSongPointerArrayByGroupAndMSD(std::vector<Song*>& vpSongsInOut,
 											Skillset ss)
 {
@@ -711,6 +759,8 @@ SongUtil::GetSectionNameFromSongAndSort(const Song* pSong, SortOrder so)
 	switch (so) {
 		case SORT_FAVORITES:
 		case SORT_GROUP:
+			// guaranteed not empty
+			return pSong->m_sGroupName;
 		case SORT_Overall:
 		case SORT_Stream:
 		case SORT_Jumpstream:
@@ -719,8 +769,7 @@ SongUtil::GetSectionNameFromSongAndSort(const Song* pSong, SortOrder so)
 		case SORT_JackSpeed:
 		case SORT_Chordjack:
 		case SORT_Technical:
-			// guaranteed not empty
-			return pSong->m_sGroupName;
+			return std::string();
 		case SORT_TITLE:
 		case SORT_ARTIST:
 		case SORT_CHART_AUTHOR: {
