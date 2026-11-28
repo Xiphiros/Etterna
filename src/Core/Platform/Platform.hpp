@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 #include <ghc/filesystem.hpp>
 
 /**
@@ -183,18 +184,44 @@ namespace Core::Platform {
 	 */
 	bool requestUserAttention();
 
-    namespace Time {
+	/**
+	 * @brief Execute a child process directly without a shell and wait up to
+	 * timeoutMs milliseconds.
+	 * @param executable Resolved path to the executable.
+	 * @param args Argument list (excluding argv[0]).
+	 * @param timeoutMs Maximum wait time in milliseconds before termination.
+	 * @return Process exit code (>= 0), or a negative value on spawn, signal,
+	 * or timeout error.
+	 */
+	int
+	runProcess(const ghc::filesystem::path& executable,
+			   const std::vector<std::string>& args,
+			   int timeoutMs = 120000);
 
-        /**
-         * @return Get microseconds since computer boot time.
-         *
-         * This function is defined in the universal "Platform.cpp", as after testing on each
-         * platform, std::chrono was able to return a value similar to the previously used
-         * GetMicrosecondsSinceStart. The API used on each platform is the same, or a better
-         * API that was wrapped around std::chrono
-         */
-        std::chrono::milliseconds GetChronoDurationSinceStart();
-    } // namespace Time
+	/**
+	 * @brief Open a native folder picker dialog.
+	 * @param title Dialog title.
+	 * @param initialPath Optional starting directory.
+	 * @return Selected UTF-8 directory path, or empty string if cancelled or
+	 * unavailable.
+	 */
+	std::string
+	browseForFolder(const std::string& title,
+					const std::string& initialPath = "");
+
+	namespace Time {
+
+	/**
+	 * @return Get microseconds since computer boot time.
+	 *
+	 * This function is defined in the universal "Platform.cpp", as after
+	 * testing on each platform, std::chrono was able to return a value similar
+	 * to the previously used GetMicrosecondsSinceStart. The API used on each
+	 * platform is the same, or a better API that was wrapped around std::chrono
+	 */
+	std::chrono::milliseconds
+	GetChronoDurationSinceStart();
+	} // namespace Time
 } // namespace Core::Platform
 
 #endif //CORE_ARCH_ARCH_HPP
