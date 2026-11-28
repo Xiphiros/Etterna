@@ -37,7 +37,27 @@ class SongManager
 	void Cleanup();
 
 	void UnlistSong(Song* song);
+	auto PruneDeletedSongs() -> int;
 
+	struct OsuLazerRefreshResult
+	{
+		bool ok = false;
+		int added = 0;
+		int removed = 0;
+		std::string error;
+	};
+
+	[[nodiscard]] auto IsOsuLazerSyncAvailable() const -> bool;
+	[[nodiscard]] auto GetOsuLazerPath() const -> std::string;
+	auto ValidateOsuLazerPath(const std::string& rawPath,
+							  std::string& outNormalizedOrReason) const -> bool;
+	auto SetOsuLazerPath(const std::string& rawPath,
+						 std::string& outNormalizedOrReason) -> bool;
+	[[nodiscard]] auto DetectOsuLazerPath() const -> std::string;
+	[[nodiscard]] auto BrowseOsuLazerPath() const -> std::string;
+	auto RefreshOsuLazerLibrary() -> OsuLazerRefreshResult;
+	static void PushOsuLazerRefreshResult(lua_State* L,
+										  const OsuLazerRefreshResult& res);
 
 	void Invalidate(const Song* pStaleSong);
 	static auto GetPlaylists() -> std::map<std::string, Playlist>&;
@@ -177,6 +197,8 @@ class SongManager
 
   protected:
 	bool m_bGroupsSorted = false;
+	auto DifferentialReloadInternal() -> int;
+	void RemoveEmptyGroups();
 	void LoadStepManiaSongDir(std::string sDir, LoadingWindow* ld);
 	static auto IsSongDir(const std::string& sDir) -> bool;
 	auto AddGroup(const std::string& sDir, const std::string& sGroupDirName)
