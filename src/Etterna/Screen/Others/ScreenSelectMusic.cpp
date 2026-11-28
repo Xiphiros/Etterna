@@ -465,6 +465,11 @@ ScreenSelectMusic::RefreshOsuLazerLibrary()
 
 	const auto result = SONGMAN->RefreshOsuLazerLibrary();
 	if (!result.ok) {
+		if (!IsTransitioning() &&
+			m_SelectionState != SelectionState_Finalized && SOUND != nullptr &&
+			SOUND->GetMusicPath().empty()) {
+			AfterMusicChange();
+		}
 		SCREENMAN->SystemMessage(result.error);
 		return result;
 	}
@@ -477,10 +482,6 @@ ScreenSelectMusic::RefreshOsuLazerLibrary()
 		};
 
 		const Song* survivingSong = GAMESTATE->m_pCurSong.Get();
-		const auto expandedGroup = m_MusicWheel.GetExpandedSectionName();
-		if (!expandedGroup.empty() && !groupExists(expandedGroup)) {
-			m_MusicWheel.SetOpenSection("");
-		}
 
 		m_MusicWheel.ReloadSongList(false, "");
 
@@ -491,6 +492,13 @@ ScreenSelectMusic::RefreshOsuLazerLibrary()
 		} else if (groupExists(currentHoveredGroup) &&
 				   m_MusicWheel.SelectSection(currentHoveredGroup)) {
 			m_MusicWheel.SetOpenSection(currentHoveredGroup);
+		} else if (m_MusicWheel.GetNumItems() > 0 &&
+				   m_MusicWheel.GetCurrentIndex() >= 0 &&
+				   m_MusicWheel.GetCurrentIndex() <
+					 static_cast<int>(m_MusicWheel.GetNumItems()) &&
+				   m_MusicWheel.GetSelectedType() == WheelItemDataType_Song &&
+				   m_MusicWheel.GetSelectedSong() != nullptr) {
+			m_MusicWheel.ChangeMusic(0);
 		} else {
 			m_MusicWheel.SetOpenSection("");
 			m_MusicWheel.SelectSongOrCourse();
