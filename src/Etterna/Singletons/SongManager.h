@@ -9,6 +9,7 @@
 #include "Etterna/Models/Misc/ThemeMetric.h"
 
 #include <unordered_map>
+#include <unordered_set>
 
 class LoadingWindow;
 class Song;
@@ -198,7 +199,10 @@ class SongManager
   protected:
 	bool m_bGroupsSorted = false;
 	auto DifferentialReloadInternal() -> int;
+	void UnlistSongInternal(Song* song);
+	void RepointChartKeys(const std::unordered_set<std::string>& keys);
 	void RemoveEmptyGroups();
+	void SyncProfileAfterSongChange(bool applyFlags);
 	void LoadStepManiaSongDir(std::string sDir, LoadingWindow* ld);
 	static auto IsSongDir(const std::string& sDir) -> bool;
 	auto AddGroup(const std::string& sDir, const std::string& sGroupDirName)
