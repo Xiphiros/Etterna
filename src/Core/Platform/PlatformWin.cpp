@@ -6,9 +6,11 @@
 #include "Etterna/Globals/global.h"
 
 #include <windows.h>
+#include <shobjidl.h>
 #include <atlstr.h>
 #include <GL/glew.h>
 #include <string>
+#include <vector>
 #include <nowide/convert.hpp>
 #include <intsafe.h>
 #include <limits>
@@ -470,4 +472,155 @@ namespace Core::Platform {
 		return FlashWindowEx(&flwnfo) >= 0;
 	}
 
+	static std::wstring
+	quoteWindowsArg(const std::wstring& arg)
+	{
+		if (!arg.empty() &&
+			arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+			return arg;
+		}
+		std::wstring out;
+		out.push_back(L'"');
+		for (auto it = arg.begin(); it != arg.end(); ++it) {
+			unsigned backslashes = 0;
+			while (it != arg.end() && *it == L'\\') {
+				++it;
+				++backslashes;
+			}
+			if (it == arg.end()) {
+				out.append(backslashes * 2, L'\\');
+				break;
+			}
+			if (*it == L'"') {
+				out.append(backslashes * 2 + 1, L'\\');
+				out.push_back(L'"');
+			} else {
+				out.append(backslashes, L'\\');
+				out.push_back(*it);
+			}
+		}
+		out.push_back(L'"');
+		return out;
+	}
+
+	int
+	runProcess(const ghc::filesystem::path& executable,
+			   const std::vector<std::string>& args,
+			   int timeoutMs)
+	{
+		const std::string exeUtf8 = executable.u8string();
+		if (exeUtf8.empty()) {
+			return -1;
+		}
+		const std::wstring exeWide = nowide::widen(exeUtf8);
+		std::wstring cmdLine = quoteWindowsArg(exeWide);
+		for (const auto& arg : args) {
+			cmdLine.push_back(L' ');
+			cmdLine += quoteWindowsArg(nowide::widen(arg));
+		}
+
+		STARTUPINFOW si{};
+		si.cb = sizeof(si);
+		PROCESS_INFORMATION pi{};
+		if (!CreateProcessW(exeWide.c_str(),
+							cmdLine.data(),
+							nullptr,
+							nullptr,
+							FALSE,
+							CREATE_NO_WINDOW,
+							nullptr,
+							nullptr,
+							&si,
+							&pi)) {
+			Locator::getLogger()->warn(
+			  "Core::Platform::runProcess CreateProcessW failed for '{}' "
+			  "(error {})",
+			  exeUtf8,
+			  GetLastError());
+			return -1;
+		}
+
+		const DWORD waitMs = timeoutMs < 0 ? 0 : static_cast<DWORD>(timeoutMs);
+		const DWORD waitRes = WaitForSingleObject(pi.hProcess, waitMs);
+		int result = -1;
+		if (waitRes == WAIT_OBJECT_0) {
+			DWORD exitCode = 0;
+			if (GetExitCodeProcess(pi.hProcess, &exitCode)) {
+				result = static_cast<int>(exitCode);
+			}
+		} else if (waitRes == WAIT_TIMEOUT) {
+			TerminateProcess(pi.hProcess, 1);
+			WaitForSingleObject(pi.hProcess, 5000);
+			Locator::getLogger()->warn(
+			  "Core::Platform::runProcess timed out after {} ms for '{}'",
+			  timeoutMs,
+			  exeUtf8);
+			result = -2;
+		} else {
+			TerminateProcess(pi.hProcess, 1);
+			WaitForSingleObject(pi.hProcess, 5000);
+		}
+
+		CloseHandle(pi.hThread);
+		CloseHandle(pi.hProcess);
+		return result;
+	}
+
+	std::string
+	browseForFolder(const std::string& title, const std::string& initialPath)
+	{
+		const HRESULT hrInit = CoInitializeEx(
+		  nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+		const bool shouldUninit = SUCCEEDED(hrInit);
+		if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE) {
+			return "";
+		}
+
+		std::string selected;
+		IFileOpenDialog* pDialog = nullptr;
+		if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog,
+									   nullptr,
+									   CLSCTX_INPROC_SERVER,
+									   IID_PPV_ARGS(&pDialog))) &&
+			pDialog != nullptr) {
+			DWORD options = 0;
+			if (SUCCEEDED(pDialog->GetOptions(&options))) {
+				pDialog->SetOptions(options | FOS_PICKFOLDERS |
+									FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM);
+			}
+			if (!title.empty()) {
+				const std::wstring wTitle = nowide::widen(title);
+				pDialog->SetTitle(wTitle.c_str());
+			}
+			if (!initialPath.empty()) {
+				IShellItem* pInitial = nullptr;
+				const std::wstring wInitial = nowide::widen(initialPath);
+				if (SUCCEEDED(SHCreateItemFromParsingName(
+					  wInitial.c_str(), nullptr, IID_PPV_ARGS(&pInitial))) &&
+					pInitial != nullptr) {
+					pDialog->SetFolder(pInitial);
+					pInitial->Release();
+				}
+			}
+			if (SUCCEEDED(pDialog->Show(GraphicsWindow::GetHwnd()))) {
+				IShellItem* pItem = nullptr;
+				if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem != nullptr) {
+					PWSTR pszPath = nullptr;
+					if (SUCCEEDED(
+						  pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) &&
+						pszPath != nullptr) {
+						selected = nowide::narrow(pszPath);
+						CoTaskMemFree(pszPath);
+					}
+					pItem->Release();
+				}
+			}
+			pDialog->Release();
+		}
+
+		if (shouldUninit) {
+			CoUninitialize();
+		}
+		return selected;
+	}
 }
