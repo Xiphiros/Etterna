@@ -6,13 +6,22 @@
 
 #include <fmt/format.h>
 
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <fstream>
 #include <optional>
 #include <string>
-#include <fstream>
+#include <thread>
+#include <vector>
 
 #include <X11/Xlib.h>
-#include <sys/utsname.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/sysinfo.h>
+#include <sys/types.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <cxxabi.h> // For UnexpectedExceptionHandler
 
@@ -432,5 +441,299 @@ requestUserAttention()
 {
 	Locator::getLogger()->warn("Core::Platform::flashWindow not implemented");
 	return true;
+}
+
+static bool
+setCloseOnExec(int fd)
+{
+	const int flags = fcntl(fd, F_GETFD);
+	return flags >= 0 && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0;
+}
+
+static void
+reapChildBlocking(pid_t pid, int& status)
+{
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+	}
+}
+
+int
+runProcess(const ghc::filesystem::path& executable,
+		   const std::vector<std::string>& args,
+		   int timeoutMs)
+{
+	const std::string exeStr = executable.u8string();
+	if (exeStr.empty()) {
+		return -1;
+	}
+
+	int errPipe[2] = { -1, -1 };
+	if (pipe(errPipe) != 0) {
+		Locator::getLogger()->warn("Core::Platform::runProcess pipe failed: {}",
+								   strerror(errno));
+		return -1;
+	}
+	setCloseOnExec(errPipe[0]);
+	setCloseOnExec(errPipe[1]);
+
+	std::vector<char*> argv;
+	argv.reserve(args.size() + 2);
+	argv.push_back(const_cast<char*>(exeStr.c_str()));
+	for (const auto& arg : args) {
+		argv.push_back(const_cast<char*>(arg.c_str()));
+	}
+	argv.push_back(nullptr);
+
+	const pid_t pid = fork();
+	if (pid < 0) {
+		close(errPipe[0]);
+		close(errPipe[1]);
+		Locator::getLogger()->warn("Core::Platform::runProcess fork failed: {}",
+								   strerror(errno));
+		return -1;
+	}
+
+	if (pid == 0) {
+		close(errPipe[0]);
+		const int devNull = open("/dev/null", O_RDONLY);
+		if (devNull >= 0) {
+			dup2(devNull, STDIN_FILENO);
+			if (devNull != STDIN_FILENO) {
+				close(devNull);
+			}
+		}
+		execv(exeStr.c_str(), argv.data());
+		const int err = errno;
+		const ssize_t ignored = write(errPipe[1], &err, sizeof(err));
+		(void)ignored;
+		close(errPipe[1]);
+		_exit(127);
+	}
+
+	close(errPipe[1]);
+	int childErrno = 0;
+	ssize_t nread = 0;
+	do {
+		nread = read(errPipe[0], &childErrno, sizeof(childErrno));
+	} while (nread < 0 && errno == EINTR);
+	close(errPipe[0]);
+
+	int status = 0;
+	if (nread > 0 && childErrno != 0) {
+		reapChildBlocking(pid, status);
+		Locator::getLogger()->warn(
+		  "Core::Platform::runProcess execv failed for '{}': {}",
+		  exeStr,
+		  strerror(childErrno));
+		return -1;
+	}
+
+	const auto deadline = std::chrono::steady_clock::now() +
+						  std::chrono::milliseconds(std::max(timeoutMs, 0));
+	while (true) {
+		const pid_t waited = waitpid(pid, &status, WNOHANG);
+		if (waited == pid) {
+			return WIFEXITED(status) ? WEXITSTATUS(status) : -3;
+		}
+		if (waited < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			return -1;
+		}
+		if (std::chrono::steady_clock::now() >= deadline) {
+			kill(pid, SIGTERM);
+			const auto killDeadline =
+			  std::chrono::steady_clock::now() + std::chrono::seconds(1);
+			bool reaped = false;
+			while (std::chrono::steady_clock::now() < killDeadline) {
+				if (waitpid(pid, &status, WNOHANG) == pid) {
+					reaped = true;
+					break;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			}
+			if (!reaped) {
+				kill(pid, SIGKILL);
+				reapChildBlocking(pid, status);
+			}
+			Locator::getLogger()->warn(
+			  "Core::Platform::runProcess timed out after {} ms for '{}'",
+			  timeoutMs,
+			  exeStr);
+			return -2;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+}
+
+enum class FolderDialogStatus
+{
+	Selected,
+	Cancelled,
+	NotAvailable
+};
+
+static FolderDialogStatus
+runFolderDialogCommand(const std::vector<std::string>& cmdArgs,
+					   std::string& outSelected)
+{
+	if (cmdArgs.empty()) {
+		return FolderDialogStatus::NotAvailable;
+	}
+
+	int outPipe[2] = { -1, -1 };
+	int errPipe[2] = { -1, -1 };
+	if (pipe(outPipe) != 0) {
+		return FolderDialogStatus::NotAvailable;
+	}
+	if (pipe(errPipe) != 0) {
+		close(outPipe[0]);
+		close(outPipe[1]);
+		return FolderDialogStatus::NotAvailable;
+	}
+	setCloseOnExec(outPipe[0]);
+	setCloseOnExec(errPipe[0]);
+	setCloseOnExec(errPipe[1]);
+
+	std::vector<char*> argv;
+	argv.reserve(cmdArgs.size() + 1);
+	for (const auto& arg : cmdArgs) {
+		argv.push_back(const_cast<char*>(arg.c_str()));
+	}
+	argv.push_back(nullptr);
+
+	const pid_t pid = fork();
+	if (pid < 0) {
+		close(outPipe[0]);
+		close(outPipe[1]);
+		close(errPipe[0]);
+		close(errPipe[1]);
+		return FolderDialogStatus::NotAvailable;
+	}
+
+	if (pid == 0) {
+		close(outPipe[0]);
+		close(errPipe[0]);
+		dup2(outPipe[1], STDOUT_FILENO);
+		if (outPipe[1] != STDOUT_FILENO) {
+			close(outPipe[1]);
+		}
+		const int devNull = open("/dev/null", O_RDWR);
+		if (devNull >= 0) {
+			dup2(devNull, STDIN_FILENO);
+			dup2(devNull, STDERR_FILENO);
+			if (devNull != STDIN_FILENO && devNull != STDERR_FILENO) {
+				close(devNull);
+			}
+		}
+		execvp(argv[0], argv.data());
+		const int err = errno;
+		const ssize_t ignored = write(errPipe[1], &err, sizeof(err));
+		(void)ignored;
+		close(errPipe[1]);
+		_exit(127);
+	}
+
+	close(outPipe[1]);
+	close(errPipe[1]);
+
+	int childErrno = 0;
+	ssize_t errRead = 0;
+	do {
+		errRead = read(errPipe[0], &childErrno, sizeof(childErrno));
+	} while (errRead < 0 && errno == EINTR);
+	close(errPipe[0]);
+
+	if (errRead > 0 && childErrno != 0) {
+		close(outPipe[0]);
+		int status = 0;
+		reapChildBlocking(pid, status);
+		return FolderDialogStatus::NotAvailable;
+	}
+
+	std::string output;
+	char buf[4096];
+	constexpr size_t kMaxOutputBytes = 65536;
+	while (output.size() < kMaxOutputBytes) {
+		const ssize_t n = read(outPipe[0], buf, sizeof(buf));
+		if (n > 0) {
+			const size_t take =
+			  std::min(static_cast<size_t>(n), kMaxOutputBytes - output.size());
+			output.append(buf, take);
+		} else if (n < 0 && errno == EINTR) {
+			continue;
+		} else {
+			break;
+		}
+	}
+	close(outPipe[0]);
+
+	int status = 0;
+	reapChildBlocking(pid, status);
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		return FolderDialogStatus::Cancelled;
+	}
+
+	while (!output.empty() &&
+		   (output.back() == '\n' || output.back() == '\r')) {
+		output.pop_back();
+	}
+	if (output.empty()) {
+		return FolderDialogStatus::Cancelled;
+	}
+	outSelected = std::move(output);
+	return FolderDialogStatus::Selected;
+}
+
+std::string
+browseForFolder(const std::string& title, const std::string& initialPath)
+{
+	std::string startDir;
+	if (!initialPath.empty()) {
+		std::error_code ec;
+		if (ghc::filesystem::is_directory(ghc::filesystem::u8path(initialPath),
+										  ec) &&
+			!ec) {
+			startDir = initialPath;
+		}
+	}
+	if (startDir.empty()) {
+		if (const char* home = getenv("HOME");
+			home != nullptr && *home != '\0') {
+			startDir = home;
+		} else {
+			startDir = ".";
+		}
+	}
+
+	const std::string safeTitle = title.empty() ? "Select folder" : title;
+	std::string selected;
+
+	const auto kdialogRes = runFolderDialogCommand(
+	  { "kdialog", "--getexistingdirectory", startDir, "--title", safeTitle },
+	  selected);
+	if (kdialogRes == FolderDialogStatus::Selected) {
+		return selected;
+	}
+	if (kdialogRes == FolderDialogStatus::Cancelled) {
+		return "";
+	}
+
+	std::string zenityStart = startDir;
+	if (!zenityStart.empty() && zenityStart.back() != '/') {
+		zenityStart.push_back('/');
+	}
+	const auto zenityRes =
+	  runFolderDialogCommand({ "zenity",
+							   "--file-selection",
+							   "--directory",
+							   "--title=" + safeTitle,
+							   "--filename=" + zenityStart },
+							 selected);
+	if (zenityRes == FolderDialogStatus::Selected) {
+		return selected;
+	}
+	return "";
 }
 }
