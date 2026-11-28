@@ -692,19 +692,33 @@ browseForFolder(const std::string& title, const std::string& initialPath)
 	std::string startDir;
 	if (!initialPath.empty()) {
 		std::error_code ec;
-		if (ghc::filesystem::is_directory(ghc::filesystem::u8path(initialPath),
-										  ec) &&
-			!ec) {
-			startDir = initialPath;
+		const auto p = ghc::filesystem::u8path(initialPath);
+		if (ghc::filesystem::is_directory(p, ec) && !ec) {
+			auto canon = ghc::filesystem::weakly_canonical(p, ec);
+			if (ec || canon.empty()) {
+				ec.clear();
+				canon = ghc::filesystem::absolute(p, ec);
+			}
+			if (!ec && !canon.empty()) {
+				startDir = canon.u8string();
+			}
 		}
 	}
 	if (startDir.empty()) {
-		if (const char* home = getenv("HOME");
-			home != nullptr && *home != '\0') {
-			startDir = home;
-		} else {
-			startDir = ".";
+		std::error_code ec;
+		const char* home = getenv("HOME");
+		const ghc::filesystem::path fallback =
+		  (home != nullptr && *home != '\0') ? ghc::filesystem::u8path(home)
+											 : ghc::filesystem::path(".");
+		auto canon = ghc::filesystem::weakly_canonical(fallback, ec);
+		if (ec || canon.empty()) {
+			ec.clear();
+			canon = ghc::filesystem::absolute(fallback, ec);
 		}
+		startDir = (!ec && !canon.empty()) ? canon.u8string() : "/";
+	}
+	if (startDir.empty() || startDir.front() != '/') {
+		startDir = "/";
 	}
 
 	const std::string safeTitle = title.empty() ? "Select folder" : title;
