@@ -363,16 +363,21 @@ namespace Core::Platform {
 			  panel.canChooseDirectories = YES;
 			  panel.allowsMultipleSelection = NO;
 			  if (!title.empty()) {
-				  panel.message = @(title.c_str());
+				  NSString* nsTitle = @(title.c_str());
+				  if (nsTitle != nil) {
+					  panel.message = nsTitle;
+				  }
 			  }
 			  if (!initialPath.empty()) {
 				  std::error_code ec;
 				  if (ghc::filesystem::is_directory(
 						ghc::filesystem::u8path(initialPath), ec) &&
 					  !ec) {
-					  panel.directoryURL =
-						[NSURL fileURLWithPath:@(initialPath.c_str())
-								   isDirectory:YES];
+					  NSString* nsPath = @(initialPath.c_str());
+					  if (nsPath != nil) {
+						  panel.directoryURL = [NSURL fileURLWithPath:nsPath
+														  isDirectory:YES];
+					  }
 				  }
 			  }
 			  if ([panel runModal] == NSModalResponseOK &&
