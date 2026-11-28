@@ -101,7 +101,6 @@ PrefsManager::PrefsManager()
   , m_sTheme("Theme", SpecialFiles::BASE_THEME_NAME)
   , m_bFullscreenIsBorderlessWindow("FullscreenIsBorderlessWindow", false)
 
-
   , m_bWindowed("Windowed", true)
   , m_sDisplayId("DisplayId", "")
   , m_iDisplayWidth("DisplayWidth", 800)
@@ -184,6 +183,8 @@ PrefsManager::PrefsManager()
 
   , m_sAdditionalSongFolders("AdditionalSongFolders", "")
   , m_sAdditionalFolders("AdditionalFolders", "")
+  , m_sOsuLazerDataPath("OsuLazerDataPath", "")
+  , m_sOsuLazerMountExecutable("OsuLazerMountExecutable", "")
 
   , m_sDefaultTheme("DefaultTheme", "Rebirth")
 
