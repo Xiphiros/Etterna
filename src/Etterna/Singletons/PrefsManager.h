@@ -201,6 +201,8 @@ class PrefsManager
 
 	Preference<std::string> m_sAdditionalSongFolders;
 	Preference<std::string> m_sAdditionalFolders;
+	Preference<std::string> m_sOsuLazerDataPath;
+	Preference<std::string> m_sOsuLazerMountExecutable;
 
 	// failsafe
 	Preference<std::string> m_sDefaultTheme;
