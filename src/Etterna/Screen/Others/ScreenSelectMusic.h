@@ -15,6 +15,7 @@
 #include "Etterna/Models/NoteData/NoteData.h"
 #include "Etterna/Actor/Gameplay/Player.h"
 #include "Etterna/Actor/Gameplay/NoteField.h"
+#include "Etterna/Singletons/SongManager.h"
 
 enum SelectionState
 {
@@ -56,6 +57,7 @@ class ScreenSelectMusic : public ScreenWithMenuElements
 	bool can_open_options_list(PlayerNumber pn);
 
 	virtual void DifferentialReload();
+	SongManager::OsuLazerRefreshResult RefreshOsuLazerLibrary();
 
 	void PlayReplay(HighScore* score);
 
