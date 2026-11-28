@@ -5,6 +5,7 @@
 #include "Etterna/Models/Misc/CommonMetrics.h"
 #include "Etterna/Models/Misc/Foreach.h"
 #include "GameState.h"
+#include "GameSoundManager.h"
 #include "Etterna/Models/Misc/LocalizedString.h"
 #include "NoteSkinManager.h"
 #include "Etterna/Models/NoteLoaders/NotesLoaderDWI.h"
@@ -30,12 +31,18 @@
 #include "Etterna/FileTypes/XmlFileUtil.h"
 #include "DownloadManager.h"
 
-#include <numeric>
 #include <algorithm>
-#include <mutex>
-#include <utility>
-#include <fstream>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <mutex>
+#include <numeric>
+#include <unordered_set>
+#include <utility>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "Core/Platform/Platform.hpp"
 #include "miniz/zip_file.hpp"
@@ -317,11 +324,9 @@ static LocalizedString UNLOADING_SONGS("SongManager", "Unloading songs...");
 static LocalizedString SANITY_CHECKING_GROUPS("SongManager",
 											  "Sanity checking groups...");
 
-// See InitSongsFromDisk for any comment clarification -mina
 auto
-SongManager::DifferentialReload() -> int
+SongManager::DifferentialReloadInternal() -> int
 {
-	MESSAGEMAN->Broadcast("DFRStarted");
 	FILEMAN->FlushDirCache(SpecialFiles::SONGS_DIR);
 	FILEMAN->FlushDirCache(ADDITIONAL_SONGS_DIR);
 	FILEMAN->FlushDirCache(EDIT_SUBDIR);
@@ -329,6 +334,15 @@ SongManager::DifferentialReload() -> int
 	newsongs += DifferentialReloadDir(SpecialFiles::SONGS_DIR);
 	newsongs += DifferentialReloadDir(ADDITIONAL_SONGS_DIR);
 	LoadEnabledSongsFromPref();
+	return newsongs;
+}
+
+// See InitSongsFromDisk for any comment clarification -mina
+auto
+SongManager::DifferentialReload() -> int
+{
+	MESSAGEMAN->Broadcast("DFRStarted");
+	const auto newsongs = DifferentialReloadInternal();
 
 	Message msg("DFRFinished");
 	msg.SetParam("newsongs", newsongs);
@@ -387,8 +401,8 @@ SongManager::DifferentialReloadDir(string dir) -> int
 		auto& songDirs = group.songs;
 		auto loaded = 0;
 
-		SongPointerVector& index_entry = m_mapSongGroupIndex[group.name];
-		std::string group_base_name = Basename(group.name);
+		const std::string targetGroupName =
+		  (group.name == "Unknown Group") ? "Ungrouped Songs" : group.name;
 		for (auto& songDir : songDirs) {
 			// skip any dir we've already loaded -mina
 			std::string hur = make_lower(songDir + "/");
@@ -406,14 +420,14 @@ SongManager::DifferentialReloadDir(string dir) -> int
 			}
 			SONGMAN->AddSongToList(pNewSong);
 			SONGMAN->AddKeyedPointers(pNewSong);
-			index_entry.emplace_back(pNewSong);
+			m_mapSongGroupIndex[targetGroupName].emplace_back(pNewSong);
 
 			// Update nsman to keep us from getting disconnected
 			NSMAN->Update(0.0F);
 
 			Message msg("DFRUpdate");
 			msg.SetParam("txt",
-						 "Loading:\n" + group.name + "\n" +
+						 "Loading:\n" + targetGroupName + "\n" +
 						   pNewSong->GetDisplayMainTitle());
 			MESSAGEMAN->Broadcast(msg);
 			SCREENMAN->Draw(); // not sure if this needs to be handled better
@@ -429,11 +443,12 @@ SongManager::DifferentialReloadDir(string dir) -> int
 		}
 		Locator::getLogger()->info("Differential load of {} songs from \"{}\"",
 								   loaded,
-								   (dir + group.name).c_str());
+								   (dir + targetGroupName).c_str());
 
-		AddGroup(dir, group.name);
-		IMAGECACHE->CacheImage("Banner",
-							   GetSongGroupBannerPath(dir + group.name));
+		if (AddGroup(dir, targetGroupName)) {
+			IMAGECACHE->CacheImage("Banner",
+								   GetSongGroupBannerPath(targetGroupName));
+		}
 	}
 	return newsongs;
 }
@@ -1222,30 +1237,197 @@ SongManager::FreeSongs()
 }
 
 void
-SongManager::UnlistSong(Song* song)
+SongManager::RemoveEmptyGroups()
 {
-	// cannot immediately free song data, as it is needed temporarily
-	// for smooth audio transitions, etc. Instead, remove it from the
-	// m_pSongs list and store it in a special place where it can safely
-	// be deleted later.
-	m_pDeletedSongs.emplace_back(song);
+	std::unordered_set<std::string> playlistGroupSet(playlistGroups.begin(),
+													 playlistGroups.end());
 
-	// remove all occurences of the song in each of our song vectors
-	vector<Song*>* songVectors[2] = { &m_pSongs, &m_pPopularSongs };
-	for (int songVecIdx = 0; songVecIdx < 2; ++songVecIdx) {
-		vector<Song*>& v = *songVectors[songVecIdx];
-		for (size_t i = 0; i < v.size(); ++i) {
-			if (v[i] == song) {
-				v.erase(v.begin() + i);
-				--i;
+	for (auto it = m_mapSongGroupIndex.begin();
+		 it != m_mapSongGroupIndex.end();) {
+		if (it->second.empty()) {
+			it = m_mapSongGroupIndex.erase(it);
+		} else {
+			++it;
+		}
+	}
+
+	for (auto it = groupderps.begin(); it != groupderps.end();) {
+		if (it->second.empty() && playlistGroupSet.count(it->first) == 0u) {
+			it = groupderps.erase(it);
+		} else {
+			++it;
+		}
+	}
+
+	for (size_t i = m_sSongGroupNames.size(); i > 0; --i) {
+		const size_t idx = i - 1;
+		const auto mapIt = m_mapSongGroupIndex.find(m_sSongGroupNames[idx]);
+		if (mapIt == m_mapSongGroupIndex.end() || mapIt->second.empty()) {
+			m_sSongGroupNames.erase(m_sSongGroupNames.begin() +
+									static_cast<std::ptrdiff_t>(idx));
+			if (idx < m_sSongGroupBannerPaths.size()) {
+				m_sSongGroupBannerPaths.erase(m_sSongGroupBannerPaths.begin() +
+											  static_cast<std::ptrdiff_t>(idx));
 			}
 		}
 	}
+}
+
+void
+SongManager::UnlistSong(Song* song)
+{
+	if (song == nullptr) {
+		return;
+	}
+
+	// Cannot immediately free song data, as it is needed temporarily for smooth
+	// audio transitions and in-flight wheel references. Keep it in
+	// m_pDeletedSongs until FreeSongs().
+	if (std::find(m_pDeletedSongs.begin(), m_pDeletedSongs.end(), song) ==
+		m_pDeletedSongs.end()) {
+		m_pDeletedSongs.emplace_back(song);
+	}
+
+	for (auto* step : song->GetAllSteps()) {
+		if (step == nullptr) {
+			continue;
+		}
+		const auto& ck = step->GetChartKey();
+		const auto stepsIt = StepsByKey.find(ck);
+		if (stepsIt != StepsByKey.end() &&
+			(stepsIt->second == step || (stepsIt->second != nullptr &&
+										 stepsIt->second->m_pSong == song))) {
+			StepsByKey.erase(stepsIt);
+		}
+		const auto songIt = SongsByKey.find(ck);
+		if (songIt != SongsByKey.end() && songIt->second == song) {
+			SongsByKey.erase(songIt);
+		}
+	}
+
+	const std::string lowerDir = make_lower(song->GetSongDir());
+	const auto dirIt = m_SongsByDir.find(lowerDir);
+	if (dirIt != m_SongsByDir.end() && dirIt->second == song) {
+		m_SongsByDir.erase(dirIt);
+	}
+
+	const auto groupIt = m_mapSongGroupIndex.find(song->m_sGroupName);
+	if (groupIt != m_mapSongGroupIndex.end()) {
+		auto& v = groupIt->second;
+		v.erase(std::remove(v.begin(), v.end(), song), v.end());
+	}
+
+	m_pSongs.erase(std::remove(m_pSongs.begin(), m_pSongs.end(), song),
+				   m_pSongs.end());
+	m_pPopularSongs.erase(
+	  std::remove(m_pPopularSongs.begin(), m_pPopularSongs.end(), song),
+	  m_pPopularSongs.end());
 
 	for (auto& group : groupderps) {
 		auto& v = group.second;
 		v.erase(std::remove(v.begin(), v.end(), song), v.end());
 	}
+
+	if (GAMESTATE != nullptr) {
+		if (GAMESTATE->m_pCurSteps != nullptr &&
+			GAMESTATE->m_pCurSteps->m_pSong == song) {
+			GAMESTATE->m_pCurSteps.Set(nullptr);
+		}
+		if (GAMESTATE->m_pCurSong == song) {
+			GAMESTATE->m_pCurSong.Set(nullptr);
+		}
+		if (GAMESTATE->m_pPreferredSong == song) {
+			GAMESTATE->m_pPreferredSong = nullptr;
+		}
+	}
+
+	RemoveEmptyGroups();
+	m_bGroupsSorted = false;
+}
+
+static auto
+HasSupportedChartFile(const ghc::filesystem::path& dirPath) -> bool
+{
+	std::error_code ec;
+	if (!ghc::filesystem::exists(dirPath, ec) || ec ||
+		!ghc::filesystem::is_directory(dirPath, ec) || ec) {
+		return false;
+	}
+	for (const auto& entry : ghc::filesystem::directory_iterator(dirPath, ec)) {
+		if (ec) {
+			break;
+		}
+		std::error_code fileEc;
+		if (!entry.is_regular_file(fileEc) || fileEc) {
+			continue;
+		}
+		const std::string ext = make_lower(entry.path().extension().u8string());
+		if (ext == ".sm" || ext == ".ssc" || ext == ".dwi" || ext == ".osu") {
+			return true;
+		}
+	}
+	return false;
+}
+
+auto
+SongManager::PruneDeletedSongs() -> int
+{
+	std::vector<Song*> toPrune;
+	for (auto* song : m_pSongs) {
+		if (song == nullptr) {
+			continue;
+		}
+		const std::string resolved = FILEMAN->ResolveSongFolder(
+		  song->GetSongDir(), WasLoadedFromAdditionalSongs(song));
+		if (resolved.empty() ||
+			!HasSupportedChartFile(ghc::filesystem::u8path(resolved))) {
+			toPrune.emplace_back(song);
+		}
+	}
+
+	if (toPrune.empty()) {
+		return 0;
+	}
+
+	std::unordered_set<std::string> prunedKeys;
+	for (auto* song : toPrune) {
+		for (auto* step : song->GetAllSteps()) {
+			if (step != nullptr) {
+				prunedKeys.insert(step->GetChartKey());
+			}
+		}
+		if (SONGINDEX != nullptr) {
+			SONGINDEX->DeleteSongFromDB(song);
+			SONGINDEX->DeleteSongFromDBByDir(song->GetSongDir());
+		}
+		UnlistSong(song);
+	}
+
+	if (!prunedKeys.empty()) {
+		for (auto* song : m_pSongs) {
+			if (song == nullptr) {
+				continue;
+			}
+			for (auto* step : song->GetAllSteps()) {
+				if (step == nullptr) {
+					continue;
+				}
+				const auto& ck = step->GetChartKey();
+				if (prunedKeys.count(ck) != 0u) {
+					if (StepsByKey.count(ck) == 0u) {
+						StepsByKey.emplace(ck, step);
+					}
+					if (SongsByKey.count(ck) == 0u) {
+						SongsByKey.emplace(ck, song);
+					}
+				}
+			}
+		}
+	}
+
+	RemoveEmptyGroups();
+	m_bGroupsSorted = false;
+	return static_cast<int>(toPrune.size());
 }
 
 auto
@@ -1954,6 +2136,425 @@ SongManager::SaveCalcTestXmlToDir() const
 	XmlFileUtil::SaveToFile(xml.get(), f, "", false);
 }
 
+static auto
+TrimWhitespace(std::string s) -> std::string
+{
+	const auto isSpace = [](unsigned char c) {
+		return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+	};
+	while (!s.empty() && isSpace(static_cast<unsigned char>(s.front()))) {
+		s.erase(s.begin());
+	}
+	while (!s.empty() && isSpace(static_cast<unsigned char>(s.back()))) {
+		s.pop_back();
+	}
+	if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') ||
+						  (s.front() == '\'' && s.back() == '\''))) {
+		s = s.substr(1, s.size() - 2);
+		while (!s.empty() && isSpace(static_cast<unsigned char>(s.front()))) {
+			s.erase(s.begin());
+		}
+		while (!s.empty() && isSpace(static_cast<unsigned char>(s.back()))) {
+			s.pop_back();
+		}
+	}
+	return s;
+}
+
+static auto
+GetEnvString(const char* name) -> std::string
+{
+	const char* val = std::getenv(name);
+	return (val != nullptr && *val != '\0') ? std::string(val) : std::string();
+}
+
+static auto
+GetEtternaRootDir() -> ghc::filesystem::path
+{
+#ifdef _WIN32
+	const auto appDir = Core::Platform::getAppDirectory();
+	if (!appDir.empty()) {
+		return appDir;
+	}
+	if (!RageFileManagerUtil::sDirOfExecutable.empty()) {
+		return ghc::filesystem::u8path(RageFileManagerUtil::sDirOfExecutable)
+		  .parent_path();
+	}
+	return {};
+#else
+	if (!RageFileManagerUtil::sDirOfExecutable.empty()) {
+		return ghc::filesystem::u8path(RageFileManagerUtil::sDirOfExecutable);
+	}
+	return Core::Platform::getAppDirectory();
+#endif
+}
+
+static auto
+IsExecutableFile(const ghc::filesystem::path& p) -> bool
+{
+	std::error_code ec;
+	if (!ghc::filesystem::exists(p, ec) || ec ||
+		!ghc::filesystem::is_regular_file(p, ec) || ec) {
+		return false;
+	}
+#ifndef _WIN32
+	return access(p.c_str(), X_OK) == 0;
+#else
+	return true;
+#endif
+}
+
+static auto
+ResolveExecutableOnPath(const std::string& name) -> ghc::filesystem::path
+{
+	const std::string pathEnv = GetEnvString("PATH");
+	if (pathEnv.empty() || name.empty()) {
+		return {};
+	}
+#ifdef _WIN32
+	constexpr char kPathSep = ';';
+#else
+	constexpr char kPathSep = ':';
+#endif
+	size_t start = 0;
+	while (start <= pathEnv.size()) {
+		const size_t sep = pathEnv.find(kPathSep, start);
+		const std::string dir = (sep == std::string::npos)
+								  ? pathEnv.substr(start)
+								  : pathEnv.substr(start, sep - start);
+		if (!dir.empty()) {
+			const auto candidate = ghc::filesystem::u8path(dir) / name;
+			if (IsExecutableFile(candidate)) {
+				return candidate;
+			}
+		}
+		if (sep == std::string::npos) {
+			break;
+		}
+		start = sep + 1;
+	}
+	return {};
+}
+
+static auto
+ResolveOsuLazerMountExecutable() -> ghc::filesystem::path
+{
+	if (PREFSMAN != nullptr) {
+		const std::string configured =
+		  TrimWhitespace(PREFSMAN->m_sOsuLazerMountExecutable.Get());
+		if (!configured.empty()) {
+			const auto configuredPath = ghc::filesystem::u8path(configured);
+			if (configuredPath.has_parent_path()) {
+				return IsExecutableFile(configuredPath)
+						 ? configuredPath
+						 : ghc::filesystem::path{};
+			}
+			return ResolveExecutableOnPath(configured);
+		}
+	}
+
+#ifdef _WIN32
+	const std::vector<std::string> names = { "OsuLazerMount.exe",
+											 "osu-lazer-mount.exe" };
+#else
+	const std::vector<std::string> names = { "OsuLazerMount",
+											 "osu-lazer-mount" };
+#endif
+
+	std::vector<ghc::filesystem::path> searchRoots;
+	const auto etternaRoot = GetEtternaRootDir();
+	if (!etternaRoot.empty()) {
+		searchRoots.push_back(etternaRoot);
+	}
+	if (!RageFileManagerUtil::sDirOfExecutable.empty()) {
+		const auto exeDir =
+		  ghc::filesystem::u8path(RageFileManagerUtil::sDirOfExecutable);
+		if (searchRoots.empty() || searchRoots.front() != exeDir) {
+			searchRoots.push_back(exeDir);
+		}
+	}
+
+	for (const auto& root : searchRoots) {
+		for (const auto& name : names) {
+			const auto candidate = root / "Tools" / "osu-lazer-mount" / name;
+			if (IsExecutableFile(candidate)) {
+				return candidate;
+			}
+		}
+	}
+
+	for (const auto& name : names) {
+		const auto found = ResolveExecutableOnPath(name);
+		if (!found.empty()) {
+			return found;
+		}
+	}
+	return {};
+}
+
+auto
+SongManager::IsOsuLazerSyncAvailable() const -> bool
+{
+	return !ResolveOsuLazerMountExecutable().empty();
+}
+
+auto
+SongManager::GetOsuLazerPath() const -> std::string
+{
+	if (PREFSMAN == nullptr) {
+		return "";
+	}
+	return PREFSMAN->m_sOsuLazerDataPath.Get();
+}
+
+auto
+SongManager::ValidateOsuLazerPath(const std::string& rawPath,
+								  std::string& outNormalizedOrReason) const
+  -> bool
+{
+	std::string trimmed = TrimWhitespace(rawPath);
+	if (trimmed.empty()) {
+		outNormalizedOrReason = "Path is empty.";
+		return false;
+	}
+
+#ifndef _WIN32
+	if (trimmed == "~" || trimmed.starts_with("~/")) {
+		const std::string home = GetEnvString("HOME");
+		if (!home.empty()) {
+			trimmed = home + trimmed.substr(1);
+		}
+	}
+#endif
+
+	ghc::filesystem::path dirPath =
+	  ghc::filesystem::u8path(trimmed).lexically_normal();
+	if (dirPath.filename() == "." && dirPath.has_parent_path()) {
+		dirPath = dirPath.parent_path();
+	}
+	if (make_lower(dirPath.filename().u8string()) == "client.realm") {
+		dirPath = dirPath.parent_path();
+	}
+
+	std::error_code ec;
+	if (dirPath.empty() || !ghc::filesystem::exists(dirPath, ec) || ec ||
+		!ghc::filesystem::is_directory(dirPath, ec) || ec) {
+		outNormalizedOrReason = "Folder does not exist.";
+		return false;
+	}
+
+	const auto canonical = ghc::filesystem::weakly_canonical(dirPath, ec);
+	if (!ec && !canonical.empty()) {
+		dirPath = canonical;
+	}
+
+	const auto realmPath = dirPath / "client.realm";
+	if (!ghc::filesystem::exists(realmPath, ec) || ec ||
+		!ghc::filesystem::is_regular_file(realmPath, ec) || ec) {
+		outNormalizedOrReason = "Folder does not contain client.realm.";
+		return false;
+	}
+
+	const auto filesDir = dirPath / "files";
+	if (!ghc::filesystem::exists(filesDir, ec) || ec ||
+		!ghc::filesystem::is_directory(filesDir, ec) || ec) {
+		outNormalizedOrReason = "Folder does not contain a files directory.";
+		return false;
+	}
+
+	std::string normalized = dirPath.u8string();
+	while (normalized.size() > 1 &&
+		   !(normalized.size() == 3 && normalized[1] == ':') &&
+		   (normalized.back() == '/' || normalized.back() == '\\')) {
+		normalized.pop_back();
+	}
+	outNormalizedOrReason = std::move(normalized);
+	return true;
+}
+
+auto
+SongManager::SetOsuLazerPath(const std::string& rawPath,
+							 std::string& outNormalizedOrReason) -> bool
+{
+	if (PREFSMAN == nullptr) {
+		outNormalizedOrReason = "Preferences manager is not available.";
+		return false;
+	}
+
+	const std::string trimmed = TrimWhitespace(rawPath);
+	if (trimmed.empty()) {
+		PREFSMAN->m_sOsuLazerDataPath.Set("");
+		PREFSMAN->SavePrefsToDisk();
+		outNormalizedOrReason.clear();
+		return true;
+	}
+
+	if (!ValidateOsuLazerPath(trimmed, outNormalizedOrReason)) {
+		return false;
+	}
+	PREFSMAN->m_sOsuLazerDataPath.Set(outNormalizedOrReason);
+	PREFSMAN->SavePrefsToDisk();
+	return true;
+}
+
+auto
+SongManager::DetectOsuLazerPath() const -> std::string
+{
+	std::vector<std::string> candidates;
+	const std::string envRoot = GetEnvString("OSU_LAZER_ROOT");
+	if (!envRoot.empty()) {
+		candidates.push_back(envRoot);
+	}
+
+#ifdef _WIN32
+	const std::string appData = GetEnvString("APPDATA");
+	if (!appData.empty()) {
+		candidates.push_back(
+		  (ghc::filesystem::u8path(appData) / "osu").u8string());
+	}
+#elif defined(__APPLE__)
+	const std::string home = GetEnvString("HOME");
+	if (!home.empty()) {
+		candidates.push_back((ghc::filesystem::u8path(home) / "Library" /
+							  "Application Support" / "osu")
+							   .u8string());
+	}
+#else
+	const std::string xdgData = GetEnvString("XDG_DATA_HOME");
+	if (!xdgData.empty()) {
+		candidates.push_back(
+		  (ghc::filesystem::u8path(xdgData) / "osu").u8string());
+	}
+	const std::string home = GetEnvString("HOME");
+	if (!home.empty()) {
+		candidates.push_back(
+		  (ghc::filesystem::u8path(home) / ".local" / "share" / "osu")
+			.u8string());
+	}
+#endif
+
+	std::string normalized;
+	for (const auto& candidate : candidates) {
+		if (ValidateOsuLazerPath(candidate, normalized)) {
+			return normalized;
+		}
+	}
+	return "";
+}
+
+auto
+SongManager::BrowseOsuLazerPath() const -> std::string
+{
+	std::string initial = GetOsuLazerPath();
+	if (initial.empty()) {
+		initial = DetectOsuLazerPath();
+	}
+	return Core::Platform::browseForFolder("Select osu!lazer data folder",
+										   initial);
+}
+
+auto
+SongManager::RefreshOsuLazerLibrary() -> OsuLazerRefreshResult
+{
+	OsuLazerRefreshResult result;
+
+	const auto exe = ResolveOsuLazerMountExecutable();
+	if (exe.empty()) {
+		Locator::getLogger()->warn("ERR_OSU_LAZER_MOUNTER_NOT_FOUND: "
+								   "osu-lazer-mount executable not found");
+		result.error = "osu!lazer library sync tool was not found.";
+		return result;
+	}
+
+	std::string lazerDir;
+	const std::string configured = TrimWhitespace(GetOsuLazerPath());
+	if (!configured.empty()) {
+		std::string normalizedOrReason;
+		if (!ValidateOsuLazerPath(configured, normalizedOrReason)) {
+			Locator::getLogger()->warn(
+			  "ERR_OSU_LAZER_PATH_INVALID: configured path invalid: {}",
+			  normalizedOrReason);
+			result.error = "Configured osu!lazer data folder is invalid: " +
+						   normalizedOrReason;
+			return result;
+		}
+		lazerDir = normalizedOrReason;
+	} else {
+		lazerDir = DetectOsuLazerPath();
+		if (lazerDir.empty()) {
+			result.error = "Set your osu!lazer data folder in Settings first.";
+			return result;
+		}
+	}
+
+	const auto etternaRoot = GetEtternaRootDir();
+	if (etternaRoot.empty()) {
+		Locator::getLogger()->error(
+		  "ERR_ETTERNA_ROOT_UNRESOLVED: failed to resolve Etterna root dir");
+		result.error = "Could not resolve Etterna installation directory.";
+		return result;
+	}
+
+	if (SOUND != nullptr) {
+		SOUND->StopMusic();
+		SOUND->Flush();
+	}
+
+	MESSAGEMAN->Broadcast("DFRStarted");
+
+	const std::vector<std::string> args = {
+		"sync",			  "--lazer-root",		  lazerDir,
+		"--etterna-root", etternaRoot.u8string(), "--allow-etterna-running",
+	};
+	constexpr int kSyncTimeoutMs = 120000;
+	const int exitCode = Core::Platform::runProcess(exe, args, kSyncTimeoutMs);
+	if (exitCode != 0) {
+		Locator::getLogger()->error(
+		  "ERR_OSU_LAZER_SYNC_FAILED: mounter exited with code {}", exitCode);
+		Message doneMsg("DFRFinished");
+		doneMsg.SetParam("newsongs", 0);
+		doneMsg.SetParam("removedsongs", 0);
+		MESSAGEMAN->Broadcast(doneMsg);
+		if (exitCode == -2) {
+			result.error = "osu!lazer library sync timed out.";
+		} else if (exitCode < 0) {
+			result.error = "Failed to launch osu!lazer library sync tool.";
+		} else {
+			result.error = fmt::format(
+			  "osu!lazer library sync failed (exit code {}).", exitCode);
+		}
+		return result;
+	}
+
+	const int removed = PruneDeletedSongs();
+	const int added = DifferentialReloadInternal();
+
+	Message doneMsg("DFRFinished");
+	doneMsg.SetParam("newsongs", added);
+	doneMsg.SetParam("removedsongs", removed);
+	MESSAGEMAN->Broadcast(doneMsg);
+
+	result.ok = true;
+	result.added = added;
+	result.removed = removed;
+	return result;
+}
+
+void
+SongManager::PushOsuLazerRefreshResult(lua_State* L,
+									   const OsuLazerRefreshResult& res)
+{
+	lua_newtable(L);
+	lua_pushboolean(L, res.ok);
+	lua_setfield(L, -2, "ok");
+	lua_pushinteger(L, res.added);
+	lua_setfield(L, -2, "added");
+	lua_pushinteger(L, res.removed);
+	lua_setfield(L, -2, "removed");
+	lua_pushstring(L, res.error.c_str());
+	lua_setfield(L, -2, "error");
+}
+
 // lua start
 #include "Etterna/Models/Lua/LuaBinding.h"
 
@@ -2150,6 +2751,60 @@ class LunaSongManager : public Luna<SongManager>
 		return 0;
 	}
 
+	static auto IsOsuLazerSyncAvailable(T* p, lua_State* L) -> int
+	{
+		lua_pushboolean(L, static_cast<int>(p->IsOsuLazerSyncAvailable()));
+		return 1;
+	}
+
+	static auto GetOsuLazerPath(T* p, lua_State* L) -> int
+	{
+		const std::string path = p->GetOsuLazerPath();
+		lua_pushstring(L, path.c_str());
+		return 1;
+	}
+
+	static auto ValidateOsuLazerPath(T* p, lua_State* L) -> int
+	{
+		const std::string raw = lua_isnoneornil(L, 1) ? std::string() : SArg(1);
+		std::string out;
+		const bool ok = p->ValidateOsuLazerPath(raw, out);
+		lua_pushboolean(L, static_cast<int>(ok));
+		lua_pushstring(L, out.c_str());
+		return 2;
+	}
+
+	static auto SetOsuLazerPath(T* p, lua_State* L) -> int
+	{
+		const std::string raw = lua_isnoneornil(L, 1) ? std::string() : SArg(1);
+		std::string out;
+		const bool ok = p->SetOsuLazerPath(raw, out);
+		lua_pushboolean(L, static_cast<int>(ok));
+		lua_pushstring(L, out.c_str());
+		return 2;
+	}
+
+	static auto DetectOsuLazerPath(T* p, lua_State* L) -> int
+	{
+		const std::string path = p->DetectOsuLazerPath();
+		lua_pushstring(L, path.c_str());
+		return 1;
+	}
+
+	static auto BrowseOsuLazerPath(T* p, lua_State* L) -> int
+	{
+		const std::string path = p->BrowseOsuLazerPath();
+		lua_pushstring(L, path.c_str());
+		return 1;
+	}
+
+	static auto RefreshOsuLazerLibrary(T* p, lua_State* L) -> int
+	{
+		const auto res = p->RefreshOsuLazerLibrary();
+		SongManager::PushOsuLazerRefreshResult(L, res);
+		return 1;
+	}
+
 	LunaSongManager()
 	{
 		ADD_METHOD(GetAllSongs);
@@ -2176,6 +2831,13 @@ class LunaSongManager : public Luna<SongManager>
 		ADD_METHOD(RenamePlaylistNoDialog);
 		ADD_METHOD(GetPlaylists);
 		ADD_METHOD(DeletePlaylist);
+		ADD_METHOD(IsOsuLazerSyncAvailable);
+		ADD_METHOD(GetOsuLazerPath);
+		ADD_METHOD(ValidateOsuLazerPath);
+		ADD_METHOD(SetOsuLazerPath);
+		ADD_METHOD(DetectOsuLazerPath);
+		ADD_METHOD(BrowseOsuLazerPath);
+		ADD_METHOD(RefreshOsuLazerLibrary);
 	}
 };
 
