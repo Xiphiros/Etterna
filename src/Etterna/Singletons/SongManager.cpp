@@ -334,6 +334,10 @@ SongManager::DifferentialReloadInternal() -> int
 	newsongs += DifferentialReloadDir(SpecialFiles::SONGS_DIR);
 	newsongs += DifferentialReloadDir(ADDITIONAL_SONGS_DIR);
 	LoadEnabledSongsFromPref();
+	if (newsongs > 0) {
+		SortSongs();
+		SyncProfileAfterSongChange(true);
+	}
 	return newsongs;
 }
 
@@ -662,6 +666,8 @@ Chart::FromKey(const string& ck)
 		}
 	}
 	loaded = false;
+	songptr = nullptr;
+	stepsptr = nullptr;
 }
 
 auto
@@ -826,7 +832,9 @@ SongManager::MakeSongGroupsFromPlaylists(map<string, Playlist>& playlists)
 		std::vector<Song*> playlistgroup;
 		for (auto& n : p.second.chartlist) {
 			if (n.loaded) {
-				playlistgroup.emplace_back(SONGMAN->GetSongByChartkey(n.key));
+				if (auto* s = SONGMAN->GetSongByChartkey(n.key); s != nullptr) {
+					playlistgroup.emplace_back(s);
+				}
 			}
 		}
 
@@ -1261,7 +1269,8 @@ SongManager::RemoveEmptyGroups()
 
 	for (size_t i = m_sSongGroupNames.size(); i > 0; --i) {
 		const size_t idx = i - 1;
-		const auto mapIt = m_mapSongGroupIndex.find(m_sSongGroupNames[idx]);
+		const std::string removedGroup = m_sSongGroupNames[idx];
+		const auto mapIt = m_mapSongGroupIndex.find(removedGroup);
 		if (mapIt == m_mapSongGroupIndex.end() || mapIt->second.empty()) {
 			m_sSongGroupNames.erase(m_sSongGroupNames.begin() +
 									static_cast<std::ptrdiff_t>(idx));
@@ -1269,12 +1278,71 @@ SongManager::RemoveEmptyGroups()
 				m_sSongGroupBannerPaths.erase(m_sSongGroupBannerPaths.begin() +
 											  static_cast<std::ptrdiff_t>(idx));
 			}
+			if (GAMESTATE != nullptr &&
+				playlistGroupSet.count(removedGroup) == 0u) {
+				if (GAMESTATE->m_sPreferredSongGroup.Get() == removedGroup) {
+					GAMESTATE->m_sPreferredSongGroup.Set(GROUP_ALL);
+				}
+				if (GAMESTATE->m_sLastSongGroup == removedGroup) {
+					GAMESTATE->m_sLastSongGroup.clear();
+				}
+			}
 		}
 	}
 }
 
 void
-SongManager::UnlistSong(Song* song)
+SongManager::SyncProfileAfterSongChange(bool applyFlags)
+{
+	if (PROFILEMAN == nullptr) {
+		return;
+	}
+	auto* prof = PROFILEMAN->GetProfile(PLAYER_1);
+	if (prof == nullptr) {
+		return;
+	}
+	for (auto& entry : prof->allplaylists) {
+		for (auto& ch : entry.second.chartlist) {
+			ch.FromKey(ch.key);
+		}
+	}
+	MakeSongGroupsFromPlaylists(prof->allplaylists);
+	if (applyFlags) {
+		SetFavoritedStatus(prof->FavoritedCharts);
+		SetPermaMirroredStatus(prof->PermaMirrorCharts);
+		SetHasGoal(prof->goalmap);
+	}
+}
+
+void
+SongManager::RepointChartKeys(const std::unordered_set<std::string>& keys)
+{
+	if (keys.empty()) {
+		return;
+	}
+	for (auto* song : m_pSongs) {
+		if (song == nullptr) {
+			continue;
+		}
+		for (auto* step : song->GetAllSteps()) {
+			if (step == nullptr) {
+				continue;
+			}
+			const auto& ck = step->GetChartKey();
+			if (keys.count(ck) != 0u) {
+				if (StepsByKey.count(ck) == 0u) {
+					StepsByKey.emplace(ck, step);
+				}
+				if (SongsByKey.count(ck) == 0u) {
+					SongsByKey.emplace(ck, song);
+				}
+			}
+		}
+	}
+}
+
+void
+SongManager::UnlistSongInternal(Song* song)
 {
 	if (song == nullptr) {
 		return;
@@ -1341,46 +1409,71 @@ SongManager::UnlistSong(Song* song)
 		}
 	}
 
-	RemoveEmptyGroups();
 	m_bGroupsSorted = false;
 }
 
-static auto
-HasSupportedChartFile(const ghc::filesystem::path& dirPath) -> bool
+void
+SongManager::UnlistSong(Song* song)
 {
-	std::error_code ec;
-	if (!ghc::filesystem::exists(dirPath, ec) || ec ||
-		!ghc::filesystem::is_directory(dirPath, ec) || ec) {
+	if (song == nullptr) {
+		return;
+	}
+	std::unordered_set<std::string> unlistedKeys;
+	for (auto* step : song->GetAllSteps()) {
+		if (step != nullptr) {
+			unlistedKeys.insert(step->GetChartKey());
+		}
+	}
+	UnlistSongInternal(song);
+	RepointChartKeys(unlistedKeys);
+	RemoveEmptyGroups();
+	SyncProfileAfterSongChange(false);
+}
+
+static auto
+IsLoadedSongValidOnVfs(Song* song) -> bool
+{
+	const std::string& songDir = song->GetSongDir();
+	if (songDir.empty()) {
 		return false;
 	}
-	for (const auto& entry : ghc::filesystem::directory_iterator(dirPath, ec)) {
-		if (ec) {
-			break;
-		}
-		std::error_code fileEc;
-		if (!entry.is_regular_file(fileEc) || fileEc) {
-			continue;
-		}
-		const std::string ext = make_lower(entry.path().extension().u8string());
-		if (ext == ".sm" || ext == ".ssc" || ext == ".dwi" || ext == ".osu") {
-			return true;
+	std::string dirNoSlash = songDir;
+	while (dirNoSlash.size() > 1 && dirNoSlash.back() == '/') {
+		dirNoSlash.pop_back();
+	}
+	if (!FILEMAN->IsADirectory(dirNoSlash)) {
+		return false;
+	}
+	static const std::vector<std::string> kExts = { "ssc", "sma", "sm",	 "dwi",
+													"bms", "bme", "bml", "pms",
+													"ksf", "osu" };
+	std::vector<std::string> chartFiles;
+	FILEMAN->GetDirListingWithMultipleExtensions(
+	  songDir, kExts, chartFiles, ONLY_FILE);
+	if (chartFiles.empty()) {
+		return false;
+	}
+	for (const auto* step : song->GetAllSteps()) {
+		if (step != nullptr && !step->GetFilename().empty() &&
+			!FILEMAN->IsAFile(step->GetFilename())) {
+			return false;
 		}
 	}
-	return false;
+	return true;
 }
 
 auto
 SongManager::PruneDeletedSongs() -> int
 {
+	FILEMAN->FlushDirCache(SpecialFiles::SONGS_DIR);
+	FILEMAN->FlushDirCache(ADDITIONAL_SONGS_DIR);
+
 	std::vector<Song*> toPrune;
 	for (auto* song : m_pSongs) {
 		if (song == nullptr) {
 			continue;
 		}
-		const std::string resolved = FILEMAN->ResolveSongFolder(
-		  song->GetSongDir(), WasLoadedFromAdditionalSongs(song));
-		if (resolved.empty() ||
-			!HasSupportedChartFile(ghc::filesystem::u8path(resolved))) {
+		if (!IsLoadedSongValidOnVfs(song)) {
 			toPrune.emplace_back(song);
 		}
 	}
@@ -1397,35 +1490,14 @@ SongManager::PruneDeletedSongs() -> int
 			}
 		}
 		if (SONGINDEX != nullptr) {
-			SONGINDEX->DeleteSongFromDB(song);
 			SONGINDEX->DeleteSongFromDBByDir(song->GetSongDir());
 		}
-		UnlistSong(song);
+		UnlistSongInternal(song);
 	}
 
-	if (!prunedKeys.empty()) {
-		for (auto* song : m_pSongs) {
-			if (song == nullptr) {
-				continue;
-			}
-			for (auto* step : song->GetAllSteps()) {
-				if (step == nullptr) {
-					continue;
-				}
-				const auto& ck = step->GetChartKey();
-				if (prunedKeys.count(ck) != 0u) {
-					if (StepsByKey.count(ck) == 0u) {
-						StepsByKey.emplace(ck, step);
-					}
-					if (SongsByKey.count(ck) == 0u) {
-						SongsByKey.emplace(ck, song);
-					}
-				}
-			}
-		}
-	}
-
+	RepointChartKeys(prunedKeys);
 	RemoveEmptyGroups();
+	SyncProfileAfterSongChange(false);
 	m_bGroupsSorted = false;
 	return static_cast<int>(toPrune.size());
 }
@@ -2327,8 +2399,13 @@ SongManager::ValidateOsuLazerPath(const std::string& rawPath,
 	}
 #endif
 
-	ghc::filesystem::path dirPath =
-	  ghc::filesystem::u8path(trimmed).lexically_normal();
+	std::error_code ec;
+	const ghc::filesystem::path rawFsPath = ghc::filesystem::u8path(trimmed);
+	const ghc::filesystem::path absPath =
+	  ghc::filesystem::absolute(rawFsPath, ec);
+	ghc::filesystem::path dirPath = (!ec && !absPath.empty())
+									  ? absPath.lexically_normal()
+									  : rawFsPath.lexically_normal();
 	if (dirPath.filename() == "." && dirPath.has_parent_path()) {
 		dirPath = dirPath.parent_path();
 	}
@@ -2336,7 +2413,6 @@ SongManager::ValidateOsuLazerPath(const std::string& rawPath,
 		dirPath = dirPath.parent_path();
 	}
 
-	std::error_code ec;
 	if (dirPath.empty() || !ghc::filesystem::exists(dirPath, ec) || ec ||
 		!ghc::filesystem::is_directory(dirPath, ec) || ec) {
 		outNormalizedOrReason = "Folder does not exist.";
@@ -2500,6 +2576,23 @@ SongManager::RefreshOsuLazerLibrary() -> OsuLazerRefreshResult
 		SOUND->Flush();
 	}
 
+	const auto isOsuManiaSong = [](Song* song) {
+		if (song == nullptr) {
+			return false;
+		}
+		const std::string& songDir = song->GetSongDir();
+		return BeginsWith(songDir, "/Songs/osu!mania/") ||
+			   BeginsWith(songDir, "Songs/osu!mania/");
+	};
+	FILEMAN->FlushDirCache("/Songs/osu!mania/");
+	std::unordered_map<std::string, unsigned int> preSyncHashes;
+	for (auto* song : m_pSongs) {
+		if (isOsuManiaSong(song)) {
+			preSyncHashes.emplace(song->GetSongDir(),
+								  GetHashForDirectory(song->GetSongDir()));
+		}
+	}
+
 	MESSAGEMAN->Broadcast("DFRStarted");
 
 	const std::vector<std::string> args = {
@@ -2527,6 +2620,38 @@ SongManager::RefreshOsuLazerLibrary() -> OsuLazerRefreshResult
 	}
 
 	const int removed = PruneDeletedSongs();
+
+	// Unlist any osu!mania song folder whose directory hash changed in place
+	// so DifferentialReloadInternal() reloads added or modified difficulties.
+	std::vector<Song*> modifiedSongs;
+	for (auto* song : m_pSongs) {
+		if (!isOsuManiaSong(song)) {
+			continue;
+		}
+		const auto it = preSyncHashes.find(song->GetSongDir());
+		if (it != preSyncHashes.end() &&
+			GetHashForDirectory(song->GetSongDir()) != it->second) {
+			modifiedSongs.emplace_back(song);
+		}
+	}
+	if (!modifiedSongs.empty()) {
+		std::unordered_set<std::string> modifiedKeys;
+		for (auto* song : modifiedSongs) {
+			for (auto* step : song->GetAllSteps()) {
+				if (step != nullptr) {
+					modifiedKeys.insert(step->GetChartKey());
+				}
+			}
+			if (SONGINDEX != nullptr) {
+				SONGINDEX->DeleteSongFromDBByDir(song->GetSongDir());
+			}
+			UnlistSongInternal(song);
+		}
+		RepointChartKeys(modifiedKeys);
+		RemoveEmptyGroups();
+		SyncProfileAfterSongChange(false);
+	}
+
 	const int added = DifferentialReloadInternal();
 
 	Message doneMsg("DFRFinished");
