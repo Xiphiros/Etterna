@@ -6,6 +6,14 @@
 #include <Metal/Metal.h>
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include <fmt/format.h>
@@ -232,4 +240,153 @@ namespace Core::Platform {
 		[NSApp requestUserAttention:NSInformationalRequest];
         return true;
     }
+
+	static bool
+	setCloseOnExec(int fd)
+	{
+		const int flags = fcntl(fd, F_GETFD);
+		return flags >= 0 && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0;
+	}
+
+	static void
+	reapChildBlocking(pid_t pid, int& status)
+	{
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+		}
+	}
+
+	int
+	runProcess(const ghc::filesystem::path& executable,
+			   const std::vector<std::string>& args,
+			   int timeoutMs)
+	{
+		const std::string exeStr = executable.u8string();
+		if (exeStr.empty()) {
+			return -1;
+		}
+
+		int errPipe[2] = { -1, -1 };
+		if (pipe(errPipe) != 0) {
+			return -1;
+		}
+		setCloseOnExec(errPipe[0]);
+		setCloseOnExec(errPipe[1]);
+
+		std::vector<char*> argv;
+		argv.reserve(args.size() + 2);
+		argv.push_back(const_cast<char*>(exeStr.c_str()));
+		for (const auto& arg : args) {
+			argv.push_back(const_cast<char*>(arg.c_str()));
+		}
+		argv.push_back(nullptr);
+
+		const pid_t pid = fork();
+		if (pid < 0) {
+			close(errPipe[0]);
+			close(errPipe[1]);
+			return -1;
+		}
+		if (pid == 0) {
+			close(errPipe[0]);
+			const int devNull = open("/dev/null", O_RDONLY);
+			if (devNull >= 0) {
+				dup2(devNull, STDIN_FILENO);
+				if (devNull != STDIN_FILENO) {
+					close(devNull);
+				}
+			}
+			execv(exeStr.c_str(), argv.data());
+			const int err = errno;
+			const ssize_t ignored = write(errPipe[1], &err, sizeof(err));
+			(void)ignored;
+			close(errPipe[1]);
+			_exit(127);
+		}
+
+		close(errPipe[1]);
+		int childErrno = 0;
+		ssize_t nread = 0;
+		do {
+			nread = read(errPipe[0], &childErrno, sizeof(childErrno));
+		} while (nread < 0 && errno == EINTR);
+		close(errPipe[0]);
+
+		int status = 0;
+		if (nread > 0 && childErrno != 0) {
+			reapChildBlocking(pid, status);
+			return -1;
+		}
+
+		const auto deadline = std::chrono::steady_clock::now() +
+							  std::chrono::milliseconds(std::max(timeoutMs, 0));
+		while (true) {
+			const pid_t waited = waitpid(pid, &status, WNOHANG);
+			if (waited == pid) {
+				return WIFEXITED(status) ? WEXITSTATUS(status) : -3;
+			}
+			if (waited < 0) {
+				if (errno == EINTR) {
+					continue;
+				}
+				return -1;
+			}
+			if (std::chrono::steady_clock::now() >= deadline) {
+				kill(pid, SIGTERM);
+				const auto killDeadline =
+				  std::chrono::steady_clock::now() + std::chrono::seconds(1);
+				bool reaped = false;
+				while (std::chrono::steady_clock::now() < killDeadline) {
+					if (waitpid(pid, &status, WNOHANG) == pid) {
+						reaped = true;
+						break;
+					}
+					std::this_thread::sleep_for(std::chrono::milliseconds(20));
+				}
+				if (!reaped) {
+					kill(pid, SIGKILL);
+					reapChildBlocking(pid, status);
+				}
+				return -2;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+	}
+
+	std::string
+	browseForFolder(const std::string& title, const std::string& initialPath)
+	{
+		__block std::string selected;
+		auto showPanel = ^{
+		  @autoreleasepool {
+			  NSOpenPanel* panel = [NSOpenPanel openPanel];
+			  panel.canChooseFiles = NO;
+			  panel.canChooseDirectories = YES;
+			  panel.allowsMultipleSelection = NO;
+			  if (!title.empty()) {
+				  panel.message = @(title.c_str());
+			  }
+			  if (!initialPath.empty()) {
+				  std::error_code ec;
+				  if (ghc::filesystem::is_directory(
+						ghc::filesystem::u8path(initialPath), ec) &&
+					  !ec) {
+					  panel.directoryURL =
+						[NSURL fileURLWithPath:@(initialPath.c_str())
+								   isDirectory:YES];
+				  }
+			  }
+			  if ([panel runModal] == NSModalResponseOK &&
+				  panel.URL.path != nil) {
+				  selected = panel.URL.path.UTF8String;
+			  }
+		  }
+		};
+
+		if ([NSThread isMainThread]) {
+			showPanel();
+		} else {
+			dispatch_sync(dispatch_get_main_queue(), showPanel);
+		}
+		return selected;
+	}
 }
