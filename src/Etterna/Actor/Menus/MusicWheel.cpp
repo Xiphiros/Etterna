@@ -195,12 +195,30 @@ MusicWheel::ReloadSongList(bool searching, const std::string& findme)
 		firstItemBefore = m__WheelItemDatas[GAMESTATE->m_SortOrder].at(1)->m_pSong;
 	}
 
+	auto clearStaleExpandedSection = [&]() {
+		if (m_sExpandedSectionName.empty()) {
+			return;
+		}
+		const auto& items = m__WheelItemDatas[GAMESTATE->m_SortOrder];
+		const bool exists = std::any_of(
+		  items.begin(), items.end(), [&](const MusicWheelItemData* d) {
+			  return d != nullptr && d->m_Type == WheelItemDataType_Section &&
+					 d->m_sText == m_sExpandedSectionName;
+		  });
+		if (!exists) {
+			m_sExpandedSectionName.clear();
+			GAMESTATE->sExpandedSectionName.clear();
+		}
+	};
+
 	// when cancelling a search stay in the pack of your match... this should be
 	// more intuitive and relevant behavior -mina
 	if (findme.empty() && !lastvalidsearch.empty()) {
 		lastvalidsearch = "";
-		m_WheelItemDatasStatus[GAMESTATE->m_SortOrder] = INVALID;
+		FOREACH_ENUM(SortOrder, so)
+		m_WheelItemDatasStatus[so] = INVALID;
 		readyWheelItemsData(GAMESTATE->m_SortOrder, false, findme);
+		clearStaleExpandedSection();
 		SetOpenSection(m_sExpandedSectionName);
 		RebuildWheelItems();
 		SelectSection(m_sExpandedSectionName);
@@ -216,6 +234,7 @@ MusicWheel::ReloadSongList(bool searching, const std::string& findme)
 	m_WheelItemDatasStatus[so] = INVALID;
 	// rebuild the info associated with this sort order
 	readyWheelItemsData(GAMESTATE->m_SortOrder, searching, findme);
+	clearStaleExpandedSection();
 	// re-open the section to refresh song counts, etc.
 	SetOpenSection(m_sExpandedSectionName);
 	// navigate to the song nearest to what was previously selected
