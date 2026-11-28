@@ -452,6 +452,69 @@ ScreenSelectMusic::DifferentialReload()
 	}
 }
 
+SongManager::OsuLazerRefreshResult
+ScreenSelectMusic::RefreshOsuLazerLibrary()
+{
+	std::string currentHoveredGroup;
+	if (!m_MusicWheel.IsEmpty() && m_MusicWheel.GetNumItems() > 0 &&
+		m_MusicWheel.GetCurrentIndex() >= 0 &&
+		m_MusicWheel.GetCurrentIndex() <
+		  static_cast<int>(m_MusicWheel.GetNumItems())) {
+		currentHoveredGroup = m_MusicWheel.GetCurrentGroup();
+	}
+
+	const auto result = SONGMAN->RefreshOsuLazerLibrary();
+	if (!result.ok) {
+		SCREENMAN->SystemMessage(result.error);
+		return result;
+	}
+
+	if (!IsTransitioning() && m_SelectionState != SelectionState_Finalized) {
+		const auto groupExists = [](const std::string& name) {
+			return !name.empty() &&
+				   (SONGMAN->DoesSongGroupExist(name) ||
+					SongManager::GetPlaylists().count(name) != 0u);
+		};
+
+		const Song* survivingSong = GAMESTATE->m_pCurSong.Get();
+		const auto expandedGroup = m_MusicWheel.GetExpandedSectionName();
+		if (!expandedGroup.empty() && !groupExists(expandedGroup)) {
+			m_MusicWheel.SetOpenSection("");
+		}
+
+		m_MusicWheel.ReloadSongList(false, "");
+
+		if (survivingSong != nullptr) {
+			if (!m_MusicWheel.SelectSongOrCourse()) {
+				m_MusicWheel.SetOpenSection("");
+			}
+		} else if (groupExists(currentHoveredGroup) &&
+				   m_MusicWheel.SelectSection(currentHoveredGroup)) {
+			m_MusicWheel.SetOpenSection(currentHoveredGroup);
+		} else {
+			m_MusicWheel.SetOpenSection("");
+			m_MusicWheel.SelectSongOrCourse();
+		}
+	}
+
+	if (result.added == 0 && result.removed == 0) {
+		SCREENMAN->SystemMessage("osu!lazer library is already up to date.");
+	} else if (result.added > 0 && result.removed > 0) {
+		SCREENMAN->SystemMessage(
+		  ssprintf("osu!lazer library synced: +%d added, -%d removed.",
+				   result.added,
+				   result.removed));
+	} else if (result.added > 0) {
+		SCREENMAN->SystemMessage(
+		  ssprintf("osu!lazer library synced: +%d added.", result.added));
+	} else {
+		SCREENMAN->SystemMessage(
+		  ssprintf("osu!lazer library synced: -%d removed.", result.removed));
+	}
+
+	return result;
+}
+
 bool
 ScreenSelectMusic::Input(const InputEventPlus& input)
 {
@@ -2283,6 +2346,12 @@ class LunaScreenSelectMusic : public Luna<ScreenSelectMusic>
 		
 		return 1;
 	}
+	static int RefreshOsuLazerLibrary(T* p, lua_State* L)
+	{
+		const auto res = p->RefreshOsuLazerLibrary();
+		SongManager::PushOsuLazerRefreshResult(L, res);
+		return 1;
+	}
 	LunaScreenSelectMusic()
 	{
 		ADD_METHOD(OpenOptions);
@@ -2310,6 +2379,7 @@ class LunaScreenSelectMusic : public Luna<ScreenSelectMusic>
 		ADD_METHOD(GoalFromCurrentChart);
 		ADD_METHOD(AddCurrentChartToActivePlaylist);
 		ADD_METHOD(CachePackForRanking);
+		ADD_METHOD(RefreshOsuLazerLibrary);
 	}
 };
 
