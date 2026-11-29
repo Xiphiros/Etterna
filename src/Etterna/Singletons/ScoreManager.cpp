@@ -320,10 +320,9 @@ ScoresForChart::SetTopScores()
 }
 
 auto
-ScoresForChart::GetTopScoresForUploading()
-  -> const std::vector<HighScore*>
+ScoresForChart::GetTopScoresForUploading() -> const std::vector<HighScore*>
 {
-	std::vector<HighScore*> o {};
+	std::vector<HighScore*> o{};
 	for (auto& atRate : ScoresByRate) {
 
 		HighScore* withReplay = nullptr;
@@ -343,7 +342,8 @@ ScoresForChart::GetTopScoresForUploading()
 			} else if (!a->GetChordCohesion() && b->GetChordCohesion()) {
 				return true;
 			}
-			if (a->GetGrade() != Grade_Failed && b->GetGrade() == Grade_Failed) {
+			if (a->GetGrade() != Grade_Failed &&
+				b->GetGrade() == Grade_Failed) {
 				return true;
 			} else if (a->GetGrade() == Grade_Failed &&
 					   b->GetGrade() != Grade_Failed) {
@@ -413,7 +413,7 @@ ScoreManager::GetAllPBsPreferringReplays(const std::string& profileID)
 	// if no replay is present, just pick the best
 	// this is mostly just for InitialScoreSync
 	// (this is also super slow)
-	std::vector<HighScore*> o {};
+	std::vector<HighScore*> o{};
 	try {
 		for (auto& scoresForChart : pscores.at(profileID)) {
 			if (!SONGMAN->IsChartLoaded(scoresForChart.first)) {
@@ -426,7 +426,8 @@ ScoreManager::GetAllPBsPreferringReplays(const std::string& profileID)
 	} catch (std::exception& e) {
 		// can happen if profile doesnt exist
 		Locator::getLogger()->error(
-		  "Exception caught in GetAllPBsPreferringReplays, exiting early: {}", e.what());
+		  "Exception caught in GetAllPBsPreferringReplays, exiting early: {}",
+		  e.what());
 		return o;
 	}
 	return o;
@@ -636,7 +637,10 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 				}
 
 				// don't waste time on <= 0%s or > 100%s
-				if (ssrpercent <= 0.f || ssrpercent > 1.f || !steps->IsRecalcValid()) {
+				const bool isMultiKey = steps->IsMultiKeyRatedStepsType();
+				if (ssrpercent <= 0.f || ssrpercent > 1.f ||
+					(isMultiKey && hs->GetGrade() == Grade_Failed) ||
+					(!isMultiKey && !steps->IsRecalcValid())) {
 					if (ssrpercent > 1.f) {
 						hs->SetSSRNormPercent(0.f);
 						hs->SetWifeScore(0.f);
@@ -653,30 +657,32 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 					continue;
 				}
 
-				const std::vector<NoteInfo>* serializednd_ptr = nullptr;
-				if (!steps->serializenotedatacache.empty()) {
-					serializednd_ptr = &(steps->serializenotedatacache);
-				} else {
-					// notedata hasn't been loaded yet if we didn't rescore
-					if (!remarried) {
-						steps->GetNoteData(nd);
-					}
-					const auto& serializednd = nd.SerializeNoteData2(td);
-					serializednd_ptr = &serializednd;
-				}
-
-				const auto& serializednd = *serializednd_ptr;
 				std::vector<float> dakine;
+				if (isMultiKey) {
+					dakine = ComputeMultiKeyScoreSSRs(
+					  steps, musicrate, ssrpercent, hs->GetGrade());
+				} else {
+					const std::vector<NoteInfo>* serializednd_ptr = nullptr;
+					if (!steps->serializenotedatacache.empty()) {
+						serializednd_ptr = &(steps->serializenotedatacache);
+					} else {
+						// notedata hasn't been loaded yet if we didn't rescore
+						if (!remarried) {
+							steps->GetNoteData(nd);
+						}
+						const auto& serializednd = nd.SerializeNoteData2(td);
+						serializednd_ptr = &serializednd;
+					}
 
-				// dakine = MinaSDCalc(serializednd, musicrate,
-				// ssrpercent);
-				const unsigned columnCount =
-				  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
-				dakine = MinaSDCalc(serializednd,
-									musicrate,
-									ssrpercent,
-									columnCount,
-									per_thread_calc.get());
+					const auto& serializednd = *serializednd_ptr;
+					const unsigned columnCount =
+					  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
+					dakine = MinaSDCalc(serializednd,
+										musicrate,
+										ssrpercent,
+										columnCount,
+										per_thread_calc.get());
+				}
 
 				auto ssrVals = dakine;
 				FOREACH_ENUM(Skillset, ss)
@@ -816,9 +822,12 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 				}
 
 				const auto ssrpercent = hs->GetSSRNormPercent();
+				const bool isMultiKey = steps->IsMultiKeyRatedStepsType();
 
 				// don't waste time on <= 0%s
-				if (ssrpercent <= 0.f || !steps->IsRecalcValid()) {
+				if (ssrpercent <= 0.f || ssrpercent > 1.f ||
+					(isMultiKey && hs->GetGrade() == Grade_Failed) ||
+					(!isMultiKey && !steps->IsRecalcValid())) {
 					hs->ResetSkillsets();
 					continue;
 				}
@@ -830,18 +839,21 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 
 				auto* td = steps->GetTimingData();
 				NoteData nd;
-				steps->GetNoteData(nd);
-
-				auto serializednd = nd.SerializeNoteData2(td);
 				std::vector<float> dakine;
-
+				if (isMultiKey) {
+					dakine = ComputeMultiKeyScoreSSRs(
+					  steps, musicrate, ssrpercent, hs->GetGrade());
+				} else {
+					steps->GetNoteData(nd);
+					auto serializednd = nd.SerializeNoteData2(td);
 					const unsigned columnCount =
-				  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
-				dakine = MinaSDCalc(serializednd,
-									musicrate,
-									ssrpercent,
-									columnCount,
-									per_thread_calc.get());
+					  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
+					dakine = MinaSDCalc(serializednd,
+										musicrate,
+										ssrpercent,
+										columnCount,
+										per_thread_calc.get());
+				}
 
 				auto ssrVals = dakine;
 				FOREACH_ENUM(Skillset, ss)
@@ -858,6 +870,22 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 		};
 
 	parallelExecution<HighScore*>(scores, callback);
+}
+
+auto
+ScoreManager::ComputeMultiKeyScoreSSRs(Steps* steps,
+									   float musicrate,
+									   float ssrpercent,
+									   Grade grade) -> std::vector<float>
+{
+	if (steps == nullptr || !steps->IsMultiKeyRatedStepsType() ||
+		grade == Grade_Failed || ssrpercent <= 0.0f) {
+		return std::vector<float>(NUM_Skillset, 0.0f);
+	}
+	if (!steps->HasMultiKeyCache()) {
+		steps->ComputeMultiKeyCache();
+	}
+	return steps->ComputeMultiKeySSRs(musicrate, ssrpercent);
 }
 
 void
@@ -886,7 +914,8 @@ ScoreManager::CalcPlayerRating(float& prating,
 		}
 
 		std::vector<float> ssrs = SortTopSSRPtrs(ss, profileID, true);
-		pskillsets[ss] = aggregate_skill(ssrs, 0.1L, (float)1.05, 0.0, (float)10.24);
+		pskillsets[ss] =
+		  aggregate_skill(ssrs, 0.1L, (float)1.05, 0.0, (float)10.24);
 		CLAMP(pskillsets[ss], 0.F, 100.F);
 		skillz.push_back(pskillsets[ss]);
 	}
@@ -900,7 +929,9 @@ ScoreManager::CalcPlayerRating(float& prating,
 }
 
 std::vector<float>
-ScoreManager::SortTopSSRPtrs(Skillset ss, const std::string& profileID, bool getSSRs)
+ScoreManager::SortTopSSRPtrs(Skillset ss,
+							 const std::string& profileID,
+							 bool getSSRs)
 {
 	std::vector<float> o;
 	TopSSRs.clear();
@@ -939,7 +970,8 @@ ScoreManager::SortTopSSRPtrs(Skillset ss, const std::string& profileID, bool get
 }
 
 std::map<DateTime, std::vector<float>>
-ScoreManager::GetPlayerRatingOverTime(const std::string& profileID) {
+ScoreManager::GetPlayerRatingOverTime(const std::string& profileID)
+{
 	// returns DateTimes mapped to skillset ratings
 	std::map<DateTime, std::vector<float>> ssrsByDate;
 
@@ -992,12 +1024,13 @@ ScoreManager::GetPlayerRatingOverTime(const std::string& profileID) {
 				  }
 
 				  std::vector<float> ssrs = ssrsInUse[ss];
-				  skillz[ss] = aggregate_skill(ssrs, 0.1L, (float)1.05, 0.0, (float)10.24);
+				  skillz[ss] =
+					aggregate_skill(ssrs, 0.1L, (float)1.05, 0.0, (float)10.24);
 				  CLAMP(skillz[ss], 0.F, 100.F);
 			  }
 			  // player overall by aggregation
 			  // skillz[Skill_Overall] =
-			  //aggregate_skill(skillz, 0.1L, (float)1.125, 0.0, (float)10.24);
+			  // aggregate_skill(skillz, 0.1L, (float)1.125, 0.0, (float)10.24);
 			  // player overall by average
 			  skillz[Skill_Overall] =
 				std::reduce(skillz.begin(), skillz.end()) /
@@ -1163,7 +1196,8 @@ ScoreManager::ImportScore(const HighScore& hs_, const std::string& profileID)
 }
 
 void
-ScoreManager::RegisterScoreInProfile(HighScore* hs_, const std::string& profileID)
+ScoreManager::RegisterScoreInProfile(HighScore* hs_,
+									 const std::string& profileID)
 {
 	AllProfileScores[profileID].emplace_back(hs_);
 }
@@ -1204,7 +1238,6 @@ ScoreManager::GetPlaycountPerSkillset(const std::string& profileID)
 	}
 	return counts;
 }
-
 
 // Write scores to xml
 auto
@@ -1387,7 +1420,9 @@ ScoresAtRate::LoadFromNode(const XNode* node,
 		 * and while it sort of makes sense from a user convenience aspect
 		 * to allow this, it definitely does not make sense from a clarity
 		 * or consistency perspective */
-		if ((oldcalc || getremarried || notnormalized || broke || negbpmrecalc) && SONGMAN->IsChartLoaded(ck)) {
+		if ((oldcalc || getremarried || notnormalized || broke ||
+			 negbpmrecalc) &&
+			SONGMAN->IsChartLoaded(ck)) {
 			SCOREMAN->scorestorecalc.emplace_back(&hs);
 		}
 	}
@@ -1448,8 +1483,8 @@ ScoresForChart::GetScoresAtRate(const int& rate) -> ScoresAtRate*
 }
 
 auto
-ScoreManager::GetScoresForChart(const std::string& ck, const std::string& profileID)
-  -> ScoresForChart*
+ScoreManager::GetScoresForChart(const std::string& ck,
+								const std::string& profileID) -> ScoresForChart*
 {
 	auto it = (pscores[profileID]).find(ck);
 	if (it != (pscores[profileID]).end()) {
@@ -1628,10 +1663,10 @@ class LunaScoreManager : public Luna<ScoreManager>
 	{
 		auto* profile = Luna<Profile>::check(L, 1);
 		auto& s = profile->m_sProfileID;
-		// each index in the resulting vector here is essentially equal to Skillset
-		// except it is offset by 1: position 0 is Stream (at the time of writing)
-		// Overall is nowhere to be found because that doesn't make sense.
-		// expecting a profile ID here
+		// each index in the resulting vector here is essentially equal to
+		// Skillset except it is offset by 1: position 0 is Stream (at the time
+		// of writing) Overall is nowhere to be found because that doesn't make
+		// sense. expecting a profile ID here
 		auto v = p->GetPlaycountPerSkillset(s);
 		LuaHelpers::CreateTableFromArray(v, L);
 
@@ -1690,5 +1725,4 @@ class LunaScoreManager : public Luna<ScoreManager>
 };
 
 // put this here because didnt want to include lua in MinaCalc
-LuaFunction(GetCalcVersion, GetCalcVersion())
-LUA_REGISTER_CLASS(ScoreManager)
+LuaFunction(GetCalcVersion, GetCalcVersion()) LUA_REGISTER_CLASS(ScoreManager)
