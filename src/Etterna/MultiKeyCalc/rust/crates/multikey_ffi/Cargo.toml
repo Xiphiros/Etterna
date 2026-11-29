@@ -1,0 +1,22 @@
+[package]
+name = "multikey_ffi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "multikey_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+jsmath = { path = "../jsmath" }
+chart-parser = { path = "../chart-parser" }
+dan-core = { path = "../dan-core" }
+prism = { path = "../prism" }
+ln-skill = { path = "../ln-skill" }
+leoblack-parser = { path = "../leoblack-parser" }
+leoblack-rework = { path = "../leoblack-rework" }
+leoblack-estimators = { path = "../leoblack-estimators" }
+chart-pipeline = { path = "../chart-pipeline" }
+dan-calc = { path = "../dan-calc" }
