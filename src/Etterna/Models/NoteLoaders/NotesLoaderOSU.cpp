@@ -587,6 +587,17 @@ MakeUniqueChartName(const std::string& preferred,
 	return base;
 }
 
+float
+ParseOverallDifficulty(const ParsedOsuFile& parsed)
+{
+	double od = -1.0;
+	if (TryParseDouble(GetField(parsed.difficulty, "OverallDifficulty"), od) &&
+		od >= 0.0 && od <= 20.0) {
+		return static_cast<float>(od);
+	}
+	return -1.0f;
+}
+
 } // namespace
 
 void
@@ -640,6 +651,13 @@ OsuLoader::LoadNoteDataFromSimfile(const std::string& path, Steps& out)
 		timing = &fallbackTiming;
 	}
 
+	if (out.GetOsuOD() < 0.0f) {
+		const float od = ParseOverallDifficulty(parsed);
+		if (od >= 0.0f) {
+			out.SetOsuOD(od);
+		}
+	}
+
 	PopulateNoteData(out, keymode, *timing, taps, holds);
 	return !out.IsNoteDataEmpty();
 }
@@ -688,6 +706,7 @@ OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 		auto* chart = out.CreateSteps();
 		chart->SetFilename(fullPath);
 		chart->m_StepsType = stepsType;
+		chart->SetOsuOD(ParseOverallDifficulty(parsed));
 		BuildTimingData(parsed.timingPoints,
 						FindEarliestNoteMs(taps, holds),
 						chart->m_Timing);
