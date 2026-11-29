@@ -335,6 +335,7 @@ SongManager::DifferentialReloadInternal() -> int
 	newsongs += DifferentialReloadDir(ADDITIONAL_SONGS_DIR);
 	LoadEnabledSongsFromPref();
 	if (newsongs > 0) {
+		BackfillMultiKeyRatings(nullptr);
 		SortSongs();
 		SyncProfileAfterSongChange(true);
 	}
@@ -591,6 +592,7 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	LoadStepManiaSongDir(ADDITIONAL_SONGS_DIR, ld);
 	LoadEnabledSongsFromPref();
 	SONGINDEX->delay_save_cache = false;
+	BackfillMultiKeyRatings(ld);
 
 	Locator::getLogger()->info("InitSongsFromDisk Found {} songs in {} seconds",
 							   static_cast<unsigned int>(m_pSongs.size()),
@@ -600,6 +602,166 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	}
 
 	cache.clear();
+}
+
+void
+SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
+{
+	if (SONGINDEX == nullptr) {
+		return;
+	}
+	RageTimer tm;
+	std::unordered_map<std::string, StepsMultiKeyCache> cachedRows;
+	SONGINDEX->LoadAllMultiKeyRatings(cachedRows);
+
+	std::unordered_map<std::string, std::vector<Steps*>> missingByKey;
+	std::unordered_map<std::string, StepsMultiKeyCache> pendingSaveByKey;
+	size_t attachedCount = 0;
+
+	for (auto* song : m_pSongs) {
+		if (song == nullptr) {
+			continue;
+		}
+		for (auto* steps : song->GetAllSteps()) {
+			if (steps == nullptr || !steps->IsMultiKeyRatedStepsType()) {
+				continue;
+			}
+			const auto& ck = steps->GetChartKey();
+			if (ck.empty()) {
+				continue;
+			}
+			if (steps->HasMultiKeyCache()) {
+				if (cachedRows.find(ck) == cachedRows.end()) {
+					pendingSaveByKey.emplace(ck, steps->GetMultiKeyCache());
+				}
+				continue;
+			}
+			auto it = cachedRows.find(ck);
+			if (it != cachedRows.end()) {
+				steps->SetMultiKeyCache(it->second);
+				if (steps->GetOsuOD() < 0.0f && it->second.osuOd >= 0.0f) {
+					steps->SetOsuOD(it->second.osuOd);
+				}
+				++attachedCount;
+			} else {
+				missingByKey[ck].push_back(steps);
+			}
+		}
+	}
+
+	size_t computedCount = 0;
+	if (!missingByKey.empty()) {
+		struct BackfillChartItem
+		{
+			std::string chartKey;
+			Steps* primary = nullptr;
+			std::vector<Steps*> allSteps;
+		};
+		std::unordered_map<Song*, std::vector<BackfillChartItem>> bySong;
+		for (auto& [ck, list] : missingByKey) {
+			if (list.empty()) {
+				continue;
+			}
+			bySong[list.front()->m_pSong].push_back(
+			  BackfillChartItem{ ck, list.front(), std::move(list) });
+		}
+		std::vector<std::vector<BackfillChartItem>> songBatches;
+		songBatches.reserve(bySong.size());
+		for (auto& [songPtr, items] : bySong) {
+			songBatches.push_back(std::move(items));
+		}
+
+		const size_t totalMissing = missingByKey.size();
+		if (ld != nullptr) {
+			ld->SetProgress(0);
+			ld->SetIndeterminate(false);
+			ld->SetTotalWork(static_cast<int>(totalMissing));
+			ld->SetText("Calculating multi-key ratings");
+		}
+		const int onePercent =
+		  std::max(static_cast<int>(totalMissing / 100), 1);
+
+		std::mutex resultsMutex;
+		std::vector<std::pair<std::string, StepsMultiKeyCache>> computedRows;
+		computedRows.reserve(totalMissing);
+
+		auto worker =
+		  [onePercent, &resultsMutex, &computedRows](
+			std::pair<vectorIt<std::vector<BackfillChartItem>>,
+					  vectorIt<std::vector<BackfillChartItem>>> workload,
+			ThreadData* data) {
+			  int done = 0;
+			  int lastReported = 0;
+			  for (auto it = workload.first; it != workload.second; ++it) {
+				  for (auto& item : *it) {
+					  if (item.primary->ComputeMultiKeyCache()) {
+						  const auto& cache = item.primary->GetMultiKeyCache();
+						  std::lock_guard<std::mutex> lk(resultsMutex);
+						  computedRows.emplace_back(item.chartKey, cache);
+					  }
+					  ++done;
+					  if (done % onePercent == 0) {
+						  data->_progress += done - lastReported;
+						  lastReported = done;
+						  data->setUpdated(true);
+					  }
+				  }
+			  }
+			  if (done > lastReported) {
+				  data->_progress += done - lastReported;
+				  data->setUpdated(true);
+			  }
+		  };
+		auto onUpdate = [ld](int progress) {
+			if (ld != nullptr) {
+				ld->SetProgress(progress);
+			}
+		};
+		parallelExecution<std::vector<BackfillChartItem>>(
+		  songBatches, onUpdate, worker, nullptr);
+
+		std::unordered_map<std::string, StepsMultiKeyCache> computedMap;
+		computedMap.reserve(computedRows.size());
+		for (const auto& [ck, mk] : computedRows) {
+			computedMap.emplace(ck, mk);
+			pendingSaveByKey.emplace(ck, mk);
+		}
+		computedCount = computedMap.size();
+
+		for (const auto& batch : songBatches) {
+			for (const auto& item : batch) {
+				auto it = computedMap.find(item.chartKey);
+				if (it == computedMap.end()) {
+					continue;
+				}
+				for (size_t i = 1; i < item.allSteps.size(); ++i) {
+					item.allSteps[i]->SetMultiKeyCache(it->second);
+					if (item.allSteps[i]->GetOsuOD() < 0.0f &&
+						it->second.osuOd >= 0.0f) {
+						item.allSteps[i]->SetOsuOD(it->second.osuOd);
+					}
+				}
+			}
+		}
+	}
+
+	if (!pendingSaveByKey.empty()) {
+		std::vector<std::pair<std::string, StepsMultiKeyCache>> toSave;
+		toSave.reserve(pendingSaveByKey.size());
+		for (auto& [ck, mk] : pendingSaveByKey) {
+			toSave.emplace_back(ck, mk);
+		}
+		SONGINDEX->SaveMultiKeyRatingsBatch(toSave);
+	}
+
+	if (attachedCount > 0 || computedCount > 0) {
+		Locator::getLogger()->info(
+		  "BackfillMultiKeyRatings: attached {} cached, computed {} new in "
+		  "{:.2f}s",
+		  attachedCount,
+		  computedCount,
+		  tm.GetDeltaTime());
+	}
 }
 
 void
@@ -2930,6 +3092,20 @@ class LunaSongManager : public Luna<SongManager>
 		return 1;
 	}
 
+	static auto GetMultiKeyCalcInfo(T* p, lua_State* L) -> int
+	{
+		lua_createtable(L, 0, 4);
+		lua_pushinteger(L, SongCacheIndex::kMultiKeyCalcVersion);
+		lua_setfield(L, -2, "version");
+		lua_pushstring(L, "proj7k");
+		lua_setfield(L, -2, "kb7");
+		lua_pushstring(L, "prism");
+		lua_setfield(L, -2, "prism");
+		lua_pushstring(L, "mania-hub+polaris");
+		lua_setfield(L, -2, "dan");
+		return 1;
+	}
+
 	LunaSongManager()
 	{
 		ADD_METHOD(GetAllSongs);
@@ -2963,6 +3139,7 @@ class LunaSongManager : public Luna<SongManager>
 		ADD_METHOD(DetectOsuLazerPath);
 		ADD_METHOD(BrowseOsuLazerPath);
 		ADD_METHOD(RefreshOsuLazerLibrary);
+		ADD_METHOD(GetMultiKeyCalcInfo);
 	}
 };
 
