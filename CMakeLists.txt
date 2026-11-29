@@ -181,6 +181,7 @@ endif()
 
 ## Source - Add source to the Etterna target
 add_subdirectory(src/Etterna)
+target_link_libraries(Etterna PRIVATE multikey_calc)
 add_subdirectory(src/arch)
 add_subdirectory(src/archutils)
 add_subdirectory(src/RageUtil)
