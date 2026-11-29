@@ -8,6 +8,16 @@
 #include "RageUtil/Utils/RageUtil_CachedObject.h"
 #include "Etterna/Models/Misc/TimingData.h"
 #include "Etterna/Models/NoteData/NoteData.h"
+#include "Etterna/MultiKeyCalc/MultiKeyCalc.h"
+
+struct StepsMultiKeyCache
+{
+	bool valid = false;
+	int32_t calcVer = 0;
+	float osuOd = -1.0f;
+	double lnRatio = 0.0;
+	std::array<MultiKeyCalc::RateRatings, MultiKeyCalc::kRateCount> rates{};
+};
 
 class Profile;
 struct lua_State;
@@ -46,7 +56,7 @@ class Steps
 	/** @brief Destroy the Steps that are no longer needed. */
 	~Steps();
 
-	auto operator=(const Steps &) -> Steps&;
+	auto operator=(const Steps&) -> Steps&;
 
 	// initializers
 	void CopyFrom(Steps* pSource, StepsType ntTo);
@@ -220,6 +230,29 @@ class Steps
 	}
 	auto GetMSD(float rate, Skillset ss) const -> float;
 
+	static constexpr int kMultiKeyCalcVersion = 1;
+	auto GetOsuOD() const -> float { return m_fOsuOD; }
+	void SetOsuOD(float od) { m_fOsuOD = od; }
+	auto IsMultiKeyRatedStepsType() const -> bool;
+	auto HasMultiKeyCache() const -> bool { return m_MultiKeyCache.valid; }
+	auto GetMultiKeyCache() const -> const StepsMultiKeyCache&
+	{
+		return m_MultiKeyCache;
+	}
+	void SetMultiKeyCache(const StepsMultiKeyCache& cache)
+	{
+		m_MultiKeyCache = cache;
+	}
+	auto ExtractMultiKeyNotes() const -> std::vector<MultiKeyCalc::NoteEvent>;
+	auto ComputeMultiKeyCache() -> bool;
+	auto ComputeMultiKeyCacheFromNoteData(const NoteData& nd,
+										  const TimingData* td) -> bool;
+	auto InterpolateMultiKeyRatings(float rate) const
+	  -> MultiKeyCalc::RateRatings;
+	auto ComputeMultiKeySSRs(float rate, float ssrpercent) const
+	  -> std::vector<float>;
+	auto GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>;
+
 	/* This is a reimplementation of the lua version of the script to generate
 	chart keys, except this time using the notedata stored in game memory
 	immediately after reading it than parsing it using lua. - Mina */
@@ -286,18 +319,24 @@ class Steps
 
   private:
 	std::string ChartKey = "";
-	struct UniquePtrNoteData {
+	struct UniquePtrNoteData
+	{
 		std::unique_ptr<NoteData> p;
-		UniquePtrNoteData(): p(std::make_unique<NoteData>()) { }
-		UniquePtrNoteData(UniquePtrNoteData& rhs) {
+		UniquePtrNoteData()
+		  : p(std::make_unique<NoteData>())
+		{
+		}
+		UniquePtrNoteData(UniquePtrNoteData& rhs)
+		{
 			p = rhs.p ? std::make_unique<NoteData>(*rhs.p) : nullptr;
 		}
-		UniquePtrNoteData &operator=(const UniquePtrNoteData& rhs) {
+		UniquePtrNoteData& operator=(const UniquePtrNoteData& rhs)
+		{
 			p = rhs.p ? std::make_unique<NoteData>(*rhs.p) : nullptr;
 			return *this;
 		}
-		NoteData *operator->() { return &*p; }
-		NoteData &operator*() { return *p; }
+		NoteData* operator->() { return &*p; }
+		NoteData& operator*() { return *p; }
 	};
 	/* We can have one or both of these; if we have both, they're always
 	 * identical. Call Compress() to force us to only have
@@ -352,6 +391,8 @@ class Steps
 
 	bool m_bDuplicateDifficulty = false;
 	std::vector<std::string> debugstrings;
+	float m_fOsuOD = -1.0f;
+	StepsMultiKeyCache m_MultiKeyCache;
 };
 
 #endif
