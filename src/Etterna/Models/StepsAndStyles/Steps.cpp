@@ -28,9 +28,11 @@
 #include "Core/Services/Locator.hpp"
 #include "RageUtil/Utils/RageUtil.h"
 #include "Etterna/Models/Songs/Song.h"
+#include "Etterna/Models/Songs/SongCacheIndex.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Singletons/SongManager.h"
 #include "Etterna/Singletons/FilterManager.h"
+#include "RageUtil/File/RageFile.h"
 
 #include "Etterna/Models/NoteData/NoteDataStructures.h"
 
@@ -41,6 +43,10 @@
 #include "Etterna/Singletons/CryptManager.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
 #include <thread>
 
 static const char* DisplayBPMNames[] = {
@@ -50,6 +56,183 @@ static const char* DisplayBPMNames[] = {
 };
 XToString(DisplayBPM);
 LuaXType(DisplayBPM);
+
+namespace {
+
+auto
+ExtractNotesFromNoteData(const NoteData& nd, const TimingData* td)
+  -> std::vector<MultiKeyCalc::NoteEvent>
+{
+	std::vector<MultiKeyCalc::NoteEvent> notes;
+	if (td == nullptr) {
+		return notes;
+	}
+	const int tracks = nd.GetNumTracks();
+	if (tracks <= 0) {
+		return notes;
+	}
+	for (int t = 0; t < tracks; ++t) {
+		for (auto it = nd.begin(t); it != nd.end(t); ++it) {
+			const int row = it->first;
+			const TapNote& tn = it->second;
+			if (tn.type != TapNoteType_Tap && tn.type != TapNoteType_HoldHead) {
+				continue;
+			}
+			if (!td->IsJudgableAtRow(row)) {
+				continue;
+			}
+			const double headMs =
+			  static_cast<double>(td->GetTimeFromRowFastNoOffset(row)) * 1000.0;
+			if (tn.type == TapNoteType_HoldHead && tn.iDuration > 0) {
+				const double tailMs =
+				  static_cast<double>(
+					td->GetTimeFromRowFastNoOffset(row + tn.iDuration)) *
+				  1000.0;
+				if (tailMs > headMs) {
+					notes.push_back(
+					  MultiKeyCalc::NoteEvent{ t, headMs, tailMs, true });
+					continue;
+				}
+			}
+			notes.push_back(
+			  MultiKeyCalc::NoteEvent{ t, headMs, headMs, false });
+		}
+	}
+	return notes;
+}
+
+auto
+ReadOsuOdFromFile(const std::string& path) -> float
+{
+	if (path.empty() || make_lower(GetExtension(path)) != "osu") {
+		return -1.0f;
+	}
+	RageFile f;
+	if (!f.Open(path)) {
+		return -1.0f;
+	}
+	std::string line;
+	bool inDifficulty = false;
+	while (f.GetLine(line) > 0) {
+		Trim(line);
+		if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+			static_cast<unsigned char>(line[1]) == 0xBB &&
+			static_cast<unsigned char>(line[2]) == 0xBF) {
+			line.erase(0, 3);
+			Trim(line);
+		}
+		if (line.empty() ||
+			(line.size() >= 2 && line[0] == '/' && line[1] == '/')) {
+			continue;
+		}
+		if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
+			std::string sec = line.substr(1, line.size() - 2);
+			Trim(sec);
+			if (sec == "HitObjects" || sec == "TimingPoints") {
+				break;
+			}
+			inDifficulty = (sec == "Difficulty");
+			continue;
+		}
+		if (!inDifficulty) {
+			continue;
+		}
+		const auto colon = line.find(':');
+		if (colon == std::string::npos) {
+			continue;
+		}
+		std::string key = line.substr(0, colon);
+		std::string val = line.substr(colon + 1);
+		Trim(key);
+		Trim(val);
+		if (key == "OverallDifficulty") {
+			errno = 0;
+			char* end = nullptr;
+			const double od = std::strtod(val.c_str(), &end);
+			if (end != val.c_str() && *end == '\0' && errno != ERANGE &&
+				std::isfinite(od) && od >= 0.0 && od <= 20.0) {
+				return static_cast<float>(od);
+			}
+			return -1.0f;
+		}
+	}
+	return -1.0f;
+}
+
+auto
+ComputeWifeScaleFactor(float ssrpercent) -> float
+{
+	if (!std::isfinite(ssrpercent) || ssrpercent <= 0.0f) {
+		return 0.0f;
+	}
+	const double p = std::clamp(static_cast<double>(ssrpercent), 0.0, 1.0);
+	constexpr double kAnchor = 0.93;
+	constexpr double kLowExp = 1.35;
+	if (p <= kAnchor) {
+		return static_cast<float>(std::pow(p / kAnchor, kLowExp));
+	}
+	const double u = (p - kAnchor) / (1.0 - kAnchor);
+	constexpr double kLinear = (1.0 - kAnchor) * (kLowExp / kAnchor);
+	constexpr double kQuad = 0.06;
+	return static_cast<float>(1.0 + kLinear * u + kQuad * u * u);
+}
+
+auto
+MapMultiKeySkillset(StepsType st,
+					const MultiKeyCalc::RateRatings& r,
+					Skillset ss) -> float
+{
+	if (st == StepsType_kb7_single) {
+		using A = MultiKeyCalc::Axis7K;
+		switch (ss) {
+			case Skill_Overall:
+				return r.overall;
+			case Skill_Stream:
+				return r.axes[static_cast<int>(A::Jack)];
+			case Skill_Jumpstream:
+				return r.axes[static_cast<int>(A::Tech)];
+			case Skill_Handstream:
+				return r.axes[static_cast<int>(A::Speed)];
+			case Skill_Stamina:
+				return r.axes[static_cast<int>(A::Stamina)];
+			case Skill_JackSpeed:
+				return r.axes[static_cast<int>(A::LnGeneral)];
+			case Skill_Chordjack:
+				return r.axes[static_cast<int>(A::LnTech)];
+			case Skill_Technical:
+				return std::max(r.axes[static_cast<int>(A::Inverse)],
+								r.axes[static_cast<int>(A::Release)]);
+			default:
+				return 0.0f;
+		}
+	}
+	if (st == StepsType_dance_solo || st == StepsType_dance_double) {
+		using A = MultiKeyCalc::AxisPrism;
+		switch (ss) {
+			case Skill_Overall:
+				return r.overall;
+			case Skill_Stream:
+				return r.axes[static_cast<int>(A::Chordstream)];
+			case Skill_Jumpstream:
+				return r.axes[static_cast<int>(A::Bracket)];
+			case Skill_Handstream:
+				return r.axes[static_cast<int>(A::Jack)];
+			case Skill_Stamina:
+				return r.axes[static_cast<int>(A::Tech)];
+			case Skill_JackSpeed:
+				return r.axes[static_cast<int>(A::Delay)];
+			case Skill_Chordjack:
+				return r.axes[static_cast<int>(A::Ln)];
+			case Skill_Technical:
+				return r.axes[static_cast<int>(A::Tech)];
+			default:
+				return 0.0f;
+		}
+	}
+	return 0.0f;
+}
+
+} // namespace
 
 Steps::Steps(Song* song)
   : m_StepsType(StepsType_Invalid)
@@ -74,7 +257,8 @@ Steps::Steps(Song* song)
 }
 
 Steps::~Steps() = default;
-auto Steps::operator=(const Steps &) -> Steps& = default;
+auto
+Steps::operator=(const Steps&) -> Steps& = default;
 
 void
 Steps::GetDisplayBpms(DisplayBpms& AddTo, bool bIgnoreCurrentRate) const
@@ -264,9 +448,10 @@ Steps::TidyUpData()
 	// new style, editing a simfile with unrecognized Steps won't silently
 	// delete them. -Kyz
 	if (m_StepsType == StepsType_Invalid) {
-        Locator::getLogger()->debug("Detected steps with unknown style '{}' in '{}'",
-				  m_StepsTypeStr.c_str(),
-				  m_pSong->m_sSongFileName.c_str());
+		Locator::getLogger()->debug(
+		  "Detected steps with unknown style '{}' in '{}'",
+		  m_StepsTypeStr.c_str(),
+		  m_pSong->m_sSongFileName.c_str());
 	} else if (m_StepsTypeStr.empty()) {
 		m_StepsTypeStr = GAMEMAN->GetStepsTypeInfo(m_StepsType).szName;
 	}
@@ -336,9 +521,10 @@ Steps::Decompress()
 	if (!m_sFilename.empty() && m_sNoteDataCompressed.empty()) {
 		// We have NoteData on disk and not in memory. Load it.
 		if (!this->GetNoteDataFromSimfile()) {
-            Locator::getLogger()->warn("Couldn't load the {} chart's NoteData from \"{}\"",
-					  DifficultyToString(m_Difficulty).c_str(),
-					  m_sFilename.c_str());
+			Locator::getLogger()->warn(
+			  "Couldn't load the {} chart's NoteData from \"{}\"",
+			  DifficultyToString(m_Difficulty).c_str(),
+			  m_sFilename.c_str());
 			return;
 		}
 
@@ -375,8 +561,61 @@ Steps::IsSkillsetHighestOfChart(Skillset skill, float rate) -> bool
 }
 
 auto
+Steps::IsMultiKeyRatedStepsType() const -> bool
+{
+	return m_StepsType == StepsType_kb7_single ||
+		   m_StepsType == StepsType_dance_solo ||
+		   m_StepsType == StepsType_dance_double;
+}
+
+auto
+Steps::InterpolateMultiKeyRatings(float rate) const -> MultiKeyCalc::RateRatings
+{
+	MultiKeyCalc::RateRatings out{};
+	if (!m_MultiKeyCache.valid) {
+		return out;
+	}
+	if (!std::isfinite(rate) || rate <= 0.0f) {
+		rate = 1.0f;
+	}
+	if (rate >= 2.0f) {
+		const float scale = 1.0f + (rate - 2.0f) * 0.5f;
+		const auto& hi = m_MultiKeyCache.rates[MultiKeyCalc::kRateCount - 1];
+		out.overall = hi.overall * scale;
+		for (int a = 0; a < MultiKeyCalc::kAxisCount; ++a) {
+			out.axes[a] = hi.axes[a] * scale;
+		}
+		return out;
+	}
+	if (rate <= 0.7f) {
+		const float scale = std::max(1.0f - (0.7f - rate), 0.0f);
+		const auto& lo = m_MultiKeyCache.rates[0];
+		out.overall = lo.overall * scale;
+		for (int a = 0; a < MultiKeyCalc::kAxisCount; ++a) {
+			out.axes[a] = lo.axes[a] * scale;
+		}
+		return out;
+	}
+	const float pos = (rate - MultiKeyCalc::kMinRate) / MultiKeyCalc::kRateStep;
+	const int idx = std::clamp(
+	  static_cast<int>(std::floor(pos)), 0, MultiKeyCalc::kRateCount - 2);
+	const float frac = std::clamp(pos - static_cast<float>(idx), 0.0f, 1.0f);
+	const auto& rLo = m_MultiKeyCache.rates[idx];
+	const auto& rHi = m_MultiKeyCache.rates[idx + 1];
+	out.overall = lerp(frac, rLo.overall, rHi.overall);
+	for (int a = 0; a < MultiKeyCalc::kAxisCount; ++a) {
+		out.axes[a] = lerp(frac, rLo.axes[a], rHi.axes[a]);
+	}
+	return out;
+}
+
+auto
 Steps::GetMSD(float rate, Skillset ss) const -> float
 {
+	if (IsMultiKeyRatedStepsType() && m_MultiKeyCache.valid) {
+		return MapMultiKeySkillset(
+		  m_StepsType, InterpolateMultiKeyRatings(rate), ss);
+	}
 	if (rate > 2.F) // extrapolate from 2x+
 	{
 		const auto pDiff = diffByRate[13][ss];
@@ -407,12 +646,21 @@ Steps::SortSkillsetsAtRate(float rate, bool includeoverall)
 	// for safety
 	CLAMP(rate, .7F, 2.F);
 
-	const auto idx = static_cast<int>(rate * 10) - 7;
-	auto tmp = diffByRate[idx];
 	std::vector<std::pair<Skillset, float>> mort;
-	FOREACH_ENUM(Skillset, ss)
-	if (ss != Skill_Overall || includeoverall) {
-		mort.emplace_back(ss, tmp[ss]);
+	if (IsMultiKeyRatedStepsType() && m_MultiKeyCache.valid) {
+		const auto ratings = InterpolateMultiKeyRatings(rate);
+		FOREACH_ENUM(Skillset, ss)
+		if (ss != Skill_Overall || includeoverall) {
+			mort.emplace_back(ss,
+							  MapMultiKeySkillset(m_StepsType, ratings, ss));
+		}
+	} else {
+		const auto idx = static_cast<int>(rate * 10) - 7;
+		auto tmp = diffByRate[idx];
+		FOREACH_ENUM(Skillset, ss)
+		if (ss != Skill_Overall || includeoverall) {
+			mort.emplace_back(ss, tmp[ss]);
+		}
 	}
 	std::sort(mort.begin(), mort.end(), [](auto& a, auto& b) -> bool {
 		return a.second > b.second;
@@ -436,6 +684,10 @@ Steps::CalcEtternaMetadata(Calc* calc)
 		diffByRate = MinaSDCalc(cereal, columnCount, calc);
 	}
 
+	if (IsMultiKeyRatedStepsType()) {
+		ComputeMultiKeyCacheFromNoteData(*m_pNoteData, GetTimingData());
+	}
+
 	ChartKey = GenerateChartKey(*m_pNoteData, GetTimingData());
 
 	// set first and last second for this steps object
@@ -448,6 +700,140 @@ Steps::CalcEtternaMetadata(Calc* calc)
 
 	m_pNoteData->UnsetNerv();
 	m_pNoteData->UnsetSerializedNoteData();
+}
+
+auto
+Steps::ExtractMultiKeyNotes() const -> std::vector<MultiKeyCalc::NoteEvent>
+{
+	const bool wasFilled = m_bNoteDataIsFilled;
+	if (!wasFilled) {
+		Decompress();
+	}
+	std::vector<MultiKeyCalc::NoteEvent> notes;
+	if (m_bNoteDataIsFilled && m_pNoteData.p != nullptr) {
+		notes = ExtractNotesFromNoteData(*m_pNoteData, GetTimingData());
+	}
+	if (!wasFilled) {
+		Compress();
+	}
+	return notes;
+}
+
+auto
+Steps::ComputeMultiKeyCacheFromNoteData(const NoteData& nd,
+										const TimingData* td) -> bool
+{
+	m_MultiKeyCache = StepsMultiKeyCache{};
+	if (!IsMultiKeyRatedStepsType() || td == nullptr) {
+		return false;
+	}
+	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
+	const auto notes = ExtractNotesFromNoteData(nd, td);
+	if (notes.empty()) {
+		return false;
+	}
+	const auto sweep = MultiKeyCalc::SweepMultiKey14Rates(
+	  keyCount, notes, static_cast<double>(m_fOsuOD));
+	if (!sweep.valid) {
+		return false;
+	}
+	m_MultiKeyCache.valid = true;
+	m_MultiKeyCache.calcVer = kMultiKeyCalcVersion;
+	m_MultiKeyCache.osuOd = m_fOsuOD;
+	m_MultiKeyCache.lnRatio = sweep.ln_ratio;
+	m_MultiKeyCache.rates = sweep.rates;
+	return true;
+}
+
+auto
+Steps::ComputeMultiKeyCache() -> bool
+{
+	m_MultiKeyCache = StepsMultiKeyCache{};
+	if (!IsMultiKeyRatedStepsType()) {
+		return false;
+	}
+	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
+	const auto notes = ExtractMultiKeyNotes();
+	if (notes.empty()) {
+		return false;
+	}
+	const auto sweep = MultiKeyCalc::SweepMultiKey14Rates(
+	  keyCount, notes, static_cast<double>(m_fOsuOD));
+	if (!sweep.valid) {
+		return false;
+	}
+	m_MultiKeyCache.valid = true;
+	m_MultiKeyCache.calcVer = kMultiKeyCalcVersion;
+	m_MultiKeyCache.osuOd = m_fOsuOD;
+	m_MultiKeyCache.lnRatio = sweep.ln_ratio;
+	m_MultiKeyCache.rates = sweep.rates;
+	return true;
+}
+
+auto
+Steps::ComputeMultiKeySSRs(float rate, float ssrpercent) const
+  -> std::vector<float>
+{
+	std::vector<float> out(NUM_Skillset, 0.0f);
+	if (!IsMultiKeyRatedStepsType() || !m_MultiKeyCache.valid) {
+		return out;
+	}
+	const float factor = ComputeWifeScaleFactor(ssrpercent);
+	if (factor <= 0.0f) {
+		return out;
+	}
+	const auto ratings = InterpolateMultiKeyRatings(rate);
+	FOREACH_ENUM(Skillset, ss)
+	{
+		const float base = MapMultiKeySkillset(m_StepsType, ratings, ss);
+		out[ss] = (std::isfinite(base) && base > 0.0f) ? base * factor : 0.0f;
+	}
+	return out;
+}
+
+auto
+Steps::GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>
+{
+	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
+	if (keyCount != 4 && keyCount != 6 && keyCount != 7) {
+		return std::nullopt;
+	}
+	const double effRate =
+	  (std::isfinite(rate) && rate > 0.0f) ? static_cast<double>(rate) : 1.0;
+
+	if (m_fOsuOD < 0.0f && !m_sFilename.empty()) {
+		const float fileOd = ReadOsuOdFromFile(m_sFilename);
+		if (fileOd >= 0.0f) {
+			m_fOsuOD = fileOd;
+		}
+	}
+	const double normOd =
+	  MultiKeyCalc::NormalizeOd(static_cast<double>(m_fOsuOD));
+	const int ratePermille = static_cast<int>(std::llround(effRate * 1000.0));
+	const int odCenti = static_cast<int>(std::llround(normOd * 100.0));
+
+	MultiKeyCalc::DanEstimate est;
+	if (!ChartKey.empty() && SONGINDEX != nullptr &&
+		SONGINDEX->LoadDanCache(ChartKey, ratePermille, odCenti, est) &&
+		est.valid) {
+		return est;
+	}
+
+	const auto notes = ExtractMultiKeyNotes();
+	if (notes.size() < 2) {
+		return std::nullopt;
+	}
+	const double finalOd =
+	  MultiKeyCalc::NormalizeOd(static_cast<double>(m_fOsuOD));
+	const int finalOdCenti = static_cast<int>(std::llround(finalOd * 100.0));
+	est = MultiKeyCalc::EstimateDan(keyCount, notes, effRate, finalOd);
+	if (!est.valid) {
+		return std::nullopt;
+	}
+	if (!ChartKey.empty() && SONGINDEX != nullptr) {
+		SONGINDEX->SaveDanCache(ChartKey, ratePermille, finalOdCenti, est);
+	}
+	return est;
 }
 
 auto
@@ -471,13 +857,14 @@ Steps::DoATestThing(float ev, Skillset ss, float rate, Calc* calc) -> float
 	if (vh.count(prev_vers) != 0U) {
 		last_msd = vh.at(prev_vers);
 	}
-	Locator::getLogger()->info("{:+.2f} : {:+.2f} : {:+.2f} : ({:+06.2f}%) : {:+.2f} : {}",
-			   newcalc[ss],
-			   rate,
-			   newcalc[ss] - ev,
-			   (newcalc[ss] - ev) / ev * 100.F,
-			   newcalc[ss] - last_msd,
-			   m_pSong->GetMainTitle().c_str());
+	Locator::getLogger()->info(
+	  "{:+.2f} : {:+.2f} : {:+.2f} : ({:+06.2f}%) : {:+.2f} : {}",
+	  newcalc[ss],
+	  rate,
+	  newcalc[ss] - ev,
+	  (newcalc[ss] - ev) / ev * 100.F,
+	  newcalc[ss] - last_msd,
+	  m_pSong->GetMainTitle().c_str());
 
 	vh.emplace(std::pair<int, float>(GetCalcVersion(), newcalc[ss]));
 	m_pNoteData->UnsetNerv();
@@ -598,6 +985,7 @@ Steps::CopyFrom(Steps* pSource,
 	noteData.SetNumTracks(GAMEMAN->GetStepsTypeInfo(ntTo).iNumTracks);
 	m_Timing = pSource->m_Timing;
 	this->m_pSong = pSource->m_pSong;
+	this->m_fOsuOD = pSource->m_fOsuOD;
 	this->SetNoteData(noteData);
 	this->SetDescription(pSource->GetDescription());
 	this->SetDifficulty(pSource->GetDifficulty());
@@ -762,7 +1150,6 @@ Steps::GetNPSVector(const NoteData& nd,
 	return doot;
 }
 
-
 auto
 Steps::GetNPSVectorForType(const NoteData& nd,
 						   const std::vector<float>& etaner,
@@ -872,7 +1259,7 @@ Steps::GetCNPSVector(const NoteData& nd,
 	} else {
 		sz = static_cast<int>(etaner.back() / rate);
 	}
-	
+
 	std::vector<int> doot(sz + 1);
 	for (const auto& p : intervals_to_counts) {
 		if (p.first < 0) {
@@ -882,12 +1269,192 @@ Steps::GetCNPSVector(const NoteData& nd,
 		}
 		doot[p.first] = p.second;
 	}
-	
+
 	return doot;
 }
 
 // lua start
 #include "Etterna/Models/Lua/LuaBinding.h"
+
+namespace {
+
+struct FormattedDanTierLua
+{
+	std::string symbolKey;
+	std::string badgeText;
+	bool isGreek = false;
+	std::string shortLabel;
+	std::string fullLabel;
+	std::string tooltipTitle;
+};
+
+auto
+CapitalizeAsciiWords(const std::string& input) -> std::string
+{
+	std::string out = input;
+	bool newWord = true;
+	for (char& ch : out) {
+		const auto uch = static_cast<unsigned char>(ch);
+		if (std::isspace(uch) != 0) {
+			newWord = true;
+		} else if (newWord) {
+			ch = static_cast<char>(std::toupper(uch));
+			newWord = false;
+		}
+	}
+	return out;
+}
+
+auto
+FormatOrdinal(int n) -> std::string
+{
+	const int mod100 = n % 100;
+	if (mod100 >= 11 && mod100 <= 13) {
+		return std::to_string(n) + "th";
+	}
+	switch (n % 10) {
+		case 1:
+			return std::to_string(n) + "st";
+		case 2:
+			return std::to_string(n) + "nd";
+		case 3:
+			return std::to_string(n) + "rd";
+		default:
+			return std::to_string(n) + "th";
+	}
+}
+
+auto
+FormatDanTier(int keyCount, bool isLn, const MultiKeyCalc::DanBadge& badge)
+  -> FormattedDanTierLua
+{
+	FormattedDanTierLua out;
+	std::string rawSym = make_lower(badge.symbol_key);
+	Trim(rawSym);
+	const std::string& mod = badge.modifier;
+	const std::string lnPrefix = isLn ? "LN " : "";
+
+	struct GreekSpec
+	{
+		const char* key;
+		const char* badge;
+		const char* title;
+	};
+	static constexpr GreekSpec kGreeks[] = {
+		{ "alpha", "a", "Alpha" },	   { "beta", "b", "Beta" },
+		{ "gamma", "g", "Gamma" },	   { "delta", "d", "Delta" },
+		{ "epsilon", "e", "Epsilon" }, { "zeta", "z", "Zeta" },
+		{ "eta", "h", "Eta" },		   { "theta", "th", "Theta" },
+		{ "iota", "i", "Iota" },	   { "kappa", "k", "Kappa" },
+	};
+	const auto lastSpace = rawSym.rfind(' ');
+	const std::string lastWord =
+	  (lastSpace == std::string::npos) ? rawSym : rawSym.substr(lastSpace + 1);
+	for (const auto& g : kGreeks) {
+		if (rawSym == g.key || lastWord == g.key) {
+			out.symbolKey = g.key;
+			out.badgeText = g.badge;
+			out.isGreek = true;
+			out.shortLabel = lnPrefix + std::string(g.title) + mod;
+			out.fullLabel = std::string(g.title) + mod + " Dan";
+			out.tooltipTitle = ssprintf("%dK %s \xC2\xB7 %s",
+										keyCount,
+										isLn ? "LN" : "Regular",
+										out.fullLabel.c_str());
+			return out;
+		}
+	}
+
+	const bool lastAllDigits =
+	  !lastWord.empty() &&
+	  std::all_of(lastWord.begin(), lastWord.end(), [](unsigned char c) {
+		  return std::isdigit(c) != 0;
+	  });
+	if (rawSym.rfind("wild ", 0) == 0 && lastAllDigits) {
+		out.symbolKey = rawSym;
+		out.badgeText = ("W" + lastWord).substr(0, 3);
+		out.shortLabel = lnPrefix + "Wild " + lastWord + mod;
+		out.fullLabel = "Wild " + lastWord + mod + " Dan";
+	} else if (lastAllDigits) {
+		const int num = std::atoi(lastWord.c_str());
+		out.symbolKey = lastWord;
+		out.badgeText = lastWord.substr(0, 3);
+		out.shortLabel = lnPrefix + lastWord + mod;
+		out.fullLabel = FormatOrdinal(num) + " Dan" + mod;
+	} else {
+		struct NamedBadge
+		{
+			const char* key;
+			const char* badge;
+		};
+		static constexpr NamedBadge kNamed[] = {
+			{ "celestial", "CEL" }, { "infinity", "INF" }, { "zenith", "ZEN" },
+			{ "azimuth", "AZI" },	{ "stellium", "STL" }, { "terra", "TER" },
+			{ "nihility", "NIH" },	{ "mystery", "MYS" },  { "finish", "FIN" },
+			{ "lambda", "LAM" },	{ "mu", "MU" },		   { "nu", "NU" },
+			{ "xi", "XI" },			{ "omicron", "OMI" },  { "pi", "PI" },
+			{ "rho", "RHO" },		{ "v", "V" },
+		};
+		out.symbolKey = rawSym;
+		for (const auto& nb : kNamed) {
+			if (rawSym == nb.key) {
+				out.badgeText = nb.badge;
+				break;
+			}
+		}
+		if (out.badgeText.empty()) {
+			for (char ch : rawSym) {
+				const auto uch = static_cast<unsigned char>(ch);
+				if (std::isalnum(uch) != 0) {
+					out.badgeText.push_back(
+					  static_cast<char>(std::toupper(uch)));
+					if (out.badgeText.size() == 3) {
+						break;
+					}
+				}
+			}
+		}
+		const std::string cap = CapitalizeAsciiWords(rawSym);
+		out.shortLabel = lnPrefix + cap + mod;
+		out.fullLabel = cap + mod + " Dan";
+	}
+	out.tooltipTitle = ssprintf("%dK %s \xC2\xB7 %s",
+								keyCount,
+								isLn ? "LN" : "Regular",
+								out.fullLabel.c_str());
+	return out;
+}
+
+void
+PushDanTierTable(lua_State* L,
+				 int keyCount,
+				 bool isLn,
+				 const MultiKeyCalc::DanBadge& badge)
+{
+	const auto fmt = FormatDanTier(keyCount, isLn, badge);
+	lua_createtable(L, 0, 9);
+	lua_pushnumber(L, badge.raw_level);
+	lua_setfield(L, -2, "raw");
+	lua_pushstring(L, fmt.symbolKey.c_str());
+	lua_setfield(L, -2, "symbolKey");
+	lua_pushstring(L, fmt.badgeText.c_str());
+	lua_setfield(L, -2, "badgeText");
+	lua_pushboolean(L, static_cast<int>(fmt.isGreek));
+	lua_setfield(L, -2, "isGreek");
+	lua_pushstring(L, badge.modifier.c_str());
+	lua_setfield(L, -2, "modifier");
+	lua_pushstring(L, fmt.shortLabel.c_str());
+	lua_setfield(L, -2, "shortLabel");
+	lua_pushstring(L, fmt.fullLabel.c_str());
+	lua_setfield(L, -2, "fullLabel");
+	lua_pushstring(L, fmt.tooltipTitle.c_str());
+	lua_setfield(L, -2, "tooltipTitle");
+	lua_pushnumber(L, badge.clear_floor);
+	lua_setfield(L, -2, "clearFloor");
+}
+
+} // namespace
+
 /** @brief Allow Lua to have access to the Steps. */
 class LunaSteps : public Luna<Steps>
 {
@@ -1008,6 +1575,11 @@ class LunaSteps : public Luna<Steps>
 	{
 		const auto rate = std::clamp(FArg(1), MIN_MUSIC_RATE, MAX_MUSIC_RATE);
 		const auto goal = FArg(2);
+		if (p->IsMultiKeyRatedStepsType() && p->HasMultiKeyCache()) {
+			const auto ssrs = p->ComputeMultiKeySSRs(rate, goal);
+			LuaHelpers::CreateTableFromArray(ssrs, L);
+			return 1;
+		}
 		auto nd = p->GetNoteData();
 		const auto loot = nd.BuildAndGetNerv(p->GetTimingData());
 		const auto& etaner = p->GetTimingData()->BuildAndGetEtaner(loot);
@@ -1023,6 +1595,99 @@ class LunaSteps : public Luna<Steps>
 
 		const auto ssrs = d;
 		LuaHelpers::CreateTableFromArray(ssrs, L);
+		return 1;
+	}
+	static auto GetMultiKeyAxes(T* p, lua_State* L) -> int
+	{
+		if (!p->IsMultiKeyRatedStepsType() || !p->HasMultiKeyCache()) {
+			lua_pushnil(L);
+			return 1;
+		}
+		const float rate = lua_isnoneornil(L, 1) ? 1.0f : FArg(1);
+		const auto ratings = p->InterpolateMultiKeyRatings(rate);
+		struct AxisSpec
+		{
+			const char* key;
+			const char* label;
+			bool isLn;
+			int idx;
+		};
+		static constexpr AxisSpec kAxes7K[] = {
+			{ "jack", "Jack", false, 0 },
+			{ "tech", "Tech", false, 1 },
+			{ "speed", "Speed", false, 2 },
+			{ "stamina", "Stamina", false, 3 },
+			{ "ln_general", "LN General", true, 4 },
+			{ "ln_tech", "LN Tech", true, 5 },
+			{ "inverse", "Inverse", true, 6 },
+			{ "release", "Release", true, 7 },
+		};
+		static constexpr AxisSpec kAxesPrism[] = {
+			{ "chordstream", "Chordstream", false, 0 },
+			{ "bracket", "Bracket", false, 1 },
+			{ "jack", "Jack", false, 2 },
+			{ "tech", "Tech", false, 3 },
+			{ "delay", "Delay", false, 4 },
+			{ "ln", "LN", true, 5 },
+		};
+		const bool is7K = (p->m_StepsType == StepsType_kb7_single);
+		const AxisSpec* specs = is7K ? kAxes7K : kAxesPrism;
+		const int count = is7K ? 8 : 6;
+
+		lua_createtable(L, 0, 3);
+		lua_pushstring(L, is7K ? "proj7k" : "prism");
+		lua_setfield(L, -2, "kind");
+		lua_pushnumber(L, ratings.overall);
+		lua_setfield(L, -2, "overall");
+
+		lua_createtable(L, count, 0);
+		for (int i = 0; i < count; ++i) {
+			lua_createtable(L, 0, 4);
+			lua_pushstring(L, specs[i].key);
+			lua_setfield(L, -2, "key");
+			lua_pushstring(L, specs[i].label);
+			lua_setfield(L, -2, "label");
+			lua_pushboolean(L, static_cast<int>(specs[i].isLn));
+			lua_setfield(L, -2, "isLn");
+			lua_pushnumber(L, ratings.axes[specs[i].idx]);
+			lua_setfield(L, -2, "value");
+			lua_rawseti(L, -2, i + 1);
+		}
+		lua_setfield(L, -2, "axes");
+		return 1;
+	}
+	static auto GetDanEstimate(T* p, lua_State* L) -> int
+	{
+		const float rate = lua_isnoneornil(L, 1) ? 1.0f : FArg(1);
+		const auto est = p->GetDanEstimate(rate);
+		if (!est.has_value() || !est->valid) {
+			lua_pushnil(L);
+			return 1;
+		}
+		const int keyCount =
+		  GAMEMAN->GetStepsTypeInfo(p->m_StepsType).iNumTracks;
+		const double normOd =
+		  MultiKeyCalc::NormalizeOd(static_cast<double>(p->GetOsuOD()));
+
+		lua_createtable(L, 0, 7);
+		lua_pushinteger(L, keyCount);
+		lua_setfield(L, -2, "keyCount");
+		lua_pushstring(L, est->category.c_str());
+		lua_setfield(L, -2, "category");
+		lua_pushnumber(L, est->ln_ratio);
+		lua_setfield(L, -2, "lnRatio");
+		lua_pushnumber(L, normOd);
+		lua_setfield(L, -2, "od");
+		lua_pushboolean(L, static_cast<int>(est->show_ln));
+		lua_setfield(L, -2, "showLn");
+		if (est->regular_dan.has_value) {
+			PushDanTierTable(L, keyCount, false, est->regular_dan);
+			lua_setfield(L, -2, "regular");
+		}
+		if (est->ln_dan.has_value() && est->ln_dan->has_value) {
+			PushDanTierTable(L, keyCount, true, *est->ln_dan);
+			lua_setfield(L, -2, "ln");
+		}
 		return 1;
 	}
 	static auto GetRelevantSkillsetsByMSDRank(T* p, lua_State* L) -> int
@@ -1188,8 +1853,8 @@ class LunaSteps : public Luna<Steps>
 				auto v2 = vals[i].second;
 				auto v3 = 0.F;
 				auto v4 = loss_vals[i];
-				// this is required because stam_vals is not guaranteed the same size
-				// also due to a calc bug
+				// this is required because stam_vals is not guaranteed the same
+				// size also due to a calc bug
 				if (i < stam_vals.size())
 					v3 = stam_vals[i];
 				std::vector<float> stuff{ v1, v2, v3, v4 };
@@ -1201,7 +1866,8 @@ class LunaSteps : public Luna<Steps>
 		lua_rawset(L, -3);
 		return 1;
 	}
-	static auto GetCalcDebugExt(T* p, lua_State* L) -> int {
+	static auto GetCalcDebugExt(T* p, lua_State* L) -> int
+	{
 		lua_newtable(L);
 		lua_pushstring(L, "DebugValues");
 		if (p->calcdebugoutput.empty()) {
@@ -1423,6 +2089,8 @@ class LunaSteps : public Luna<Steps>
 		ADD_METHOD(GetChartKey);
 		ADD_METHOD(GetMSD);
 		ADD_METHOD(GetSSRs);
+		ADD_METHOD(GetMultiKeyAxes);
+		ADD_METHOD(GetDanEstimate);
 		ADD_METHOD(GetDisplayBpms);
 		ADD_METHOD(GetPreviewMusicPath);
 		ADD_METHOD(IsDisplayBpmSecret);
