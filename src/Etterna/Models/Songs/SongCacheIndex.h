@@ -3,10 +3,18 @@
 
 #include "Etterna/FileTypes/IniFile.h"
 #include "Etterna/Models/Songs/Song.h"
+#include "Etterna/MultiKeyCalc/MultiKeyCalc.h"
 #include "arch/LoadingWindow/LoadingWindow.h"
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <SQLiteCpp/VariadicBind.h>
+
+#include <mutex>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+struct StepsMultiKeyCache;
 
 class SongDBCacheItem
 {
@@ -20,10 +28,13 @@ class SongCacheIndex
 	void ResetDB();
 	void DeleteDB();
 	void CreateDBTables() const;
+	void EnsureMultiKeyTables() const;
 	bool DBEmpty{ true };
 	SQLite::Transaction* curTransaction{ nullptr };
+	mutable std::mutex m_MultiKeyDbMutex;
 
   public:
+	static constexpr int kMultiKeyCalcVersion = 1;
 	SQLite::Database* db{ nullptr };
 	SongCacheIndex();
 	~SongCacheIndex();
@@ -51,6 +62,24 @@ class SongCacheIndex
 	bool CacheSong(Song& song, const std::string& dir) const;
 	void StartTransaction();
 	void FinishTransaction();
+
+	bool LoadMultiKeyRating(const std::string& chartkey,
+							StepsMultiKeyCache& out) const;
+	void LoadAllMultiKeyRatings(
+	  std::unordered_map<std::string, StepsMultiKeyCache>& out) const;
+	bool SaveMultiKeyRating(const std::string& chartkey,
+							const StepsMultiKeyCache& cache) const;
+	void SaveMultiKeyRatingsBatch(
+	  const std::vector<std::pair<std::string, StepsMultiKeyCache>>& rows)
+	  const;
+	bool LoadDanCache(const std::string& chartkey,
+					  int ratePermille,
+					  int odCenti,
+					  MultiKeyCalc::DanEstimate& out) const;
+	bool SaveDanCache(const std::string& chartkey,
+					  int ratePermille,
+					  int odCenti,
+					  const MultiKeyCalc::DanEstimate& est) const;
 };
 
 extern SongCacheIndex*
