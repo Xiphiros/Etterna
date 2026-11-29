@@ -1,0 +1,23 @@
+[package]
+name = "chart-pipeline"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["native"]
+native = ["leoblack-ett/native"]
+
+[dependencies]
+jsmath = { path = "../jsmath" }
+chart-parser = { path = "../chart-parser" }
+leoblack-parser = { path = "../leoblack-parser" }
+leoblack-ett = { path = "../leoblack-ett" }
+leoblack-rework = { path = "../leoblack-rework" }
+leoblack-patterns = { path = "../leoblack-patterns" }
+leoblack-interlude = { path = "../leoblack-interlude" }
+leoblack-estimators = { path = "../leoblack-estimators" }
+dan-core = { path = "../dan-core" }
+prism = { path = "../prism" }
+ln-skill = { path = "../ln-skill" }
