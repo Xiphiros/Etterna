@@ -343,6 +343,16 @@ PlayerStageStats::CalcSSR(float ssrpercent) const
 	Steps* steps = GAMESTATE->m_pCurSteps;
 	const auto musicrate = GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate;
 
+	if (steps != nullptr && steps->IsMultiKeyRatedStepsType()) {
+		if (m_bFailed || GetGrade() == Grade_Failed || ssrpercent <= 0.0f) {
+			return std::vector<float>(NUM_Skillset, 0.0f);
+		}
+		if (!steps->HasMultiKeyCache()) {
+			steps->ComputeMultiKeyCache();
+		}
+		return steps->ComputeMultiKeySSRs(musicrate, ssrpercent);
+	}
+
 	const unsigned columnCount =
 	  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
 	return MinaSDCalc(
@@ -1021,8 +1031,9 @@ LuaFunction(GetGradeFromPercent, GetGradeFromPercent(FArg(1)))
 		if (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) {
 			samples = IArg(2);
 			if (samples <= 0) {
-				Locator::getLogger()->trace("PlayerStageStats:GetLifeRecord requires an integer "
-						   "greater than 0.  Defaulting to 100.");
+				Locator::getLogger()->trace(
+				  "PlayerStageStats:GetLifeRecord requires an integer "
+				  "greater than 0.  Defaulting to 100.");
 				samples = 100;
 			}
 		}
@@ -1045,8 +1056,9 @@ LuaFunction(GetGradeFromPercent, GetGradeFromPercent(FArg(1)))
 		if (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) {
 			samples = IArg(2);
 			if (samples <= 0) {
-				Locator::getLogger()->trace("PlayerStageStats:GetLifeRecord requires an integer "
-						   "greater than 0.  Defaulting to 100.");
+				Locator::getLogger()->trace(
+				  "PlayerStageStats:GetLifeRecord requires an integer "
+				  "greater than 0.  Defaulting to 100.");
 				samples = 100;
 			}
 		}
