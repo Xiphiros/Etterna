@@ -1,0 +1,487 @@
+pub mod dan_format;
+pub mod polaris;
+pub mod proj7k;
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::slice;
+
+use dan_core::ManiaNote;
+use leoblack_parser::OsuFileParser;
+use leoblack_rework::{calculate_sunny, calculate_sunny_window, OdFlag, TypeBreakdown};
+use ln_skill::{prism_ln_skill, LnMap, LnSkillOptions};
+use prism::{analyze_prism, is_prism_key_count, PrismOptions};
+
+use crate::dan_format::{format_from_band_label, format_from_dan_calc, FormattedDan};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkcNoteEvent {
+    pub col: i32,
+    pub head_ms: f64,
+    pub tail_ms: f64,
+    pub is_hold: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MkcRateRow {
+    pub overall: f32,
+    pub axes: [f32; 8],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkcSweep14Result {
+    pub valid: u8,
+    pub ln_ratio: f64,
+    pub rates: [MkcRateRow; 14],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkcDanHalf {
+    pub has_value: u8,
+    pub raw_level: f64,
+    pub clear_floor: f64,
+    pub symbol_key: [u8; 32],
+    pub display_symbol: [u8; 32],
+    pub modifier: [u8; 8],
+    pub full_title: [u8; 96],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkcDanResult {
+    pub valid: u8,
+    pub show_ln: u8,
+    pub category: [u8; 8],
+    pub ln_ratio: f64,
+    pub sunny_sr: f64,
+    pub ln_sr: f64,
+    pub regular_dan: MkcDanHalf,
+    pub ln_dan: MkcDanHalf,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkcProj7kSingle {
+    pub valid: u8,
+    pub thumb_right: u8,
+    pub total_d: f64,
+    pub total_stars: f64,
+    pub level: f64,
+    pub skill_stars: [f64; 8],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkcPolarisOsuResult {
+    pub valid: u8,
+    pub show_ln: u8,
+    pub sunny_sr: f64,
+    pub ln_sr: f64,
+    pub ln_ratio: f64,
+    pub rc_level: f64,
+    pub ln_level: f64,
+    pub rc_in_range: u8,
+    pub ln_in_range: u8,
+    pub est_diff: [u8; 96],
+}
+
+fn copy_cstr<const N: usize>(src: &str) -> [u8; N] {
+    let mut buf = [0u8; N];
+    let bytes = src.as_bytes();
+    let max_len = N.saturating_sub(1);
+    let mut len = bytes.len().min(max_len);
+    while len > 0 && !src.is_char_boundary(len) {
+        len -= 1;
+    }
+    buf[..len].copy_from_slice(&bytes[..len]);
+    buf
+}
+
+fn empty_dan_half() -> MkcDanHalf {
+    MkcDanHalf {
+        has_value: 0,
+        raw_level: 0.0,
+        clear_floor: 0.0,
+        symbol_key: [0; 32],
+        display_symbol: [0; 32],
+        modifier: [0; 8],
+        full_title: [0; 96],
+    }
+}
+
+fn pack_dan_half(d: &FormattedDan) -> MkcDanHalf {
+    if !d.has_value {
+        return empty_dan_half();
+    }
+    MkcDanHalf {
+        has_value: 1,
+        raw_level: if d.raw_level.is_finite() { d.raw_level } else { 0.0 },
+        clear_floor: d.clear_floor,
+        symbol_key: copy_cstr(&d.symbol_key),
+        display_symbol: copy_cstr(&d.display_symbol),
+        modifier: copy_cstr(&d.modifier),
+        full_title: copy_cstr(&d.full_title),
+    }
+}
+
+fn classify_category(ln_ratio: f64, tb: Option<TypeBreakdown>) -> &'static str {
+    if !ln_ratio.is_finite() || ln_ratio <= 0.15 {
+        return "RC";
+    }
+    if let Some(b) = tb {
+        if b.ln > 0 && b.ln >= b.hb && b.ln >= b.mix {
+            return "LN";
+        }
+        if b.hb > 0 && b.hb >= b.mix {
+            return "HB";
+        }
+        if b.mix > 0 {
+            return "Mix";
+        }
+    }
+    if ln_ratio >= 0.9 { "LN" } else { "Mix" }
+}
+
+fn format_ms(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v:.3}")
+    }
+}
+
+pub fn notes_to_osu_text(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> String {
+    let mut s = String::with_capacity(256 + notes.len() * 32);
+    s.push_str("osu file format v14\n\n[General]\nMode: 3\n\n[Metadata]\nTitle:Chart\nVersion:Diff\n\n");
+    s.push_str(&format!("[Difficulty]\nCircleSize:{key_count}\nOverallDifficulty:{od:.4}\n\n"));
+    s.push_str("[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n");
+    let kf = key_count as f64;
+    for n in notes {
+        let x = ((n.col as f64 + 0.5) * 512.0 / kf).floor() as i32;
+        let h = format_ms(n.head_ms);
+        if n.is_hold != 0 && n.tail_ms > n.head_ms {
+            let t = format_ms(n.tail_ms);
+            s.push_str(&format!("{x},192,{h},128,0,{t}:0:0:0:0:\n"));
+        } else {
+            s.push_str(&format!("{x},192,{h},1,0,0:0:0:0:\n"));
+        }
+    }
+    s
+}
+
+fn notes_ln_ratio(notes: &[MkcNoteEvent]) -> f64 {
+    if notes.is_empty() {
+        return 0.0;
+    }
+    let holds = notes.iter().filter(|n| n.is_hold != 0 && n.tail_ms > n.head_ms).count();
+    holds as f64 / notes.len() as f64
+}
+
+#[inline]
+fn normalize_od(od: f64) -> f64 {
+    if !od.is_finite() || od < 0.0 {
+        8.0
+    } else {
+        od.clamp(0.0, 20.0)
+    }
+}
+
+#[inline]
+fn finite_or_zero(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcSweep14Result {
+    let od = normalize_od(od);
+    let mut out = MkcSweep14Result {
+        valid: 0,
+        ln_ratio: notes_ln_ratio(notes),
+        rates: [MkcRateRow::default(); 14],
+    };
+    if notes.is_empty() {
+        return out;
+    }
+    if key_count == 7 {
+        let p7_notes: Vec<(usize, f64, Option<f64>)> = notes
+            .iter()
+            .filter(|n| n.col >= 0 && n.col < 7)
+            .map(|n| {
+                let tail = if n.is_hold != 0 && n.tail_ms > n.head_ms { Some(n.tail_ms) } else { None };
+                (n.col as usize, n.head_ms, tail)
+            })
+            .collect();
+        if let Some(sweep) = proj7k::sweep_proj7k_14_rates(&p7_notes) {
+            for (i, prof) in sweep.iter().enumerate() {
+                let mut axes = [0.0f32; 8];
+                for k in 0..8 {
+                    axes[k] = prof.skill_stars[k] as f32;
+                }
+                out.rates[i] = MkcRateRow { overall: prof.total_stars as f32, axes };
+            }
+            out.valid = 1;
+        }
+        return out;
+    }
+    if is_prism_key_count(key_count) {
+        let mania_notes: Vec<ManiaNote> = notes
+            .iter()
+            .filter(|n| n.col >= 0 && n.col < key_count)
+            .map(|n| {
+                let hold = n.is_hold != 0 && n.tail_ms > n.head_ms;
+                ManiaNote { column: n.col, time: n.head_ms, end_time: if hold { n.tail_ms } else { n.head_ms }, is_hold: hold }
+            })
+            .collect();
+        if mania_notes.is_empty() {
+            return out;
+        }
+        let ln_map = LnMap { notes: &mania_notes, key_count, od };
+        let mut any_valid = false;
+        for idx in 0..14 {
+            let rate = (7 + idx) as f64 / 10.0;
+            let opts = PrismOptions { rate: Some(rate), od: Some(od), goal: None, overall_only: false };
+            if let Some(pr) = analyze_prism(&mania_notes, key_count, od, &opts) {
+                let ln_val = prism_ln_skill(&ln_map, &LnSkillOptions { rate: Some(rate), od: Some(od), ..Default::default() })
+                    .and_then(|r| r.rating)
+                    .unwrap_or(0.0);
+                let g = |name: &str| pr.value(name).unwrap_or(0.0) as f32;
+                out.rates[idx] = MkcRateRow {
+                    overall: pr.overall() as f32,
+                    axes: [
+                        g("Jumpstream"), // Chordstream
+                        g("Handstream"), // Bracket
+                        g("JackSpeed"),  // Jack
+                        g("Technical"),  // Tech
+                        g("Speed"),      // Delay / Speed
+                        ln_val as f32,   // LN
+                        g("Stream"),     // Stream
+                        g("Chordjack"),  // Chordjack
+                    ],
+                };
+                any_valid = true;
+            }
+        }
+        if any_valid {
+            out.valid = 1;
+        }
+    }
+    out
+}
+
+fn estimate_dan_inner(key_count: i32, notes: &[MkcNoteEvent], rate: f64, od: f64) -> MkcDanResult {
+    let mut out = MkcDanResult {
+        valid: 0,
+        show_ln: 0,
+        category: copy_cstr("RC"),
+        ln_ratio: notes_ln_ratio(notes),
+        sunny_sr: 0.0,
+        ln_sr: 0.0,
+        regular_dan: empty_dan_half(),
+        ln_dan: empty_dan_half(),
+    };
+    if !(4..=10).contains(&key_count) || notes.len() < 2 {
+        return out;
+    }
+    let eff_rate = if rate.is_finite() && rate > 0.0 { rate } else { 1.0 };
+    let od = normalize_od(od);
+    let osu_text = notes_to_osu_text(key_count, notes, od);
+    let parsed = OsuFileParser::parse(&osu_text);
+    if key_count == 7 {
+        if let Some(pol) = polaris::estimate_polaris_7k(&osu_text, &parsed, eff_rate, OdFlag::Value(od), false) {
+            out.valid = 1;
+            out.ln_ratio = finite_or_zero(pol.ln_ratio);
+            out.sunny_sr = finite_or_zero(pol.sunny_sr);
+            out.ln_sr = finite_or_zero(pol.ln_sr);
+            out.show_ln = if pol.show_ln { 1 } else { 0 };
+            out.category = copy_cstr(classify_category(out.ln_ratio, pol.type_breakdown));
+            out.regular_dan = pack_dan_half(&format_from_band_label(7, false, &pol.rc.label, pol.rc.level));
+            if let Some(ln) = &pol.ln {
+                out.ln_dan = pack_dan_half(&format_from_band_label(7, true, &ln.label, ln.level));
+            }
+        }
+        return out;
+    }
+    estimate_dan_non_7k(key_count, &osu_text, &parsed, eff_rate, od, out)
+}
+
+fn estimate_dan_non_7k(
+    key_count: i32,
+    osu_text: &str,
+    parsed: &OsuFileParser,
+    eff_rate: f64,
+    od: f64,
+    mut out: MkcDanResult,
+) -> MkcDanResult {
+    let sunny = calculate_sunny(parsed, eff_rate, OdFlag::Value(od), None).ok();
+    let sw = calculate_sunny_window(parsed, osu_text, eff_rate, OdFlag::Value(od), None, true).ok();
+    if let Some(s) = sunny {
+        out.sunny_sr = finite_or_zero(s.star);
+        out.ln_ratio = finite_or_zero(s.ln_ratio);
+    }
+    let raw_ln_star = sw.as_ref().map_or(0.0, |w| if w.no_ln { 0.0 } else { finite_or_zero(w.star) });
+    let tb = sw.as_ref().and_then(|w| w.type_breakdown);
+    if out.ln_ratio > 0.15 || (raw_ln_star > 1.5 && raw_ln_star > out.sunny_sr * 0.7) {
+        out.ln_sr = raw_ln_star;
+    }
+    out.category = copy_cstr(classify_category(out.ln_ratio, tb));
+    // OverallDifficulty is already embedded in osu_text; passing od: None keeps
+    // Mixed v3.0 (Azusa, XDC1, and |xdc1 - roxy| >= 0.50 override) enabled.
+    let opts = dan_calc::Options {
+        rate: eff_rate,
+        od: None,
+        vibro_adjusted: false,
+        star_rating: None,
+    };
+    if let Ok(est) = dan_calc::estimate(osu_text, &opts) {
+        if est.supported {
+            if let Some(rc) = &est.rice {
+                out.regular_dan = pack_dan_half(&format_from_dan_calc(key_count, false, &rc.label, rc.variant, rc.raw_dan));
+            }
+            if let Some(ln) = &est.ln {
+                out.ln_dan = pack_dan_half(&format_from_dan_calc(key_count, true, &ln.label, ln.variant, ln.raw_dan));
+            }
+            let primary_ln = est.primary.as_ref().is_some_and(|p| p.family == dan_calc::Family::Ln);
+            out.show_ln = if out.ln_dan.has_value != 0 && (est.hybrid || primary_ln || out.ln_ratio >= 0.15) { 1 } else { 0 };
+            out.valid = if out.regular_dan.has_value != 0 || out.ln_dan.has_value != 0 { 1 } else { 0 };
+            return out;
+        }
+    }
+    if let (Some(s), Some(tables)) = (sunny, leoblack_estimators::intervals::dan_index(key_count as f64)) {
+        if let Some(&(_, _, label)) = tables.rc_default.iter().find(|&&(lo, hi, _)| s.star >= lo && s.star <= hi) {
+            out.regular_dan = pack_dan_half(&format_from_band_label(key_count, false, label, 0.0));
+            out.valid = 1;
+        }
+    }
+    out
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mkc_sweep_14_rates(
+    key_count: i32,
+    notes_ptr: *const MkcNoteEvent,
+    notes_len: usize,
+    od: f64,
+    out: *mut MkcSweep14Result,
+) -> i32 {
+    if out.is_null() || (notes_len > 0 && notes_ptr.is_null()) {
+        return 0;
+    }
+    let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
+    let res = catch_unwind(AssertUnwindSafe(|| sweep_14_rates_inner(key_count, notes, od)));
+    match res {
+        Ok(val) => {
+            *out = val;
+            val.valid as i32
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mkc_estimate_dan(
+    key_count: i32,
+    notes_ptr: *const MkcNoteEvent,
+    notes_len: usize,
+    rate: f64,
+    od: f64,
+    out: *mut MkcDanResult,
+) -> i32 {
+    if out.is_null() || (notes_len > 0 && notes_ptr.is_null()) {
+        return 0;
+    }
+    let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
+    let res = catch_unwind(AssertUnwindSafe(|| estimate_dan_inner(key_count, notes, rate, od)));
+    match res {
+        Ok(val) => {
+            *out = val;
+            val.valid as i32
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mkc_eval_proj7k_single(
+    notes_ptr: *const MkcNoteEvent,
+    notes_len: usize,
+    rate: f64,
+    out: *mut MkcProj7kSingle,
+) -> i32 {
+    if out.is_null() || (notes_len > 0 && notes_ptr.is_null()) || !(rate > 0.0) {
+        return 0;
+    }
+    let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let scaled: Vec<(usize, f64, Option<f64>)> = notes
+            .iter()
+            .filter(|n| n.col >= 0 && n.col < 7)
+            .map(|n| {
+                let tail = if n.is_hold != 0 && n.tail_ms > n.head_ms {
+                    Some(n.tail_ms / rate / 1000.0)
+                } else {
+                    None
+                };
+                (n.col as usize, n.head_ms / rate / 1000.0, tail)
+            })
+            .collect();
+        proj7k::evaluate_notes(&scaled)
+    }));
+    if let Ok(Some(p)) = res {
+        *out = MkcProj7kSingle {
+            valid: 1,
+            thumb_right: if p.thumb_right { 1 } else { 0 },
+            total_d: p.total_d,
+            total_stars: p.total_stars,
+            level: proj7k::proj7k_star_to_level(p.total_stars),
+            skill_stars: p.skill_stars,
+        };
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mkc_eval_polaris_osu(
+    osu_ptr: *const u8,
+    osu_len: usize,
+    rate: f64,
+    od: f64,
+    out: *mut MkcPolarisOsuResult,
+) -> i32 {
+    if out.is_null() || osu_ptr.is_null() {
+        return 0;
+    }
+    let bytes = slice::from_raw_parts(osu_ptr, osu_len);
+    let Ok(osu_text) = std::str::from_utf8(bytes) else {
+        return 0;
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let parsed = OsuFileParser::parse(osu_text);
+        let od_flag = if od.is_finite() && od >= 0.0 {
+            OdFlag::Value(od.clamp(0.0, 20.0))
+        } else {
+            OdFlag::Chart
+        };
+        polaris::estimate_polaris_7k(osu_text, &parsed, rate, od_flag, false)
+    }));
+    if let Ok(Some(pol)) = res {
+        *out = MkcPolarisOsuResult {
+            valid: 1,
+            show_ln: if pol.show_ln { 1 } else { 0 },
+            sunny_sr: finite_or_zero(pol.sunny_sr),
+            ln_sr: finite_or_zero(pol.ln_sr),
+            ln_ratio: finite_or_zero(pol.ln_ratio),
+            rc_level: finite_or_zero(pol.rc.level),
+            ln_level: pol.ln.as_ref().map_or(0.0, |h| finite_or_zero(h.level)),
+            rc_in_range: if pol.rc.in_range { 1 } else { 0 },
+            ln_in_range: pol.ln.as_ref().map_or(0, |h| if h.in_range { 1 } else { 0 }),
+            est_diff: copy_cstr(&pol.est_diff),
+        };
+        1
+    } else {
+        0
+    }
+}
