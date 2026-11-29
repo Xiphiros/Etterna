@@ -33,6 +33,7 @@ class SongManager
 	~SongManager();
 
 	void InitSongsFromDisk(LoadingWindow* ld);
+	void BackfillMultiKeyRatings(LoadingWindow* ld = nullptr);
 	void CalcTestStuff();
 	void FreeSongs();
 	void Cleanup();
@@ -191,7 +192,7 @@ class SongManager
 	void AddKeyedPointers(Song* new_song);
 	std::unordered_map<std::string, Song*> SongsByKey;
 	std::unordered_map<std::string, Steps*> StepsByKey;
-	
+
 	/////
 	// External static util
 	static bool InstallSmzip(const std::string& zipFile);
@@ -226,8 +227,8 @@ class SongManager
 	std::vector<std::string>
 	  m_sSongGroupBannerPaths; // each song group may have a
 							   // banner associated with it
-	// std::vector<std::string>		m_sSongGroupBackgroundPaths; // each song group
-	// may have a background associated with it (very rarely)
+	// std::vector<std::string>		m_sSongGroupBackgroundPaths; // each song
+	// group may have a background associated with it (very rarely)
 
 	struct Comp
 	{
