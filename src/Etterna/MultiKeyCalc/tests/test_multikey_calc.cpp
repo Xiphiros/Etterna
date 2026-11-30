@@ -377,6 +377,67 @@ Test4kAnd6kPrismAndDan()
 }
 
 void
+TestBoundsOverflowAnd10k()
+{
+	using namespace MultiKeyCalc;
+
+	// Unbounded key_count and extreme negative/positive shift overflow.
+	CheckTrue(SanitizeNotes(std::numeric_limits<int32_t>::max(),
+							{ { 0, 100.0, 100.0, false } })
+				.empty(),
+			  "sanitize_int32_max_keys");
+	const auto shifted = SanitizeNotes(
+	  4, { { 0, -1.0e308, -1.0e308, false }, { 1, 1.0e308, 1.0e308, false } });
+	CheckTrue(shifted.size() == 1 && std::isfinite(shifted[0].head_ms) &&
+				std::isfinite(shifted[0].tail_ms),
+			  "sanitize_shift_overflow_finite");
+
+	// Huge timestamp outlier (2e13 ms) and tiny rate (1e-10) must not
+	// OOM/abort.
+	const std::vector<NoteEvent> huge = { { 0, 0.0, 0.0, false },
+										  { 1, 2.0e13, 2.0e13, false } };
+	CheckTrue(!SweepMultiKey14Rates(6, huge, 8.0).valid,
+			  "sweep_huge_time_reject");
+	CheckTrue(!EstimateDan(4, huge, 1.0, 8.0).valid, "dan_huge_time_reject");
+	const auto tiny_rate =
+	  EstimateDan(4, MultiKeyCalcTest::GenerateSyntheticChart(0), 1.0e-10, 8.0);
+	CheckTrue(std::isfinite(tiny_rate.sunny_sr) &&
+				std::isfinite(tiny_rate.regular_dan.raw_level),
+			  "dan_tiny_rate_clamped_safe");
+
+	// mkc_eval_proj7k_single: finite level on 1-note input, zeroed *out on bad
+	// rate.
+	const MkcNoteEventFfi one_note[1] = { { 0, 1000.0, 1000.0, 0 } };
+	MkcProj7kSingle p1{};
+	std::memset(&p1, 0xFF, sizeof(p1));
+	CheckTrue(mkc_eval_proj7k_single(one_note, 1, 1.0, &p1) != 0,
+			  "proj7k_one_note_ok");
+	CheckTrue(std::isfinite(p1.level) && std::isfinite(p1.total_stars),
+			  "proj7k_one_note_finite_level");
+	std::memset(&p1, 0xFF, sizeof(p1));
+	CheckTrue(mkc_eval_proj7k_single(one_note, 1, 0.0, &p1) == 0 &&
+				p1.valid == 0,
+			  "proj7k_bad_rate_zeroed");
+
+	// 10K fallback Dan returns continuous monotonic raw_level across rates.
+	std::vector<NoteEvent> notes_10k;
+	for (int i = 0; i < 400; ++i) {
+		const double t = 1000.0 + i * 95.0;
+		notes_10k.push_back({ i % 10, t, t, false });
+		if (i % 3 == 0) {
+			notes_10k.push_back({ (i + 5) % 10, t, t, false });
+		}
+	}
+	const auto d10_08 = EstimateDan(10, notes_10k, 0.8, 8.0);
+	const auto d10_10 = EstimateDan(10, notes_10k, 1.0, 8.0);
+	const auto d10_13 = EstimateDan(10, notes_10k, 1.3, 8.0);
+	CheckTrue(d10_08.valid && d10_10.valid && d10_13.valid, "10k_dan_valid");
+	CheckTrue(d10_08.regular_dan.raw_level < d10_10.regular_dan.raw_level &&
+				d10_10.regular_dan.raw_level < d10_13.regular_dan.raw_level,
+			  "10k_dan_monotonic_raw_level");
+}
+
+void
 RunBenchmarks()
 {
 	using namespace MultiKeyCalc;
@@ -441,6 +502,7 @@ main()
 	TestProj7kGoldenParity();
 	TestPolarisAndSunnyGoldenParity();
 	Test4kAnd6kPrismAndDan();
+	TestBoundsOverflowAnd10k();
 	RunBenchmarks();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "[ERROR] %d assertion(s) failed.\n", g_failures);
