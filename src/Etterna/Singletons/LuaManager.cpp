@@ -1276,12 +1276,6 @@ LuaHelpers::ReportScriptError(std::string const& Error,
 	return Dialog::ok;
 }
 
-void
-infinite_loop_preventer(lua_State* L, lua_Debug*)
-{
-	luaL_error(L, "Infinite loop detected, too many instructions.");
-}
-
 bool
 LuaHelpers::RunScriptOnStack(Lua* L,
 							 std::string& Error,
@@ -1299,7 +1293,6 @@ LuaHelpers::RunScriptOnStack(Lua* L,
 	// move the error function above the function and params
 	int ErrFunc = lua_gettop(L) - Args - 1;
 	lua_insert(L, ErrFunc);
-	lua_sethook(L, infinite_loop_preventer, LUA_MASKCOUNT, 1000000000);
 
 	// evaluate
 	int ret = lua_pcall(L, Args, ReturnValues, ErrFunc);
