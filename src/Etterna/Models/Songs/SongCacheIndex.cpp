@@ -837,6 +837,10 @@ Must be open already	*/
 void
 SongCacheIndex::DeleteDB()
 {
+	if (curTransaction != nullptr) {
+		delete curTransaction;
+		curTransaction = nullptr;
+	}
 	delete db;
 	db = nullptr;
 	FILEMAN->Remove(CACHE_DB);
@@ -858,8 +862,12 @@ SongCacheIndex::DeleteDB()
 void
 SongCacheIndex::ResetDB()
 {
+	const bool restartTx = (curTransaction != nullptr);
 	DeleteDB();
 	CreateDBTables();
+	if (restartTx) {
+		StartTransaction();
+	}
 }
 void
 SongCacheIndex::CreateDBTables() const
@@ -1167,7 +1175,6 @@ SongCacheIndex::LoadCache(
 				  return;
 			  abort = true;
 			  data.setUpdated(true);
-			  SONGINDEX->ResetDB();
 			  return;
 		  }
 		  Locator::getLogger()->info("LoadCache Thread {} Finished", index);
@@ -1191,9 +1198,7 @@ SongCacheIndex::LoadCache(
 	while (data._threadsFinished < static_cast<int>(threads)) {
 		data.waitForUpdate();
 		if (abort) {
-			for (auto& thread : threadpool)
-				thread.join();
-			return;
+			break;
 		}
 		if (ld != nullptr) {
 			ld->SetProgress(data._progress);
@@ -1202,6 +1207,21 @@ SongCacheIndex::LoadCache(
 	}
 	for (auto& thread : threadpool)
 		thread.join();
+	if (abort) {
+		for (auto& part : cacheParts) {
+			for (auto* entry : part) {
+				if (entry != nullptr) {
+					delete entry->second;
+					delete entry;
+				}
+			}
+			part.clear();
+		}
+		if (SONGINDEX != nullptr) {
+			SONGINDEX->ResetDB();
+		}
+		return;
+	}
 	cache = join(cacheParts);
 	Locator::getLogger()->info("Finished LoadCache");
 }
