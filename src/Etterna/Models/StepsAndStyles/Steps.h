@@ -13,6 +13,7 @@
 struct StepsMultiKeyCache
 {
 	bool valid = false;
+	bool populated = false;
 	int32_t calcVer = 0;
 	float osuOd = -1.0f;
 	double lnRatio = 0.0;
@@ -236,6 +237,10 @@ class Steps
 	void EnsureOsuODFromFile();
 	auto IsMultiKeyRatedStepsType() const -> bool;
 	auto HasMultiKeyCache() const -> bool { return m_MultiKeyCache.valid; }
+	auto HasMultiKeyCacheEntry() const -> bool
+	{
+		return m_MultiKeyCache.populated || m_MultiKeyCache.valid;
+	}
 	auto GetMultiKeyCache() const -> const StepsMultiKeyCache&
 	{
 		return m_MultiKeyCache;
@@ -243,6 +248,7 @@ class Steps
 	void SetMultiKeyCache(const StepsMultiKeyCache& cache)
 	{
 		m_MultiKeyCache = cache;
+		m_MultiKeyCache.populated = cache.populated || cache.valid;
 	}
 	auto ExtractMultiKeyNotes() const -> std::vector<MultiKeyCalc::NoteEvent>;
 	auto ComputeMultiKeyCache(bool allowFileOdRead = true) -> bool;
