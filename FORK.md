@@ -9,6 +9,22 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.1.1] - 2026-11-30 (based on Etterna 0.75.1)
+
+### Changed
+
+- Isolated multi-key score SSR ratings into separate profile fields so stock MinaCalc ratings remain intact and compatible across builds.
+- Exposed Stream and Chordjack skill axes for 6K and 8K charts and enabled Dan estimation for 10K charts.
+- Added a text-input active guard that suppresses music-select keyboard shortcuts while typing into search or text fields.
+
+### Fixed
+
+- Fixed long-note hold breaks and live combo tracking under osu!mania Classic, osu!mania Lazer, and Quaver rulesets so early hold releases immediately break combo and dim the held note.
+- Prevented non-corruption database errors from resetting the song cache, quarantined malformed cache and profile files with timestamped backups instead of deleting them, and blocked saving over a profile that failed to load.
+- Preserved uncompressed profiles when profile compression is enabled and enabled safe atomic disk flushing when saving profile data.
+- Fixed stale cache cleanup for removed or modified songs, concurrent song-cache writes, infinite search-filter recursion on the music wheel, mid-broadcast message handler crashes, delayed screen callback mutation crashes, and note-search window mismatches during gameplay and replay.
+- Cached unsupported or short charts as negative entries so multi-key ratings and Dan estimates are not recomputed repeatedly on startup or menu frames.
+
 ## [0.1.0] - 2026-11-29 (based on Etterna 0.75.1)
 
 ### Added
@@ -57,6 +73,7 @@ ninja -C build
 
 Why each group of options is there:
 
+- `rust` and `cargo` are required to compile the static multi-key difficulty and Dan estimator library linked into the engine.
 - `RelWithDebInfo` and `-D_DEBUG` are what the upstream release workflow uses
   (`.github/workflows/ci-workflow.yml`).
 - Crashpad needs Google's depot tools and Vulkan needs the Vulkan SDK; both are left out. The
@@ -71,6 +88,13 @@ Why each group of options is there:
 The binary is written to the repository root as `Etterna-RelWithDebInfo`. Copy it into an installed
 game folder under a name of its own, beside the release binary, and start it from there: the game
 uses the folder of the executable as its data folder.
+
+## Input timestamp calibration note
+
+Dedicated X11 and Windows RawInput threads timestamp key events immediately when input wakes the
+thread (with X11 preserving intra-batch event spacing clamped to `[-50, 0]` ms from the X server
+timestamp) instead of waiting for the next render frame. Players migrating from upstream `0.75.1`
+may observe an earlier effective input offset and should re-check their global offset calibration.
 
 ## Moving to a new release
 
