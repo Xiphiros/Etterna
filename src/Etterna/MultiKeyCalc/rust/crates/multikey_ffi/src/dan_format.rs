@@ -85,7 +85,12 @@ pub fn format_from_band_label(key_count: i32, is_ln: bool, band_label: &str, raw
     let sym_raw = base_parts
         .iter()
         .copied()
-        .filter(|&w| !matches!(w, "Regular" | "LN" | "Reform" | "Intro" | "Level" | "Lnlism" | "Emik"))
+        .filter(|&w| {
+            !matches!(
+                w,
+                "Regular" | "LN" | "Reform" | "Intro" | "Level" | "Lnlism" | "Hypersovae" | "Emik" | "Thaumiel" | "CloverWisp"
+            )
+        })
         .collect::<Vec<_>>()
         .join(" ");
     let sym = if sym_raw.is_empty() {
@@ -104,5 +109,27 @@ pub fn format_from_band_label(key_count: i32, is_ln: bool, band_label: &str, raw
         modifier: modifier.to_string(),
         full_title,
         clear_floor: 96.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_extended_dan_pack_prefixes() {
+        let eta = format_from_band_label(4, false, "Thaumiel Eta mid", 17.0);
+        assert_eq!(eta.symbol_key, "eta");
+        assert_eq!(eta.full_title, "4K Regular \u{00B7} Eta Dan");
+
+        let theta = format_from_band_label(4, false, "CloverWisp Theta mid/high", 18.2);
+        assert_eq!(theta.symbol_key, "theta");
+        assert_eq!(theta.modifier, "+");
+        assert_eq!(theta.full_title, "4K Regular \u{00B7} Theta+ Dan");
+
+        let ln16 = format_from_band_label(4, true, "Hypersovae LN 16 low", 15.6);
+        assert_eq!(ln16.symbol_key, "16");
+        assert_eq!(ln16.modifier, "--");
+        assert_eq!(ln16.full_title, "4K LN \u{00B7} 16-- Dan");
     }
 }
