@@ -9,6 +9,8 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -18,6 +20,7 @@
 #include <X11/Xlib.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/file.h>
 #include <sys/sysinfo.h>
 #include <sys/types.h>
 #include <sys/utsname.h>
@@ -414,10 +417,61 @@ getAppDirectory()
 }
 
 bool
-isOtherInstanceRunning(int argc, char** argv)
+isOtherInstanceRunning(int /*argc*/, char** /*argv*/)
 {
+	static int s_LockFd = -1;
+	if (s_LockFd >= 0) {
+		return false;
+	}
+
+	const std::string appDir = getAppDirectory().string();
+	uint64_t hash = 14695981039346656037ULL;
+	for (unsigned char ch : appDir) {
+		hash ^= static_cast<uint64_t>(ch);
+		hash *= 1099511628211ULL;
+	}
+
+	const char* runtimeDir = std::getenv("XDG_RUNTIME_DIR");
+	const std::string lockDir = (runtimeDir != nullptr && runtimeDir[0] != '\0')
+								  ? std::string(runtimeDir)
+								  : std::string("/tmp");
+	const std::string lockPath =
+	  fmt::format("{}/etterna-{}-{:016x}.lock",
+				  lockDir,
+				  static_cast<unsigned long>(getuid()),
+				  hash);
+
+	const int fd = open(lockPath.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		Locator::getLogger()->warn(
+		  "Failed to open single-instance lock '{}': {}",
+		  lockPath,
+		  strerror(errno));
+		return false;
+	}
+
+	int rc = -1;
+	do {
+		rc = flock(fd, LOCK_EX | LOCK_NB);
+	} while (rc < 0 && errno == EINTR);
+
+	if (rc == 0) {
+		s_LockFd = fd;
+		return false;
+	}
+
+	const int err = errno;
+	close(fd);
+	if (err == EWOULDBLOCK || err == EAGAIN) {
+		Locator::getLogger()->info("Another Etterna instance holds lock '{}'",
+								   lockPath);
+		return true;
+	}
+
 	Locator::getLogger()->warn(
-	  "Core::Platform::isOtherInstanceRunning not implemented");
+	  "Failed to acquire single-instance lock '{}': {}",
+	  lockPath,
+	  strerror(err));
 	return false;
 }
 
