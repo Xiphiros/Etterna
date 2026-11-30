@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <set>
 #include <map>
 
@@ -1041,12 +1042,15 @@ RageDisplay_Legacy::InvalidateStateCache(bool bFlushBatch,
 	m_bAlphaTestValid = false;
 	m_bLightingValid = false;
 	m_bPolygonModeValid = false;
+	m_bScissorStateValid = false;
+	m_CachedScissorRect = { -1, -1, -1, -1 };
 	if (bResetContextDefaults) {
 		m_uEnabledTexUnitMask = 0;
 		m_bCachedLighting = false;
 		m_uSphereMapMask = 0;
 		m_iCelShadedStage = 0;
 		m_CachedPolygonMode = POLYGON_FILL;
+		m_bCachedScissorEnabled = false;
 	}
 	m_bClientStateValid = false;
 	m_bClientTex1Enabled = false;
@@ -1062,6 +1066,7 @@ void
 RageDisplay_Legacy::OnContextInvalidated()
 {
 	m_mapTexInfo.clear();
+	m_mapClipStacks.clear();
 	m_iMaxTextureSize = 0;
 	InvalidateStateCache(false, true);
 	DestroyFrameFences(false);
@@ -1206,6 +1211,8 @@ RageDisplay_Legacy::BeginFrame()
 	const auto fWidth = (*g_pWind->GetActualVideoModeParams()).windowWidth;
 	const auto fHeight = (*g_pWind->GetActualVideoModeParams()).windowHeight;
 	glViewport(0, 0, fWidth, fHeight);
+	m_mapClipStacks.clear();
+	ApplyScissorState();
 	glClearColor(0, 0, 0, 0);
 	SetZWrite(true);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -3114,6 +3121,7 @@ RageDisplay_Legacy::DeleteTexture(intptr_t iTexture)
 	FlushQuadBatch();
 	const auto uTex = static_cast<unsigned int>(iTexture);
 	m_mapTexInfo.erase(uTex);
+	m_mapClipStacks.erase(iTexture);
 	for (int i = 0; i < NUM_TextureUnit; ++i) {
 		if (m_auBoundTex[i] == uTex) {
 			m_auBoundTex[i] = 0;
@@ -3565,7 +3573,6 @@ RageDisplay_Legacy::UpdateTexture(intptr_t iTexHandle,
 	/* Must unset PixelStore when we're done! */
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-	glFlush();
 
 	if (bFreeImg)
 		delete pImg;
@@ -3966,6 +3973,7 @@ RageDisplay_Legacy::SetRenderTarget(intptr_t iTexture, bool bPreserveTexture)
 		if (!GLEW_EXT_framebuffer_object) {
 			InvalidateStateCache(false, false);
 		}
+		ApplyScissorState();
 		return;
 	}
 
@@ -3995,6 +4003,7 @@ RageDisplay_Legacy::SetRenderTarget(intptr_t iTexture, bool bPreserveTexture)
 	}
 	DISPLAY->CameraPushMatrix();
 	SetDefaultRenderStates();
+	ApplyScissorState();
 
 	/* Clear the texture, if requested.  Always set the associated state, for
 	 * consistency. */
@@ -4040,6 +4049,150 @@ RageDisplay_Legacy::SetLineWidth(float fWidth)
 {
 	FlushQuadBatch();
 	glLineWidth(fWidth);
+}
+
+void
+RageDisplay_Legacy::ApplyScissorState()
+{
+	const intptr_t iRenderTarget = GetRenderTarget();
+	const auto it = m_mapClipStacks.find(iRenderTarget);
+	const bool bEnable = (it != m_mapClipStacks.end() && !it->second.empty());
+	if (!bEnable) {
+		if (!m_bScissorStateValid || m_bCachedScissorEnabled) {
+			BenchCountStateCall();
+			glDisable(GL_SCISSOR_TEST);
+			m_bCachedScissorEnabled = false;
+		}
+		m_bScissorStateValid = true;
+		return;
+	}
+
+	const ScissorRect& rect = it->second.back();
+	if (!m_bScissorStateValid || !m_bCachedScissorEnabled) {
+		BenchCountStateCall();
+		glEnable(GL_SCISSOR_TEST);
+		m_bCachedScissorEnabled = true;
+	}
+	if (!m_bScissorStateValid || m_CachedScissorRect != rect) {
+		BenchCountStateCall();
+		glScissor(rect.x, rect.y, rect.w, rect.h);
+		m_CachedScissorRect = rect;
+	}
+	m_bScissorStateValid = true;
+}
+
+void
+RageDisplay_Legacy::PushClipRect(float fX,
+								 float fY,
+								 float fWidth,
+								 float fHeight)
+{
+	FlushQuadBatch();
+
+	int vpW = 0;
+	int vpH = 0;
+	if (g_pCurrentRenderTarget != nullptr) {
+		vpW = g_pCurrentRenderTarget->GetParam().iWidth;
+		vpH = g_pCurrentRenderTarget->GetParam().iHeight;
+	} else if (g_pWind != nullptr) {
+		const auto* pParams = g_pWind->GetActualVideoModeParams();
+		if (pParams != nullptr) {
+			vpW = pParams->windowWidth;
+			vpH = pParams->windowHeight;
+		}
+	}
+
+	ScissorRect rect{ 0, 0, 0, 0 };
+	if (vpW > 0 && vpH > 0 && std::isfinite(fX) && std::isfinite(fY) &&
+		std::isfinite(fWidth) && std::isfinite(fHeight) && fWidth > 0.0F &&
+		fHeight > 0.0F) {
+		RageMatrix projection;
+		RageMatrixMultiply(&projection, GetCentering(), GetProjectionTop());
+		if (g_bInvertY) {
+			RageMatrix flip;
+			RageMatrixScale(&flip, +1.0F, -1.0F, +1.0F);
+			RageMatrixMultiply(&projection, &flip, &projection);
+		}
+		RageMatrix modelView;
+		RageMatrixMultiply(&modelView, GetViewTop(), GetWorldTop());
+		RageMatrix mvp;
+		RageMatrixMultiply(&mvp, &projection, &modelView);
+
+		const std::array<RageVector4, 4> corners = { {
+		  RageVector4(fX, fY, 0.0F, 1.0F),
+		  RageVector4(fX + fWidth, fY, 0.0F, 1.0F),
+		  RageVector4(fX, fY + fHeight, 0.0F, 1.0F),
+		  RageVector4(fX + fWidth, fY + fHeight, 0.0F, 1.0F),
+		} };
+
+		bool bValid = true;
+		float minX = 0.0F;
+		float maxX = 0.0F;
+		float minY = 0.0F;
+		float maxY = 0.0F;
+		const float fVpW = static_cast<float>(vpW);
+		const float fVpH = static_cast<float>(vpH);
+		for (size_t i = 0; i < corners.size(); ++i) {
+			RageVector4 clip;
+			RageVec4TransformCoord(&clip, &corners[i], &mvp);
+			if (clip.w <= 1e-6F || !std::isfinite(clip.x) ||
+				!std::isfinite(clip.y) || !std::isfinite(clip.w)) {
+				bValid = false;
+				break;
+			}
+			const float winX = ((clip.x / clip.w) * 0.5F + 0.5F) * fVpW;
+			const float winY = ((clip.y / clip.w) * 0.5F + 0.5F) * fVpH;
+			if (i == 0) {
+				minX = maxX = winX;
+				minY = maxY = winY;
+			} else {
+				minX = min(minX, winX);
+				maxX = max(maxX, winX);
+				minY = min(minY, winY);
+				maxY = max(maxY, winY);
+			}
+		}
+
+		if (bValid) {
+			const int x0 =
+			  static_cast<int>(std::clamp(std::floor(minX), 0.0F, fVpW));
+			const int y0 =
+			  static_cast<int>(std::clamp(std::floor(minY), 0.0F, fVpH));
+			const int x1 =
+			  static_cast<int>(std::clamp(std::ceil(maxX), 0.0F, fVpW));
+			const int y1 =
+			  static_cast<int>(std::clamp(std::ceil(maxY), 0.0F, fVpH));
+			if (x1 > x0 && y1 > y0) {
+				rect = { x0, y0, x1 - x0, y1 - y0 };
+			}
+		}
+	}
+
+	auto& stack = m_mapClipStacks[GetRenderTarget()];
+	if (!stack.empty()) {
+		const ScissorRect& parent = stack.back();
+		const int ix0 = max(rect.x, parent.x);
+		const int iy0 = max(rect.y, parent.y);
+		const int ix1 = min(rect.x + rect.w, parent.x + parent.w);
+		const int iy1 = min(rect.y + rect.h, parent.y + parent.h);
+		rect = (ix1 > ix0 && iy1 > iy0)
+				 ? ScissorRect{ ix0, iy0, ix1 - ix0, iy1 - iy0 }
+				 : ScissorRect{ 0, 0, 0, 0 };
+	}
+	stack.push_back(rect);
+	ApplyScissorState();
+}
+
+void
+RageDisplay_Legacy::PopClipRect()
+{
+	FlushQuadBatch();
+	const auto it = m_mapClipStacks.find(GetRenderTarget());
+	if (it == m_mapClipStacks.end() || it->second.empty()) {
+		return;
+	}
+	it->second.pop_back();
+	ApplyScissorState();
 }
 
 std::string
