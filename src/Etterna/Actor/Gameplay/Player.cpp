@@ -1032,14 +1032,34 @@ Player::Update(float fDeltaTime)
 	UpdateJudgedRows(fDeltaTime);
 	UpdateTapNotesMissedOlderThan(GetMaxStepDistanceSeconds());
 
-	if (m_bLiveRulesetActive && m_pLiveRulesetSession != nullptr) {
-		m_vLiveRulesetEvents.clear();
-		m_pLiveRulesetSession->AdvanceTo(
-		  static_cast<double>(GAMESTATE->m_Position.m_fMusicSeconds),
-		  m_vLiveRulesetEvents);
-		if (!m_vLiveRulesetEvents.empty()) {
-			BroadcastRulesetEvents(m_vLiveRulesetEvents);
-		}
+	AdvanceLiveRuleset(
+	  static_cast<double>(GAMESTATE->m_Position.m_fMusicSeconds));
+}
+
+void
+Player::StepLiveRuleset(int col, double timeSec, bool isPress)
+{
+	if (!m_bLiveRulesetActive || m_pLiveRulesetSession == nullptr ||
+		col == -1) {
+		return;
+	}
+	m_vLiveRulesetEvents.clear();
+	m_pLiveRulesetSession->OnInput(col, timeSec, isPress, m_vLiveRulesetEvents);
+	if (!m_vLiveRulesetEvents.empty()) {
+		BroadcastRulesetEvents(m_vLiveRulesetEvents);
+	}
+}
+
+void
+Player::AdvanceLiveRuleset(double timeSec)
+{
+	if (!m_bLiveRulesetActive || m_pLiveRulesetSession == nullptr) {
+		return;
+	}
+	m_vLiveRulesetEvents.clear();
+	m_pLiveRulesetSession->AdvanceTo(timeSec, m_vLiveRulesetEvents);
+	if (!m_vLiveRulesetEvents.empty()) {
+		BroadcastRulesetEvents(m_vLiveRulesetEvents);
 	}
 }
 
@@ -1988,16 +2008,8 @@ Player::Step(int col,
 		(GAMESTATE->m_Position.m_LastBeatUpdate - RageTimer(tm)) - padStickSeconds;
 	const auto fMusicSeconds =
 		GAMESTATE->m_Position.m_fMusicSeconds - (fHitUpdateDelta * fMusicRate);
-	if (m_bLiveRulesetActive && m_pLiveRulesetSession != nullptr && col != -1 &&
-		row == -1) {
-		m_vLiveRulesetEvents.clear();
-		m_pLiveRulesetSession->OnInput(col,
-									   static_cast<double>(fMusicSeconds),
-									   !bRelease,
-									   m_vLiveRulesetEvents);
-		if (!m_vLiveRulesetEvents.empty()) {
-			BroadcastRulesetEvents(m_vLiveRulesetEvents);
-		}
+	if (col != -1 && row == -1) {
+		StepLiveRuleset(col, static_cast<double>(fMusicSeconds), !bRelease);
 	}
 	const auto fSongBeat =
 		GAMESTATE->m_pCurSteps ? m_Timing->GetBeatFromElapsedTime(fMusicSeconds)
