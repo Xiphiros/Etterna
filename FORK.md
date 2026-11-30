@@ -9,8 +9,6 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
-## [Unreleased]
-
 ## [0.1.0] - 2026-11-29 (based on Etterna 0.75.1)
 
 ### Added
@@ -34,7 +32,7 @@ below. The changes are not offered to the upstream project.
 
 - Hardened `.osu` mania chart parsing, per-chart timing cache round-trips, and `.smzip` archive extraction against path traversal and symlinks.
 - Enabled TLS certificate verification and omitted empty authorization headers on HTTP requests.
-- Fixed compressed `Etterna.xml.gz` profile reads and writes and reduced deep Lua actor load times and dormant subtree update overhead.
+- Fixed compressed profile reads and writes and reduced deep Lua actor load times and dormant subtree update overhead.
 - Added automatic cache database reset when startup encounters a malformed cache and switched song cache deletions to parameterized queries.
 
 ## Build on Linux
