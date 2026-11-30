@@ -730,18 +730,30 @@ Steps::ComputeMultiKeyCacheFromNoteData(const NoteData& nd,
 	if (!IsMultiKeyRatedStepsType() || td == nullptr) {
 		return false;
 	}
+	const int32_t calcVer = MultiKeyCalc::GetCalcVersion();
 	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
 	const auto notes = ExtractNotesFromNoteData(nd, td);
 	if (notes.empty()) {
+		m_MultiKeyCache.valid = false;
+		m_MultiKeyCache.populated = true;
+		m_MultiKeyCache.calcVer = calcVer;
+		m_MultiKeyCache.osuOd = m_fOsuOD;
 		return false;
 	}
 	const auto sweep = MultiKeyCalc::SweepMultiKey14Rates(
 	  keyCount, notes, static_cast<double>(m_fOsuOD));
 	if (!sweep.valid) {
+		if (sweep.status == MultiKeyCalc::CalcStatus::Unsupported) {
+			m_MultiKeyCache.valid = false;
+			m_MultiKeyCache.populated = true;
+			m_MultiKeyCache.calcVer = calcVer;
+			m_MultiKeyCache.osuOd = m_fOsuOD;
+		}
 		return false;
 	}
 	m_MultiKeyCache.valid = true;
-	m_MultiKeyCache.calcVer = kMultiKeyCalcVersion;
+	m_MultiKeyCache.populated = true;
+	m_MultiKeyCache.calcVer = calcVer;
 	m_MultiKeyCache.osuOd = m_fOsuOD;
 	m_MultiKeyCache.lnRatio = sweep.ln_ratio;
 	m_MultiKeyCache.rates = sweep.rates;
@@ -762,28 +774,70 @@ Steps::EnsureOsuODFromFile()
 auto
 Steps::ComputeMultiKeyCache(bool allowFileOdRead) -> bool
 {
-	m_MultiKeyCache = StepsMultiKeyCache{};
 	if (!IsMultiKeyRatedStepsType()) {
+		m_MultiKeyCache = StepsMultiKeyCache{};
 		return false;
 	}
-	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
-	const auto notes = ExtractMultiKeyNotes();
-	if (notes.empty()) {
-		return false;
+	const int32_t calcVer = MultiKeyCalc::GetCalcVersion();
+	if (m_MultiKeyCache.populated && m_MultiKeyCache.calcVer == calcVer) {
+		return m_MultiKeyCache.valid;
 	}
 	if (allowFileOdRead) {
 		EnsureOsuODFromFile();
+		if (!ChartKey.empty() && SONGINDEX != nullptr) {
+			StepsMultiKeyCache cached;
+			if (SONGINDEX->LoadMultiKeyRating(ChartKey, cached)) {
+				const bool odMatches =
+				  m_fOsuOD < 0.0f ||
+				  (cached.osuOd >= 0.0f &&
+				   std::llround(static_cast<double>(m_fOsuOD) * 100.0) ==
+					 std::llround(static_cast<double>(cached.osuOd) * 100.0));
+				if (odMatches) {
+					m_MultiKeyCache = cached;
+					if (m_fOsuOD < 0.0f && cached.osuOd >= 0.0f) {
+						m_fOsuOD = cached.osuOd;
+					}
+					return m_MultiKeyCache.valid;
+				}
+			}
+		}
+	}
+	m_MultiKeyCache = StepsMultiKeyCache{};
+	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
+	const auto notes = ExtractMultiKeyNotes();
+	if (notes.empty()) {
+		m_MultiKeyCache.valid = false;
+		m_MultiKeyCache.populated = true;
+		m_MultiKeyCache.calcVer = calcVer;
+		m_MultiKeyCache.osuOd = m_fOsuOD;
+		if (allowFileOdRead && !ChartKey.empty() && SONGINDEX != nullptr) {
+			SONGINDEX->SaveMultiKeyRating(ChartKey, m_MultiKeyCache);
+		}
+		return false;
 	}
 	const auto sweep = MultiKeyCalc::SweepMultiKey14Rates(
 	  keyCount, notes, static_cast<double>(m_fOsuOD));
 	if (!sweep.valid) {
+		if (sweep.status == MultiKeyCalc::CalcStatus::Unsupported) {
+			m_MultiKeyCache.valid = false;
+			m_MultiKeyCache.populated = true;
+			m_MultiKeyCache.calcVer = calcVer;
+			m_MultiKeyCache.osuOd = m_fOsuOD;
+			if (allowFileOdRead && !ChartKey.empty() && SONGINDEX != nullptr) {
+				SONGINDEX->SaveMultiKeyRating(ChartKey, m_MultiKeyCache);
+			}
+		}
 		return false;
 	}
 	m_MultiKeyCache.valid = true;
-	m_MultiKeyCache.calcVer = kMultiKeyCalcVersion;
+	m_MultiKeyCache.populated = true;
+	m_MultiKeyCache.calcVer = calcVer;
 	m_MultiKeyCache.osuOd = m_fOsuOD;
 	m_MultiKeyCache.lnRatio = sweep.ln_ratio;
 	m_MultiKeyCache.rates = sweep.rates;
+	if (allowFileOdRead && !ChartKey.empty() && SONGINDEX != nullptr) {
+		SONGINDEX->SaveMultiKeyRating(ChartKey, m_MultiKeyCache);
+	}
 	return true;
 }
 
@@ -812,11 +866,12 @@ auto
 Steps::GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>
 {
 	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
-	if (keyCount != 4 && keyCount != 6 && keyCount != 7) {
+	if (keyCount != 4 && keyCount != 6 && keyCount != 7 && keyCount != 10) {
 		return std::nullopt;
 	}
-	const double effRate =
-	  (std::isfinite(rate) && rate > 0.0f) ? static_cast<double>(rate) : 1.0;
+	const double effRate = (std::isfinite(rate) && rate > 0.0f)
+							 ? std::clamp(static_cast<double>(rate), 0.05, 10.0)
+							 : 1.0;
 
 	if (m_fOsuOD < 0.0f && !m_sFilename.empty()) {
 		const float fileOd = ReadOsuOdFromFile(m_sFilename);
@@ -831,13 +886,22 @@ Steps::GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>
 
 	MultiKeyCalc::DanEstimate est;
 	if (!ChartKey.empty() && SONGINDEX != nullptr &&
-		SONGINDEX->LoadDanCache(ChartKey, ratePermille, odCenti, est) &&
-		est.valid) {
-		return est;
+		SONGINDEX->LoadDanCache(ChartKey, ratePermille, odCenti, est)) {
+		if (est.valid) {
+			return est;
+		}
+		return std::nullopt;
 	}
 
 	const auto notes = ExtractMultiKeyNotes();
 	if (notes.size() < 2) {
+		MultiKeyCalc::DanEstimate unsupported;
+		unsupported.valid = false;
+		unsupported.status = MultiKeyCalc::CalcStatus::Unsupported;
+		if (!ChartKey.empty() && SONGINDEX != nullptr) {
+			SONGINDEX->SaveDanCache(
+			  ChartKey, ratePermille, odCenti, unsupported);
+		}
 		return std::nullopt;
 	}
 	const double finalOd =
@@ -845,6 +909,10 @@ Steps::GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>
 	const int finalOdCenti = static_cast<int>(std::llround(finalOd * 100.0));
 	est = MultiKeyCalc::EstimateDan(keyCount, notes, effRate, finalOd);
 	if (!est.valid) {
+		if (est.status == MultiKeyCalc::CalcStatus::Unsupported &&
+			!ChartKey.empty() && SONGINDEX != nullptr) {
+			SONGINDEX->SaveDanCache(ChartKey, ratePermille, finalOdCenti, est);
+		}
 		return std::nullopt;
 	}
 	if (!ChartKey.empty() && SONGINDEX != nullptr) {
@@ -1658,10 +1726,12 @@ class LunaSteps : public Luna<Steps>
 			{ "tech", "Tech", false, 3 },
 			{ "delay", "Delay", false, 4 },
 			{ "ln", "LN", true, 5 },
+			{ "stream", "Stream", false, 6 },
+			{ "chordjack", "Chordjack", false, 7 },
 		};
 		const bool is7K = (p->m_StepsType == StepsType_kb7_single);
 		const AxisSpec* specs = is7K ? kAxes7K : kAxesPrism;
-		const int count = is7K ? 8 : 6;
+		const int count = 8;
 
 		lua_createtable(L, 0, 3);
 		lua_pushstring(L, is7K ? "proj7k" : "prism");
