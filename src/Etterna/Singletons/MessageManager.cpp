@@ -9,6 +9,7 @@
 
 #include <map>
 #include <set>
+#include <vector>
 
 MessageManager* MESSAGEMAN =
   nullptr; // global and accessible from anywhere in our program
@@ -101,7 +102,7 @@ XToString(MessageID);
 
 static RageMutex g_Mutex("MessageManager");
 
-using SubscribersSet = std::set<IMessageSubscriber *>;
+using SubscribersSet = std::set<IMessageSubscriber*>;
 static std::map<std::string, SubscribersSet> g_MessageToSubscribers;
 
 Message::Message(const std::string& s)
@@ -233,19 +234,33 @@ MessageManager::Broadcast(Message& msg) const
 	// BroadcastOnChangePtr members, so they all broadcast when they're
 	// initialized.
 	if (this != nullptr && m_Logging) {
-		Locator::getLogger()->info("MESSAGEMAN:Broadcast: {}", msg.GetName().c_str());
+		Locator::getLogger()->info("MESSAGEMAN:Broadcast: {}",
+								   msg.GetName().c_str());
 	}
 	msg.SetBroadcast(true);
 
-	LockMut(g_Mutex);
+	std::vector<IMessageSubscriber*> subscribers;
+	{
+		LockMut(g_Mutex);
 
-	auto iter = g_MessageToSubscribers.find(msg.GetName());
-	if (iter == g_MessageToSubscribers.end())
-		return;
+		auto iter = g_MessageToSubscribers.find(msg.GetName());
+		if (iter == g_MessageToSubscribers.end())
+			return;
 
-	for (const auto& p : iter->second) {
-		auto* pSub = p;
-		pSub->HandleMessage(msg);
+		subscribers.assign(iter->second.begin(), iter->second.end());
+	}
+
+	for (auto* pSub : subscribers) {
+		bool stillSubscribed = false;
+		{
+			LockMut(g_Mutex);
+			auto iter = g_MessageToSubscribers.find(msg.GetName());
+			stillSubscribed = iter != g_MessageToSubscribers.end() &&
+							  iter->second.find(pSub) != iter->second.end();
+		}
+		if (stillSubscribed) {
+			pSub->HandleMessage(msg);
+		}
 	}
 }
 
@@ -267,8 +282,10 @@ bool
 MessageManager::IsSubscribedToMessage(IMessageSubscriber* pSubscriber,
 									  const std::string& sMessage)
 {
-	auto& subs = g_MessageToSubscribers[sMessage];
-	return subs.find(pSubscriber) != subs.end();
+	LockMut(g_Mutex);
+	auto iter = g_MessageToSubscribers.find(sMessage);
+	return iter != g_MessageToSubscribers.end() &&
+		   iter->second.find(pSubscriber) != iter->second.end();
 }
 
 void
