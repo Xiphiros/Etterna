@@ -47,6 +47,13 @@ struct NoteEvent
 	bool is_hold = false;
 };
 
+enum class CalcStatus : int32_t
+{
+	Unsupported = -1,
+	Error = 0,
+	Valid = 1,
+};
+
 struct RateRatings
 {
 	float overall = 0.0f;
@@ -56,6 +63,7 @@ struct RateRatings
 struct Sweep14Result
 {
 	bool valid = false;
+	CalcStatus status = CalcStatus::Error;
 	double ln_ratio = 0.0;
 	std::array<RateRatings, kRateCount> rates{};
 };
@@ -74,6 +82,7 @@ struct DanBadge
 struct DanEstimate
 {
 	bool valid = false;
+	CalcStatus status = CalcStatus::Error;
 	std::string category;
 	double ln_ratio = 0.0;
 	bool show_ln = false;
@@ -82,6 +91,9 @@ struct DanEstimate
 	DanBadge regular_dan;
 	std::optional<DanBadge> ln_dan;
 };
+
+int32_t
+GetCalcVersion();
 
 double
 NormalizeOd(double od);
