@@ -2576,6 +2576,21 @@ RageDisplay_D3D::SetCelShaded(int stage)
 	// todo: implement me!
 }
 
+void
+RageDisplay_D3D::PushClipRect(float /* fX */,
+							  float /* fY */,
+							  float /* fWidth */,
+							  float /* fHeight */)
+{
+	FlushQuadBatch();
+}
+
+void
+RageDisplay_D3D::PopClipRect()
+{
+	FlushQuadBatch();
+}
+
 auto
 RageDisplay_D3D::IsD3DInternal() -> bool
 {
