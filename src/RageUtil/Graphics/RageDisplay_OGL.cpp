@@ -3770,7 +3770,9 @@ RenderTarget_FramebufferObject::Create(const RenderTargetParam& param,
 		if (bMSAASucceeded) {
 			// Clear the resolve texture so non-power-of-two padding texels
 			// outside (0, 0, m_iWidth, m_iHeight) sample transparent black
-			// under GL_LINEAR instead of uninitialized VRAM.
+			// under GL_LINEAR instead of uninitialized VRAM. Disable scissor
+			// so an active outer clip cannot mask the clear.
+			glDisable(GL_SCISSOR_TEST);
 			glClearColor(0, 0, 0, 0);
 			glClear(GL_COLOR_BUFFER_BIT);
 		}
@@ -3936,6 +3938,9 @@ RageDisplay_Legacy::CreateRenderTarget(const RenderTargetParam& param,
 	if (!GLEW_EXT_framebuffer_object) {
 		InvalidateStateCache(false, false);
 	}
+	m_bScissorStateValid = false;
+	m_CachedScissorRect = { -1, -1, -1, -1 };
+	ApplyScissorState();
 
 	return iTexture;
 }
@@ -3967,8 +3972,18 @@ RageDisplay_Legacy::SetRenderTarget(intptr_t iTexture, bool bPreserveTexture)
 		  (*g_pWind->GetActualVideoModeParams()).windowHeight;
 		glViewport(0, 0, fWidth, fHeight);
 
-		if (g_pCurrentRenderTarget != nullptr)
+		if (g_pCurrentRenderTarget != nullptr) {
+			// OpenGL applies GL_SCISSOR_TEST to glBlitFramebuffer's draw
+			// buffer, so disable scissor before MSAA resolve in
+			// FinishRenderingTo().
+			if (!m_bScissorStateValid || m_bCachedScissorEnabled) {
+				BenchCountStateCall();
+				glDisable(GL_SCISSOR_TEST);
+				m_bCachedScissorEnabled = false;
+				m_bScissorStateValid = true;
+			}
 			g_pCurrentRenderTarget->FinishRenderingTo();
+		}
 		g_pCurrentRenderTarget = nullptr;
 		if (!GLEW_EXT_framebuffer_object) {
 			InvalidateStateCache(false, false);
@@ -4003,6 +4018,9 @@ RageDisplay_Legacy::SetRenderTarget(intptr_t iTexture, bool bPreserveTexture)
 	}
 	DISPLAY->CameraPushMatrix();
 	SetDefaultRenderStates();
+	if (!bPreserveTexture) {
+		m_mapClipStacks.erase(iTexture);
+	}
 	ApplyScissorState();
 
 	/* Clear the texture, if requested.  Always set the associated state, for
@@ -4126,12 +4144,12 @@ RageDisplay_Legacy::PushClipRect(float fX,
 		} };
 
 		bool bValid = true;
-		float minX = 0.0F;
-		float maxX = 0.0F;
-		float minY = 0.0F;
-		float maxY = 0.0F;
-		const float fVpW = static_cast<float>(vpW);
-		const float fVpH = static_cast<float>(vpH);
+		double minX = 0.0;
+		double maxX = 0.0;
+		double minY = 0.0;
+		double maxY = 0.0;
+		const double dVpW = static_cast<double>(vpW);
+		const double dVpH = static_cast<double>(vpH);
 		for (size_t i = 0; i < corners.size(); ++i) {
 			RageVector4 clip;
 			RageVec4TransformCoord(&clip, &corners[i], &mvp);
@@ -4140,8 +4158,12 @@ RageDisplay_Legacy::PushClipRect(float fX,
 				bValid = false;
 				break;
 			}
-			const float winX = ((clip.x / clip.w) * 0.5F + 0.5F) * fVpW;
-			const float winY = ((clip.y / clip.w) * 0.5F + 0.5F) * fVpH;
+			const double ndcX =
+			  static_cast<double>(clip.x) / static_cast<double>(clip.w);
+			const double ndcY =
+			  static_cast<double>(clip.y) / static_cast<double>(clip.w);
+			const double winX = (ndcX * 0.5 + 0.5) * dVpW;
+			const double winY = (ndcY * 0.5 + 0.5) * dVpH;
 			if (i == 0) {
 				minX = maxX = winX;
 				minY = maxY = winY;
@@ -4155,13 +4177,13 @@ RageDisplay_Legacy::PushClipRect(float fX,
 
 		if (bValid) {
 			const int x0 =
-			  static_cast<int>(std::clamp(std::floor(minX), 0.0F, fVpW));
+			  static_cast<int>(std::clamp(std::floor(minX), 0.0, dVpW));
 			const int y0 =
-			  static_cast<int>(std::clamp(std::floor(minY), 0.0F, fVpH));
+			  static_cast<int>(std::clamp(std::floor(minY), 0.0, dVpH));
 			const int x1 =
-			  static_cast<int>(std::clamp(std::ceil(maxX), 0.0F, fVpW));
+			  static_cast<int>(std::clamp(std::ceil(maxX), 0.0, dVpW));
 			const int y1 =
-			  static_cast<int>(std::clamp(std::ceil(maxY), 0.0F, fVpH));
+			  static_cast<int>(std::clamp(std::ceil(maxY), 0.0, dVpH));
 			if (x1 > x0 && y1 > y0) {
 				rect = { x0, y0, x1 - x0, y1 - y0 };
 			}
