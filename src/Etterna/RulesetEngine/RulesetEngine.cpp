@@ -598,6 +598,32 @@ LiveSession::CurrentSd() const -> double
 }
 
 auto
+LiveSession::KeepsComboTier(int tier) const -> bool
+{
+	if (metadata_.family == Family::Wife3 ||
+		metadata_.family == Family::EtternaSC) {
+		return tier <= 2;
+	}
+	return tier < 5;
+}
+
+void
+LiveSession::IncrementCombo()
+{
+	++combo_;
+	if (combo_ > max_combo_) {
+		max_combo_ = combo_;
+	}
+}
+
+void
+LiveSession::BreakCombo()
+{
+	combo_ = 0;
+	++combo_breaks_;
+}
+
+auto
 LiveSession::MakeEvent(int32_t col,
 					   int tier,
 					   double offset_ms,
@@ -605,7 +631,9 @@ LiveSession::MakeEvent(int32_t col,
 					   bool is_miss,
 					   bool is_overhold,
 					   bool is_hold_drop,
-					   bool is_mine_hit) const -> JudgementEvent
+					   bool is_mine_hit,
+					   bool is_hold_break,
+					   bool is_head_visual_only) const -> JudgementEvent
 {
 	JudgementEvent ev;
 	ev.col = col;
@@ -617,10 +645,15 @@ LiveSession::MakeEvent(int32_t col,
 	ev.is_overhold = is_overhold;
 	ev.is_hold_drop = is_hold_drop;
 	ev.is_mine_hit = is_mine_hit;
+	ev.is_hold_break = is_hold_break;
+	ev.is_head_visual_only = is_head_visual_only;
 	ev.accuracy = CurrentAccuracy();
 	ev.grade = ComputeGrade(metadata_.family, ev.accuracy, counts_);
 	ev.counts = counts_;
 	ev.hold_drops = hold_drops_;
+	ev.combo = combo_;
+	ev.max_combo = max_combo_;
+	ev.combo_breaks = combo_breaks_;
 	ev.mean_ms = stat_mean_;
 	ev.sd_ms = CurrentSd();
 	return ev;
@@ -839,6 +872,22 @@ LiveSession::ResolveHoldRelease(int32_t col,
 	if (!expired && !overheld && tier < 5) {
 		RecordOffsetStat(rel_ms);
 	}
+	if (metadata_.family == Family::EtternaSC) {
+		if (KeepsComboTier(tier)) {
+			IncrementCombo();
+		} else {
+			BreakCombo();
+		}
+	} else {
+		if (tier < 5) {
+			IncrementCombo();
+		} else {
+			combo_ = 0;
+			if (!dropped) {
+				++combo_breaks_;
+			}
+		}
+	}
 	note.tail_judged = true;
 	cs.hold_state = HoldState::None;
 	out.push_back(MakeEvent(
@@ -875,9 +924,10 @@ LiveSession::NextColumnDue(int32_t col, double limit_sec) -> ColumnDue
 			}
 			const double t_hit =
 			  std::max(cs.key_down_since_sec, m.time_sec - mine_sec);
+			const double mine_thresh = t_hit - kEpsSec;
 			if (t_hit <= m.time_sec + mine_sec + kEpsSec &&
-				(is_finish || t_hit <= limit_sec + kEpsSec)) {
-				best = ColumnDue{ DueKind::Mine, t_hit };
+				(is_finish || mine_thresh <= limit_sec)) {
+				best = ColumnDue{ DueKind::Mine, mine_thresh };
 			}
 			break;
 		}
@@ -893,18 +943,21 @@ LiveSession::NextColumnDue(int32_t col, double limit_sec) -> ColumnDue
 		  (metadata_.family == Family::Wife3)
 			? std::min(cs.wife_drop_deadline_sec, hn.tail_sec)
 			: (hn.tail_sec + late_rel_sec);
-		if (std::isfinite(hold_due) &&
-			(is_finish || hold_due + kEpsSec < limit_sec) &&
-			hold_due < best.time_sec) {
-			best = ColumnDue{ DueKind::Hold, hold_due };
+		if (std::isfinite(hold_due)) {
+			const double hold_thresh = std::nextafter(hold_due + kEpsSec, kInf);
+			if ((is_finish || hold_thresh <= limit_sec) &&
+				hold_thresh < best.time_sec) {
+				best = ColumnDue{ DueKind::Hold, hold_thresh };
+			}
 		}
 	}
 	if (cs.head_cursor < cs.notes.size()) {
 		const double head_due =
 		  cs.notes[cs.head_cursor].head_sec + late_note_sec;
-		if ((is_finish || head_due + kEpsSec < limit_sec) &&
-			head_due < best.time_sec) {
-			best = ColumnDue{ DueKind::Head, head_due };
+		const double head_thresh = std::nextafter(head_due + kEpsSec, kInf);
+		if ((is_finish || head_thresh <= limit_sec) &&
+			head_thresh < best.time_sec) {
+			best = ColumnDue{ DueKind::Head, head_thresh };
 		}
 	}
 	return best;
@@ -965,6 +1018,7 @@ LiveSession::FireColumnDue(int32_t col,
 			++counts_[5];
 			points_scored_ += TapPoints(5, cfg_.late_note_ms);
 			max_points_ += cfg_.max_weight;
+			BreakCombo();
 			out.push_back(MakeEvent(
 			  col, 5, cfg_.late_note_ms, false, true, false, false, false));
 		} else if (metadata_.family == Family::Wife3) {
@@ -974,6 +1028,7 @@ LiveSession::FireColumnDue(int32_t col,
 			points_scored_ += kWifeMissWeight + kWifeHoldDropWeight;
 			max_points_ += kWifeMaxPoints;
 			n.tail_judged = true;
+			BreakCombo();
 			out.push_back(MakeEvent(
 			  col, 5, cfg_.late_note_ms, false, true, false, true, false));
 		} else if (metadata_.family == Family::OsuManiaLazer ||
@@ -984,8 +1039,24 @@ LiveSession::FireColumnDue(int32_t col,
 			max_points_ += cfg_.max_weight;
 			cs.hold_state = HoldState::MissedHeadDropped;
 			cs.hold_note_idx = idx;
+			BreakCombo();
 			out.push_back(MakeEvent(
 			  col, 5, cfg_.late_note_ms, false, true, false, false, false));
+		} else if (metadata_.family == Family::OsuManiaV1) {
+			KillActiveHold(col, out);
+			cs.hold_state = HoldState::MissedHeadDropped;
+			cs.hold_note_idx = idx;
+			BreakCombo();
+			out.push_back(MakeEvent(col,
+									5,
+									cfg_.late_note_ms,
+									false,
+									true,
+									false,
+									false,
+									false,
+									false,
+									true));
 		} else {
 			KillActiveHold(col, out);
 			cs.hold_state = HoldState::MissedHeadDropped;
@@ -1107,6 +1178,11 @@ LiveSession::OnInput(int32_t col,
 				max_points_ += cfg_.max_weight;
 				if (tier < 5)
 					RecordOffsetStat(offset_ms);
+				if (KeepsComboTier(tier)) {
+					IncrementCombo();
+				} else {
+					BreakCombo();
+				}
 				out.push_back(MakeEvent(
 				  col, tier, offset_ms, false, tier == 5, false, false, false));
 			} else if (metadata_.family == Family::Wife3) {
@@ -1115,25 +1191,52 @@ LiveSession::OnInput(int32_t col,
 				max_points_ += kWifeMaxPoints;
 				if (tier < 5)
 					RecordOffsetStat(offset_ms);
+				if (KeepsComboTier(tier)) {
+					IncrementCombo();
+				} else {
+					BreakCombo();
+				}
 				cs.hold_state = HoldState::Holding;
 				cs.hold_note_idx = static_cast<size_t>(idx);
 				cs.wife_drop_deadline_sec = kInf;
 				out.push_back(MakeEvent(
 				  col, tier, offset_ms, false, tier == 5, false, false, false));
-			}
-
-			else if (metadata_.family == Family::OsuManiaLazer ||
-					 metadata_.family == Family::Quaver) {
+			} else if (metadata_.family == Family::OsuManiaLazer ||
+					   metadata_.family == Family::Quaver) {
 				++counts_[static_cast<size_t>(tier)];
 				points_scored_ += TapPoints(tier, offset_ms);
 				max_points_ += cfg_.max_weight;
-				if (tier < 5)
+				if (tier < 5) {
 					RecordOffsetStat(offset_ms);
+					IncrementCombo();
+				} else {
+					BreakCombo();
+				}
 				cs.hold_state = (tier == 5) ? HoldState::MissedHeadRegrabbed
 											: HoldState::Holding;
 				cs.hold_note_idx = static_cast<size_t>(idx);
 				out.push_back(MakeEvent(
 				  col, tier, offset_ms, false, tier == 5, false, false, false));
+			} else if (metadata_.family == Family::OsuManiaV1) {
+				if (tier < 5) {
+					RecordOffsetStat(offset_ms);
+					IncrementCombo();
+				} else {
+					BreakCombo();
+				}
+				cs.hold_state = (tier == 5) ? HoldState::MissedHeadRegrabbed
+											: HoldState::Holding;
+				cs.hold_note_idx = static_cast<size_t>(idx);
+				out.push_back(MakeEvent(col,
+										tier,
+										offset_ms,
+										false,
+										tier == 5,
+										false,
+										false,
+										false,
+										false,
+										true));
 			} else {
 				if (tier < 5)
 					RecordOffsetStat(offset_ms);
@@ -1147,7 +1250,7 @@ LiveSession::OnInput(int32_t col,
 				time_sec <= cs.wife_drop_deadline_sec + kEpsSec) {
 				cs.wife_drop_deadline_sec = kInf;
 			}
-		} else {
+		} else if (metadata_.family != Family::Quaver) {
 			if (cs.hold_state == HoldState::Dropped) {
 				cs.hold_state = HoldState::Regrabbed;
 			} else if (cs.hold_state == HoldState::MissedHeadDropped) {
@@ -1186,6 +1289,21 @@ LiveSession::OnInput(int32_t col,
 				cs.hold_state == HoldState::Regrabbed) {
 				cs.hold_state = HoldState::Dropped;
 				++hold_drops_;
+				if (metadata_.family == Family::OsuManiaV1 ||
+					metadata_.family == Family::OsuManiaLazer ||
+					metadata_.family == Family::Quaver) {
+					BreakCombo();
+					out.push_back(MakeEvent(col,
+											5,
+											rel_ms,
+											true,
+											false,
+											false,
+											true,
+											false,
+											true,
+											false));
+				}
 			} else {
 				cs.hold_state = HoldState::MissedHeadDropped;
 			}
@@ -1218,6 +1336,9 @@ LiveSession::Snapshot(std::string_view source, bool has_timed_ln) const
 	res.hold_drops = hold_drops_;
 	res.overholds = overholds_;
 	res.mines_hit = mines_hit_;
+	res.combo = combo_;
+	res.max_combo = max_combo_;
+	res.combo_breaks = combo_breaks_;
 	res.mean_ms = stat_mean_;
 	res.sd_ms = CurrentSd();
 	return res;
