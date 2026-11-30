@@ -277,7 +277,9 @@ ScoresForChart::SetTopScores()
 	std::vector<HighScore*> eligiblescores;
 	for (auto& i : ScoresByRate) {
 		auto& hs = i.second.noccPBptr;
-		if ((hs != nullptr) && hs->GetSSRCalcVersion() == GetCalcVersion() &&
+		if ((hs != nullptr) &&
+			(hs->GetSSRCalcVersion() == GetCalcVersion() ||
+			 hs->HasMultiKeySSRs()) &&
 			hs->GetEtternaValid() &&
 			static_cast<int>(hs->GetChordCohesion()) == 0 &&
 			hs->GetGrade() != Grade_Failed) {
@@ -292,7 +294,8 @@ ScoresForChart::SetTopScores()
 
 			auto& hs = i.second.PBptr;
 			if ((hs != nullptr) &&
-				hs->GetSSRCalcVersion() == GetCalcVersion() &&
+				(hs->GetSSRCalcVersion() == GetCalcVersion() ||
+				 hs->HasMultiKeySSRs()) &&
 				hs->GetEtternaValid() &&
 				static_cast<int>(hs->GetChordCohesion()) != 0 &&
 				hs->GetGrade() != Grade_Failed) {
@@ -311,8 +314,13 @@ ScoresForChart::SetTopScores()
 	}
 
 	auto ssrcomp = [](HighScore* a, HighScore* b) {
-		return (a->GetSkillsetSSR(Skill_Overall) >
-				b->GetSkillsetSSR(Skill_Overall));
+		const float av = a->HasMultiKeySSRs()
+						   ? a->GetMultiKeySkillsetSSR(Skill_Overall)
+						   : a->GetSkillsetSSR(Skill_Overall);
+		const float bv = b->HasMultiKeySSRs()
+						   ? b->GetMultiKeySkillsetSSR(Skill_Overall)
+						   : b->GetSkillsetSSR(Skill_Overall);
+		return av > bv;
 	};
 
 	sort(eligiblescores.begin(), eligiblescores.end(), ssrcomp);
@@ -644,32 +652,44 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 
 				// don't waste time on <= 0%s or > 100%s
 				const bool isMultiKey = steps->IsMultiKeyRatedStepsType();
-				if (ssrpercent <= 0.f || ssrpercent > 1.f ||
-					(isMultiKey && hs->GetGrade() == Grade_Failed) ||
-					(!isMultiKey && !steps->IsRecalcValid())) {
+				if (isMultiKey && hs->GetMultiKeyCalcVersion() == 0 &&
+					hs->GetSSRCalcVersion() == GetCalcVersion()) {
+					hs->ResetSkillsets();
+					hs->SetSSRCalcVersion(0);
+				}
+
+				if (ssrpercent <= 0.f || ssrpercent > 1.f) {
 					if (ssrpercent > 1.f) {
 						hs->SetSSRNormPercent(0.f);
 						hs->SetWifeScore(0.f);
 						hs->SetGrade(Grade_Failed);
 					}
 					hs->ResetSkillsets();
+					hs->ResetMultiKeySkillsets();
+					hs->SetMultiKeyCalcVersion(
+					  isMultiKey ? Steps::kMultiKeyCalcVersion : 0);
 					continue;
 				}
 
-				// if this is not a rescore and has already been run on the
-				// current calc vers, skip if it is a rescore, rerun it even
-				// if the calc version is the same
-				if (!remarried && !isMultiKey &&
-					hs->GetSSRCalcVersion() == GetCalcVersion()) {
+				const bool needStockCalc =
+				  steps->IsRecalcValid() &&
+				  (remarried || hs->GetSSRCalcVersion() != GetCalcVersion());
+				const bool needMultiKeyCalc =
+				  isMultiKey && (remarried || hs->GetMultiKeyCalcVersion() !=
+												Steps::kMultiKeyCalcVersion);
+				if (!steps->IsRecalcValid()) {
+					hs->ResetSkillsets();
+					if (isMultiKey) {
+						hs->SetSSRCalcVersion(GetCalcVersion());
+					}
+				}
+				if (!needStockCalc && !needMultiKeyCalc) {
 					continue;
 				}
 
-				std::vector<float> dakine;
-				if (isMultiKey) {
-					dakine = ComputeMultiKeyScoreSSRs(
-					  steps, musicrate, ssrpercent, hs->GetGrade());
-				} else {
+				if (needStockCalc) {
 					const std::vector<NoteInfo>* serializednd_ptr = nullptr;
+					std::vector<NoteInfo> serializednd_local;
 					if (!steps->serializenotedatacache.empty()) {
 						serializednd_ptr = &(steps->serializenotedatacache);
 					} else {
@@ -677,27 +697,44 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 						if (!remarried) {
 							steps->GetNoteData(nd);
 						}
-						const auto& serializednd = nd.SerializeNoteData2(td);
-						serializednd_ptr = &serializednd;
+						serializednd_local = nd.SerializeNoteData2(td);
+						serializednd_ptr = &serializednd_local;
 					}
 
 					const auto& serializednd = *serializednd_ptr;
 					const unsigned columnCount =
 					  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
-					dakine = MinaSDCalc(serializednd,
-										musicrate,
-										ssrpercent,
-										columnCount,
-										per_thread_calc.get());
+					const auto ssrVals = MinaSDCalc(serializednd,
+													musicrate,
+													ssrpercent,
+													columnCount,
+													per_thread_calc.get());
+					FOREACH_ENUM(Skillset, ss)
+					{
+						hs->SetSkillsetSSR(ss, ssrVals[ss]);
+					}
+					hs->SetSSRCalcVersion(GetCalcVersion());
 				}
 
-				auto ssrVals = dakine;
-				FOREACH_ENUM(Skillset, ss)
-				{
-					hs->SetSkillsetSSR(ss, ssrVals[ss]);
+				if (needMultiKeyCalc) {
+					if (!hs->GetEtternaValid() ||
+						hs->GetGrade() == Grade_Failed) {
+						hs->ResetMultiKeySkillsets();
+					} else {
+						const auto mkVals = ComputeMultiKeyScoreSSRs(
+						  steps, musicrate, ssrpercent, hs->GetGrade());
+						if (mkVals.size() >= NUM_Skillset &&
+							mkVals[Skill_Overall] > 0.f) {
+							FOREACH_ENUM(Skillset, ss)
+							{
+								hs->SetMultiKeySkillsetSSR(ss, mkVals[ss]);
+							}
+						} else {
+							hs->ResetMultiKeySkillsets();
+						}
+					}
+					hs->SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
 				}
-
-				hs->SetSSRCalcVersion(GetCalcVersion());
 
 				// we only want to upload scores that have been rescored to
 				// wife3, not generic calc changes, since the site runs its
@@ -831,11 +868,18 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 				const auto ssrpercent = hs->GetSSRNormPercent();
 				const bool isMultiKey = steps->IsMultiKeyRatedStepsType();
 
-				// don't waste time on <= 0%s
-				if (ssrpercent <= 0.f || ssrpercent > 1.f ||
-					(isMultiKey && hs->GetGrade() == Grade_Failed) ||
-					(!isMultiKey && !steps->IsRecalcValid())) {
+				if (isMultiKey && hs->GetMultiKeyCalcVersion() == 0 &&
+					hs->GetSSRCalcVersion() == GetCalcVersion()) {
 					hs->ResetSkillsets();
+					hs->SetSSRCalcVersion(0);
+				}
+
+				// don't waste time on <= 0%s
+				if (ssrpercent <= 0.f || ssrpercent > 1.f) {
+					hs->ResetSkillsets();
+					hs->ResetMultiKeySkillsets();
+					hs->SetMultiKeyCalcVersion(
+					  isMultiKey ? Steps::kMultiKeyCalcVersion : 0);
 					continue;
 				}
 				SongLock lk(currentlyLockedSongs,
@@ -846,28 +890,47 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 
 				auto* td = steps->GetTimingData();
 				NoteData nd;
-				std::vector<float> dakine;
-				if (isMultiKey) {
-					dakine = ComputeMultiKeyScoreSSRs(
-					  steps, musicrate, ssrpercent, hs->GetGrade());
-				} else {
+				if (steps->IsRecalcValid()) {
 					steps->GetNoteData(nd);
 					auto serializednd = nd.SerializeNoteData2(td);
 					const unsigned columnCount =
 					  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
-					dakine = MinaSDCalc(serializednd,
-										musicrate,
-										ssrpercent,
-										columnCount,
-										per_thread_calc.get());
+					const auto ssrVals = MinaSDCalc(serializednd,
+													musicrate,
+													ssrpercent,
+													columnCount,
+													per_thread_calc.get());
+					FOREACH_ENUM(Skillset, ss)
+					{
+						hs->SetSkillsetSSR(ss, ssrVals[ss]);
+					}
+					hs->SetSSRCalcVersion(GetCalcVersion());
+				} else {
+					hs->ResetSkillsets();
+					if (isMultiKey) {
+						hs->SetSSRCalcVersion(GetCalcVersion());
+					}
 				}
 
-				auto ssrVals = dakine;
-				FOREACH_ENUM(Skillset, ss)
-				{
-					hs->SetSkillsetSSR(ss, ssrVals[ss]);
+				if (isMultiKey) {
+					if (!hs->GetEtternaValid() ||
+						hs->GetGrade() == Grade_Failed) {
+						hs->ResetMultiKeySkillsets();
+					} else {
+						const auto mkVals = ComputeMultiKeyScoreSSRs(
+						  steps, musicrate, ssrpercent, hs->GetGrade());
+						if (mkVals.size() >= NUM_Skillset &&
+							mkVals[Skill_Overall] > 0.f) {
+							FOREACH_ENUM(Skillset, ss)
+							{
+								hs->SetMultiKeySkillsetSSR(ss, mkVals[ss]);
+							}
+						} else {
+							hs->ResetMultiKeySkillsets();
+						}
+					}
+					hs->SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
 				}
-				hs->SetSSRCalcVersion(GetCalcVersion());
 
 				td->UnsetEtaner();
 				nd.UnsetNerv();
@@ -910,19 +973,29 @@ ScoreManager::RefreshMultiKeySSRs(const std::string& profileID)
 		if (steps == nullptr || !steps->IsMultiKeyRatedStepsType()) {
 			continue;
 		}
+		if (hs->GetMultiKeyCalcVersion() == 0 &&
+			hs->GetSSRCalcVersion() == GetCalcVersion()) {
+			hs->ResetSkillsets();
+			hs->SetSSRCalcVersion(0);
+		}
 		const float ssrpercent = hs->GetSSRNormPercent();
 		if (!hs->GetEtternaValid() || ssrpercent <= 0.0f || ssrpercent > 1.0f ||
 			hs->GetGrade() == Grade_Failed) {
-			hs->ResetSkillsets();
+			hs->ResetMultiKeySkillsets();
+			hs->SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
 			continue;
 		}
 		const auto ssrVals = ComputeMultiKeyScoreSSRs(
 		  steps, hs->GetMusicRate(), ssrpercent, hs->GetGrade());
-		FOREACH_ENUM(Skillset, ss)
-		{
-			hs->SetSkillsetSSR(ss, ssrVals[ss]);
+		if (ssrVals.size() >= NUM_Skillset && ssrVals[Skill_Overall] > 0.0f) {
+			FOREACH_ENUM(Skillset, ss)
+			{
+				hs->SetMultiKeySkillsetSSR(ss, ssrVals[ss]);
+			}
+		} else {
+			hs->ResetMultiKeySkillsets();
 		}
-		hs->SetSSRCalcVersion(GetCalcVersion());
+		hs->SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
 	}
 }
 
@@ -999,7 +1072,11 @@ ScoreManager::SortTopSSRPtrs(Skillset ss,
 	}
 
 	auto ssrcomp = [&ss](HighScore* a, HighScore* b) {
-		return (a->GetSkillsetSSR(ss) > b->GetSkillsetSSR(ss));
+		const float av = a->HasMultiKeySSRs() ? a->GetMultiKeySkillsetSSR(ss)
+											  : a->GetSkillsetSSR(ss);
+		const float bv = b->HasMultiKeySSRs() ? b->GetMultiKeySkillsetSSR(ss)
+											  : b->GetSkillsetSSR(ss);
+		return av > bv;
 	};
 
 	sort(TopSSRs.begin(), TopSSRs.end(), ssrcomp);
@@ -1048,7 +1125,9 @@ ScoreManager::GetPlayerRatingOverTime(const std::string& profileID)
 				  if (s->GetDateTime() <= date) {
 					  FOREACH_ENUM(Skillset, ss)
 					  {
-						  ssrsInUse[ss].push_back(s->GetSkillsetSSR(ss));
+						  ssrsInUse[ss].push_back(
+							s->HasMultiKeySSRs() ? s->GetMultiKeySkillsetSSR(ss)
+												 : s->GetSkillsetSSR(ss));
 					  }
 				  }
 			  }
@@ -1097,7 +1176,11 @@ ScoreManager::SortTopSSRPtrsForGame(Skillset ss, const std::string& profileID)
 	}
 
 	auto ssrcomp = [&ss](HighScore* a, HighScore* b) {
-		return (a->GetSkillsetSSR(ss) > b->GetSkillsetSSR(ss));
+		const float av = a->HasMultiKeySSRs() ? a->GetMultiKeySkillsetSSR(ss)
+											  : a->GetSkillsetSSR(ss);
+		const float bv = b->HasMultiKeySSRs() ? b->GetMultiKeySkillsetSSR(ss)
+											  : b->GetSkillsetSSR(ss);
+		return av > bv;
 	};
 
 	sort(TopSSRsForGame.begin(), TopSSRsForGame.end(), ssrcomp);
@@ -1426,6 +1509,17 @@ ScoresAtRate::LoadFromNode(const XNode* node,
 		 * recalculatessrs */
 
 		const auto oldcalc = hs.GetSSRCalcVersion() != GetCalcVersion();
+		const auto* loadedSteps = SONGMAN->IsChartLoaded(ck)
+									? SONGMAN->GetStepsByChartkey(ck)
+									: nullptr;
+		const auto needsMultiKeyCleanup =
+		  loadedSteps != nullptr && loadedSteps->IsMultiKeyRatedStepsType() &&
+		  hs.GetMultiKeyCalcVersion() == 0 &&
+		  hs.GetSSRCalcVersion() == GetCalcVersion();
+		const auto needsMultiKeyCalc =
+		  loadedSteps != nullptr && loadedSteps->IsMultiKeyRatedStepsType() &&
+		  hs.GetGrade() != Grade_Failed && hs.GetEtternaValid() &&
+		  hs.GetMultiKeyCalcVersion() != Steps::kMultiKeyCalcVersion;
 		// don't include cc check here, we want cc scores to filter into the
 		// recalc, just not the rescore
 		const auto getremarried =
@@ -1460,7 +1554,7 @@ ScoresAtRate::LoadFromNode(const XNode* node,
 		 * to allow this, it definitely does not make sense from a clarity
 		 * or consistency perspective */
 		if ((oldcalc || getremarried || notnormalized || broke ||
-			 negbpmrecalc) &&
+			 negbpmrecalc || needsMultiKeyCleanup || needsMultiKeyCalc) &&
 			SONGMAN->IsChartLoaded(ck)) {
 			SCOREMAN->scorestorecalc.emplace_back(&hs);
 		}
@@ -1880,6 +1974,10 @@ class LunaScoreManager : public Luna<ScoreManager>
 			RulesetEngine::EvaluationResult invalid;
 			invalid.valid = false;
 			GameState::PushEvaluationResultToLua(L, invalid);
+			lua_pushinteger(L, invalid.max_combo);
+			lua_setfield(L, -2, "maxCombo");
+			lua_pushinteger(L, invalid.combo_breaks);
+			lua_setfield(L, -2, "comboBreaks");
 			return 1;
 		}
 		auto* hs = Luna<HighScore>::check(L, 1);
@@ -1893,6 +1991,10 @@ class LunaScoreManager : public Luna<ScoreManager>
 		}
 		const auto res = p->EvaluateScoreRuleset(hs, spec, steps);
 		GameState::PushEvaluationResultToLua(L, res);
+		lua_pushinteger(L, res.max_combo);
+		lua_setfield(L, -2, "maxCombo");
+		lua_pushinteger(L, res.combo_breaks);
+		lua_setfield(L, -2, "comboBreaks");
 		return 1;
 	}
 
