@@ -144,6 +144,8 @@ class RageDisplay_Legacy : public RageDisplay
 	// hacks for cell-shaded models
 	void SetPolygonMode(PolygonMode pm) override;
 	void SetLineWidth(float fWidth) override;
+	void PushClipRect(float fX, float fY, float fWidth, float fHeight) override;
+	void PopClipRect() override;
 
 	std::string GetTextureDiagnostics(unsigned id) const override;
 	void OnContextInvalidated();
@@ -200,6 +202,7 @@ class RageDisplay_Legacy : public RageDisplay
 	void InvalidateStateCache(bool bFlushBatch = true,
 							  bool bResetContextDefaults = false);
 	void FlushQuadBatch();
+	void ApplyScissorState();
 	auto SetTextureUnit(TextureUnit tu) -> bool;
 	void SetupVertices(const RageSpriteVertex v[], int iNumVerts);
 	void HarvestAvailableGpuQueries();
@@ -248,6 +251,26 @@ class RageDisplay_Legacy : public RageDisplay
 	int m_iCelShadedStage{ 0 };
 	PolygonMode m_CachedPolygonMode{ POLYGON_FILL };
 	bool m_bPolygonModeValid{ false };
+
+	struct ScissorRect
+	{
+		int x{ 0 };
+		int y{ 0 };
+		int w{ 0 };
+		int h{ 0 };
+		[[nodiscard]] auto operator==(const ScissorRect& o) const -> bool
+		{
+			return x == o.x && y == o.y && w == o.w && h == o.h;
+		}
+		[[nodiscard]] auto operator!=(const ScissorRect& o) const -> bool
+		{
+			return !(*this == o);
+		}
+	};
+	std::unordered_map<intptr_t, std::vector<ScissorRect>> m_mapClipStacks;
+	bool m_bScissorStateValid{ false };
+	bool m_bCachedScissorEnabled{ false };
+	ScissorRect m_CachedScissorRect{ -1, -1, -1, -1 };
 
 	bool m_bClientStateValid{ false };
 	bool m_bClientTex1Enabled{ false };
