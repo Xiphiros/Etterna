@@ -345,22 +345,29 @@ std::vector<float>
 PlayerStageStats::CalcSSR(float ssrpercent) const
 {
 	Steps* steps = GAMESTATE->m_pCurSteps;
-	const auto musicrate = GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate;
-
-	if (steps != nullptr && steps->IsMultiKeyRatedStepsType()) {
-		if (m_bFailed || GetGrade() == Grade_Failed || ssrpercent <= 0.0f) {
-			return std::vector<float>(NUM_Skillset, 0.0f);
-		}
-		if (!steps->HasMultiKeyCache()) {
-			steps->ComputeMultiKeyCache();
-		}
-		return steps->ComputeMultiKeySSRs(musicrate, ssrpercent);
+	if (steps == nullptr) {
+		return std::vector<float>(NUM_Skillset, 0.0f);
 	}
-
+	const auto musicrate = GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate;
 	const unsigned columnCount =
 	  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
 	return MinaSDCalc(
 	  serializednd, musicrate, ssrpercent, columnCount, SONGMAN->calc.get());
+}
+
+std::vector<float>
+PlayerStageStats::CalcMultiKeySSR(float ssrpercent) const
+{
+	Steps* steps = GAMESTATE->m_pCurSteps;
+	if (steps == nullptr || !steps->IsMultiKeyRatedStepsType() || m_bFailed ||
+		GetGrade() == Grade_Failed || ssrpercent <= 0.0f) {
+		return std::vector<float>(NUM_Skillset, 0.0f);
+	}
+	const auto musicrate = GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate;
+	if (!steps->HasMultiKeyCache()) {
+		steps->ComputeMultiKeyCache();
+	}
+	return steps->ComputeMultiKeySSRs(musicrate, ssrpercent);
 }
 
 float
@@ -1238,6 +1245,10 @@ LuaFunction(GetGradeFromPercent, GetGradeFromPercent(FArg(1)))
 		const auto spec = GameState::ParseRulesetSpecFromLua(L, 1, defaults);
 		const auto res = p->EvaluateRuleset(spec);
 		GameState::PushEvaluationResultToLua(L, res);
+		lua_pushinteger(L, res.max_combo);
+		lua_setfield(L, -2, "maxCombo");
+		lua_pushinteger(L, res.combo_breaks);
+		lua_setfield(L, -2, "comboBreaks");
 		return 1;
 	}
 
