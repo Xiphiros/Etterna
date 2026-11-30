@@ -465,6 +465,14 @@ class RageDisplay
 	virtual void SetPolygonMode(PolygonMode /*unused*/) {}
 	virtual void SetLineWidth(float /*unused*/) {}
 
+	virtual void PushClipRect(float /* fX */,
+							  float /* fY */,
+							  float /* fWidth */,
+							  float /* fHeight */)
+	{
+	}
+	virtual void PopClipRect() {}
+
 	enum GraphicsFileFormat
 	{
 		SAVE_LOSSLESS,			// bmp
