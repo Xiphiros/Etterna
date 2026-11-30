@@ -23,7 +23,7 @@ project(Etterna
 		VERSION 0.75.1
         HOMEPAGE_URL https://github.com/etternagame/etterna/
         LANGUAGES C CXX ASM)
-set(FORK_VERSION "0.1.1")
+set(FORK_VERSION "0.2.0")
 
 ## CMake and Compiler Setup
 set(CMAKE_CXX_STANDARD 20)                                      # Minimum C++ Version
