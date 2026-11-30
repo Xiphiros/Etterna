@@ -67,10 +67,15 @@ struct JudgementEvent
 	bool is_overhold = false;
 	bool is_hold_drop = false;
 	bool is_mine_hit = false;
+	bool is_hold_break = false;
+	bool is_head_visual_only = false;
 	double accuracy = 100.0;
 	std::string grade;
 	std::array<int32_t, 6> counts{};
 	int32_t hold_drops = 0;
+	int32_t combo = 0;
+	int32_t max_combo = 0;
+	int32_t combo_breaks = 0;
 	double mean_ms = 0.0;
 	double sd_ms = 0.0;
 };
@@ -88,6 +93,9 @@ struct EvaluationResult
 	int32_t hold_drops = 0;
 	int32_t overholds = 0;
 	int32_t mines_hit = 0;
+	int32_t combo = 0;
+	int32_t max_combo = 0;
+	int32_t combo_breaks = 0;
 	double mean_ms = 0.0;
 	double sd_ms = 0.0;
 };
@@ -230,6 +238,9 @@ class LiveSession
 	void RecordOffsetStat(double offset_ms);
 	auto CurrentAccuracy() const -> double;
 	auto CurrentSd() const -> double;
+	auto KeepsComboTier(int tier) const -> bool;
+	void IncrementCombo();
+	void BreakCombo();
 	auto MakeEvent(int32_t col,
 				   int tier,
 				   double offset_ms,
@@ -237,7 +248,9 @@ class LiveSession
 				   bool is_miss,
 				   bool is_overhold,
 				   bool is_hold_drop,
-				   bool is_mine_hit) const -> JudgementEvent;
+				   bool is_mine_hit,
+				   bool is_hold_break = false,
+				   bool is_head_visual_only = false) const -> JudgementEvent;
 	auto NextColumnDue(int32_t col, double limit_sec) -> ColumnDue;
 	void FireColumnDue(int32_t col,
 					   const ColumnDue& due,
@@ -263,6 +276,9 @@ class LiveSession
 	int32_t hold_drops_ = 0;
 	int32_t overholds_ = 0;
 	int32_t mines_hit_ = 0;
+	int32_t combo_ = 0;
+	int32_t max_combo_ = 0;
+	int32_t combo_breaks_ = 0;
 	int64_t stat_count_ = 0;
 	double stat_mean_ = 0.0;
 	double stat_m2_ = 0.0;
