@@ -125,7 +125,8 @@ std::vector<Actor*> g_vPreparedBackgrounds;
 void
 PushLoadedScreen(const LoadedScreen& ls)
 {
-	Locator::getLogger()->info("PushLoadedScreen: \"{}\"", ls.m_pScreen->GetName().c_str());
+	Locator::getLogger()->info("PushLoadedScreen: \"{}\"",
+							   ls.m_pScreen->GetName().c_str());
 
 	// Be sure to push the screen first, so GetTopScreen returns the screen
 	// during BeginScreen.
@@ -258,6 +259,7 @@ ScreenManager::ScreenManager()
 	g_pSharedBGA = new Actor;
 
 	m_bReloadOverlayScreensAfterInput = false;
+	m_bTextInputActive = false;
 	m_bZeroNextUpdate = false;
 	m_PopTopScreen = SM_Invalid;
 	m_OnDonePreparingScreen = SM_Invalid;
@@ -407,12 +409,25 @@ ScreenManager::set_input_redirected(PlayerNumber pn, bool redir)
 	m_input_redirected[pn] = redir;
 }
 
+void
+ScreenManager::SetTextInputActive(bool bActive)
+{
+	m_bTextInputActive = bActive;
+}
+
+auto
+ScreenManager::IsTextInputActive() const -> bool
+{
+	return m_bTextInputActive;
+}
+
 /* Pop the top screen off the stack, sending SM_LoseFocus messages and
  * returning the message the popped screen wants sent to the new top
  * screen. Does not send SM_GainFocus. */
 ScreenMessage
 ScreenManager::PopTopScreenInternal(bool bSendLoseFocus)
 {
+	m_bTextInputActive = false;
 	if (g_ScreenStack.empty())
 		return SM_None;
 
@@ -436,8 +451,9 @@ ScreenManager::PopTopScreenInternal(bool bSendLoseFocus)
 	}
 
 	if (g_ScreenStack.size())
-        Locator::getLogger()->info("After PopTopScreen - Top Screen: {}",
-					g_ScreenStack.back().m_pScreen->GetName().c_str());
+		Locator::getLogger()->info(
+		  "After PopTopScreen - Top Screen: {}",
+		  g_ScreenStack.back().m_pScreen->GetName().c_str());
 
 	return ls.m_SendOnPop;
 }
@@ -623,9 +639,9 @@ ScreenManager::MakeNewScreen(const std::string& sScreenName)
 	Screen* ret = pfn(sScreenName);
 
 	Locator::getLogger()->info("Loaded \"{}\" (\"{}\") in {}",
-				sScreenName.c_str(),
-				sClassName.c_str(),
-				t.GetDeltaTime());
+							   sScreenName.c_str(),
+							   sClassName.c_str(),
+							   t.GetDeltaTime());
 
 	return ret;
 }
@@ -667,7 +683,8 @@ ScreenManager::PrepareScreen(const std::string& sScreenName)
 		// Create the new background before deleting the previous so that we
 		// keep any common textures loaded.
 		if (pNewBGA == nullptr) {
-			Locator::getLogger()->debug("Loading screen background \"{}\"", sNewBGA.c_str());
+			Locator::getLogger()->debug("Loading screen background \"{}\"",
+										sNewBGA.c_str());
 			Actor* pActor = ActorUtil::MakeActor(sNewBGA);
 			if (pActor != nullptr) {
 				pActor->SetName(sNewBGA);
@@ -1073,6 +1090,16 @@ class LunaScreenManager : public Luna<ScreenManager>
 		p->set_input_redirected(pn, BArg(2));
 		COMMON_RETURN_SELF;
 	}
+	static int SetTextInputActive(T* p, lua_State* L)
+	{
+		p->SetTextInputActive(BArg(1));
+		COMMON_RETURN_SELF;
+	}
+	static int IsTextInputActive(T* p, lua_State* L)
+	{
+		lua_pushboolean(L, static_cast<int>(p->IsTextInputActive()));
+		return 1;
+	}
 
 #define SCRMAN_PLAY_SOUND(sound_name)                                          \
 	static int Play##sound_name(T* p, lua_State* L)                            \
@@ -1103,6 +1130,8 @@ class LunaScreenManager : public Luna<ScreenManager>
 		ADD_METHOD(PlayCoinSound);
 		ADD_METHOD(PlayCancelSound);
 		ADD_METHOD(PlayScreenshotSound);
+		ADD_METHOD(SetTextInputActive);
+		ADD_METHOD(IsTextInputActive);
 		ADD_GET_SET_METHODS(input_redirected);
 	}
 };
