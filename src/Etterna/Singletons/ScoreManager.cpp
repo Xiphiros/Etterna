@@ -16,6 +16,9 @@
 #include <algorithm>
 
 #include "GameManager.h"
+#include "GameState.h"
+#include "Etterna/Models/Misc/TimingData.h"
+#include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/MinaCalc/MinaCalcHelpers.h"
 
 using std::lock_guard;
@@ -1526,6 +1529,92 @@ ScoreManager::GetScoresForChart(const std::string& ck,
 	return nullptr;
 }
 
+auto
+ScoreManager::EvaluateScoreRuleset(HighScore* hs,
+								   const RulesetEngine::RulesetSpec& spec,
+								   Steps* steps) const
+  -> RulesetEngine::EvaluationResult
+{
+	if (hs == nullptr) {
+		RulesetEngine::EvaluationResult invalid;
+		invalid.valid = false;
+		invalid.metadata = RulesetEngine::DescribeRuleset(spec, -1.0);
+		return invalid;
+	}
+	if (steps == nullptr && SONGMAN != nullptr) {
+		steps = SONGMAN->GetStepsByChartkey(hs->GetChartKey());
+	}
+	double chartOd = -1.0;
+	if (steps != nullptr) {
+		if (steps->GetOsuOD() < 0.0f) {
+			steps->EnsureOsuODFromFile();
+		}
+		chartOd = static_cast<double>(steps->GetOsuOD());
+	}
+	double musicRate = static_cast<double>(hs->GetMusicRate());
+	if (musicRate <= 0.0) {
+		musicRate = 1.0;
+	}
+
+	Replay* replay = hs->GetReplay();
+	if (replay != nullptr) {
+		if (replay->GetReplayType() == ReplayType_Invalid) {
+			replay->LoadReplayData();
+		}
+		const auto& inputData = replay->GetInputDataVector();
+		if (!inputData.empty() && steps != nullptr) {
+			TimingData* td = steps->GetTimingData();
+			if (td != nullptr) {
+				NoteData nd = replay->GetNoteData(steps, true);
+				const auto notes = GameState::ExtractRulesetNotes(nd, td);
+				std::vector<RulesetEngine::InputSample> samples;
+				samples.reserve(inputData.size());
+				for (const auto& ev : inputData) {
+					if (ev.column < 0) {
+						continue;
+					}
+					samples.push_back(RulesetEngine::InputSample{
+					  ev.column,
+					  static_cast<double>(ev.songPositionSeconds),
+					  ev.is_press });
+				}
+				return RulesetEngine::EvaluateReplay(
+				  notes, samples, musicRate, chartOd, spec);
+			}
+		}
+
+		const auto& rawOffsets = replay->GetOffsetVector();
+		if (!rawOffsets.empty()) {
+			const auto& noteTypes = replay->GetTapNoteTypeVector();
+			const bool hasTypes = (noteTypes.size() == rawOffsets.size());
+			std::vector<double> offsets;
+			offsets.reserve(rawOffsets.size());
+			for (size_t i = 0; i < rawOffsets.size(); ++i) {
+				if (hasTypes && noteTypes[i] == TapNoteType_Mine) {
+					continue;
+				}
+				offsets.push_back(static_cast<double>(rawOffsets[i]));
+			}
+			const int32_t holdsDropped = hs->GetHoldNoteScore(HNS_LetGo) +
+										 hs->GetHoldNoteScore(HNS_Missed);
+			const int32_t holdsHeld = hs->GetHoldNoteScore(HNS_Held);
+			const int32_t minesHit = hs->GetTapNoteScore(TNS_HitMine);
+			return RulesetEngine::EvaluateTapOffsetsFallback(offsets,
+															 holdsDropped,
+															 holdsHeld,
+															 minesHit,
+															 musicRate,
+															 chartOd,
+															 spec);
+		}
+	}
+
+	RulesetEngine::EvaluationResult invalid;
+	invalid.valid = false;
+	invalid.metadata = RulesetEngine::DescribeRuleset(spec, chartOd);
+	return invalid;
+}
+
 #include "Etterna/Models/Lua/LuaBinding.h"
 
 class LunaScoresAtRate : public Luna<ScoresAtRate>
@@ -1732,6 +1821,28 @@ class LunaScoreManager : public Luna<ScoreManager>
 		return 1;
 	}
 
+	static auto EvaluateScoreRuleset(T* p, lua_State* L) -> int
+	{
+		if (lua_gettop(L) < 1 || lua_isnil(L, 1)) {
+			RulesetEngine::EvaluationResult invalid;
+			invalid.valid = false;
+			GameState::PushEvaluationResultToLua(L, invalid);
+			return 1;
+		}
+		auto* hs = Luna<HighScore>::check(L, 1);
+		const auto defaults = GAMESTATE != nullptr
+								? GAMESTATE->GetActiveRulesetSpec()
+								: RulesetEngine::RulesetSpec{};
+		const auto spec = GameState::ParseRulesetSpecFromLua(L, 2, defaults);
+		Steps* steps = nullptr;
+		if (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) {
+			steps = Luna<Steps>::check(L, 3);
+		}
+		const auto res = p->EvaluateScoreRuleset(hs, spec, steps);
+		GameState::PushEvaluationResultToLua(L, res);
+		return 1;
+	}
+
 	DEFINE_METHOD(GetTempReplayScore, tempscoreforonlinereplayviewing);
 	LunaScoreManager()
 	{
@@ -1754,6 +1865,7 @@ class LunaScoreManager : public Luna<ScoreManager>
 		ADD_METHOD(GetScoresThisSession);
 		ADD_METHOD(GetNumScoresThisSession);
 		ADD_METHOD(GetPlayerRatingOverTime);
+		ADD_METHOD(EvaluateScoreRuleset);
 	}
 };
 
