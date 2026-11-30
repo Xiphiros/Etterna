@@ -250,6 +250,16 @@ fn calibrate_half(table: &[IntervalRow], star: f64, rate: f64, ln_ratio: f64, si
     PolarisHalf { label: level_to_label(&map, level, star, table), base, level, in_range }
 }
 
+pub fn eval_interval_table(table: &[IntervalRow], star: f64) -> Option<(String, f64)> {
+    if table.is_empty() || !star.is_finite() {
+        return None;
+    }
+    let map = build_level_map(table);
+    let level = star_to_level(&map, star);
+    let label = level_to_label(&map, level, star, table);
+    Some((label, level))
+}
+
 pub fn estimate_polaris_7k(
     osu_text: &str,
     parsed: &OsuFileParser,
