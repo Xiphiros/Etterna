@@ -155,6 +155,10 @@ class ActorFrame : public Actor
 
 	virtual void SetPropagateCommands(bool b);
 
+	void SetClipRect(float fX, float fY, float fWidth, float fHeight);
+	void ClearClipRect();
+	[[nodiscard]] auto HasClipRect() const -> bool { return m_bHasClipRect; }
+
 	/** @brief Amount of time until all tweens (and all children's tweens) have
 	 * stopped: */
 	[[nodiscard]] auto GetTweenTimeLeft() const -> float override;
@@ -200,6 +204,12 @@ class ActorFrame : public Actor
 	RageColor m_diffuseColor;
 	RageColor m_specularColor;
 	RageVector3 m_lightDirection;
+
+	bool m_bHasClipRect{ false };
+	float m_fClipX{ 0.0F };
+	float m_fClipY{ 0.0F };
+	float m_fClipW{ 0.0F };
+	float m_fClipH{ 0.0F };
 };
 
 /** @brief an ActorFrame that handles deleting children Actors automatically. */
