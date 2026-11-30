@@ -558,7 +558,7 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 					(!PREFSMAN->m_bBlindlyTrustCache.Get() &&
 					 pair->first.second != GetHashForDirectory(dir))) {
 					if (PREFSMAN->m_bShrinkSongCache) {
-						SONGINDEX->DeleteSongFromDB(pair->second);
+						SONGINDEX->DeleteSongFromDBByDir(dir);
 					}
 					delete pair->second;
 					continue;
@@ -656,9 +656,9 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 				continue;
 			}
 			auto it = cachedRows.find(ck);
-			if (steps->HasMultiKeyCache()) {
+			if (steps->HasMultiKeyCacheEntry()) {
 				const auto& cur = steps->GetMultiKeyCache();
-				if (it == cachedRows.end() ||
+				if (it == cachedRows.end() || it->second.valid != cur.valid ||
 					!sameStoredOd(cur.osuOd, it->second.osuOd)) {
 					pendingSaveByKey.insert_or_assign(ck, cur);
 				}
@@ -743,7 +743,8 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 			  int lastReported = 0;
 			  for (auto it = workload.first; it != workload.second; ++it) {
 				  for (auto& item : *it) {
-					  if (item.primary->ComputeMultiKeyCache(false)) {
+					  item.primary->ComputeMultiKeyCache(false);
+					  if (item.primary->HasMultiKeyCacheEntry()) {
 						  const auto& cache = item.primary->GetMultiKeyCache();
 						  std::lock_guard<std::mutex> lk(resultsMutex);
 						  computedRows.push_back(
@@ -3149,7 +3150,7 @@ class LunaSongManager : public Luna<SongManager>
 	static auto GetMultiKeyCalcInfo(T* p, lua_State* L) -> int
 	{
 		lua_createtable(L, 0, 4);
-		lua_pushinteger(L, SongCacheIndex::kMultiKeyCalcVersion);
+		lua_pushinteger(L, MultiKeyCalc::GetCalcVersion());
 		lua_setfield(L, -2, "version");
 		lua_pushstring(L, "proj7k");
 		lua_setfield(L, -2, "kb7");
