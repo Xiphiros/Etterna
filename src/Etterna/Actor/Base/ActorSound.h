@@ -15,8 +15,12 @@ class ActorSound : public Actor
 
 	void Load(const std::string& sPath);
 	void Play();
+	void Replay();
 	void Pause(bool bPause);
 	void Stop();
+	[[nodiscard]] auto IsPlaying() const -> bool { return m_Sound.IsPlaying(); }
+	auto GetLengthSeconds() -> float { return m_Sound.GetLengthSeconds(); }
+	auto GetPositionSeconds() -> float { return m_Sound.GetPositionSeconds(); }
 	void Update(float) override;
 	void LoadFromNode(const XNode* pNode) override;
 	void PushSound(lua_State* L) { m_Sound.PushSelf(L); }
