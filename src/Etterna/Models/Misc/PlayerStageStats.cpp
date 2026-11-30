@@ -4,11 +4,15 @@
 #include "Etterna/Singletons/LuaManager.h"
 #include "Etterna/MinaCalc/MinaCalc.h"
 #include "Etterna/Models/NoteData/NoteData.h"
+#include "Etterna/Models/NoteData/NoteDataUtil.h"
+#include "Etterna/Models/Misc/PlayerState.h"
+#include "Etterna/Models/Misc/TimingData.h"
 #include "PlayerStageStats.h"
 #include "Core/Services/Locator.hpp"
 #include "Etterna/Models/ScoreKeepers/ScoreKeeperNormal.h"
 #include "Etterna/Models/Songs/SongOptions.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
+#include "Etterna/Models/StepsAndStyles/Style.h"
 #include "Etterna/Singletons/ThemeManager.h"
 #include "Etterna/Singletons/SongManager.h"
 
@@ -870,6 +874,96 @@ PlayerStageStats::UnloadReplayData()
 	m_vHoldReplayData.shrink_to_fit();
 }
 
+auto
+PlayerStageStats::EvaluateRuleset(const RulesetEngine::RulesetSpec& spec) const
+  -> RulesetEngine::EvaluationResult
+{
+	Steps* steps = !m_vpPossibleSteps.empty() ? m_vpPossibleSteps[0] : nullptr;
+	if (steps == nullptr && GAMESTATE != nullptr) {
+		steps = GAMESTATE->m_pCurSteps;
+	}
+	double chartOd = -1.0;
+	if (steps != nullptr) {
+		if (steps->GetOsuOD() < 0.0f) {
+			steps->EnsureOsuODFromFile();
+		}
+		chartOd = static_cast<double>(steps->GetOsuOD());
+	}
+	double musicRate = static_cast<double>(m_HighScore.GetMusicRate());
+	if (musicRate <= 0.0 && GAMESTATE != nullptr) {
+		musicRate = static_cast<double>(
+		  GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate);
+	}
+	if (musicRate <= 0.0) {
+		musicRate = 1.0;
+	}
+
+	if (steps != nullptr && !InputData.empty()) {
+		TimingData* td = steps->GetTimingData();
+		if (td != nullptr) {
+			NoteData nd = steps->GetNoteData();
+			const Style* style = m_pStyle;
+			if (style == nullptr && GAMESTATE != nullptr) {
+				style = GAMESTATE->GetCurrentStyle(PLAYER_1);
+			}
+			if (style != nullptr) {
+				NoteData ndo;
+				style->GetTransformedNoteDataForStyle(PLAYER_1, nd, ndo);
+				nd = ndo;
+				PlayerOptions po;
+				if (!m_HighScore.GetModifiers().empty()) {
+					po.Init();
+					po.SetForReplay(true);
+					po.FromString(m_HighScore.GetModifiers());
+				} else if (GAMESTATE != nullptr &&
+						   GAMESTATE->m_pPlayerState != nullptr) {
+					po = GAMESTATE->m_pPlayerState->m_PlayerOptions.GetStage();
+				}
+				NoteDataUtil::TransformNoteData(
+				  nd, *td, po, style->m_StepsType);
+			}
+			const auto notes = GameState::ExtractRulesetNotes(nd, td);
+			std::vector<RulesetEngine::InputSample> samples;
+			samples.reserve(InputData.size());
+			for (const auto& ev : InputData) {
+				if (ev.column < 0) {
+					continue;
+				}
+				samples.push_back(RulesetEngine::InputSample{
+				  ev.column,
+				  static_cast<double>(ev.songPositionSeconds),
+				  ev.is_press });
+			}
+			return RulesetEngine::EvaluateReplay(
+			  notes, samples, musicRate, chartOd, spec);
+		}
+	}
+
+	if (!m_vOffsetVector.empty()) {
+		std::vector<double> offsets;
+		offsets.reserve(m_vOffsetVector.size());
+		const bool hasTypes =
+		  (m_vTapNoteTypeVector.size() == m_vOffsetVector.size());
+		for (size_t i = 0; i < m_vOffsetVector.size(); ++i) {
+			if (hasTypes && m_vTapNoteTypeVector[i] == TapNoteType_Mine) {
+				continue;
+			}
+			offsets.push_back(static_cast<double>(m_vOffsetVector[i]));
+		}
+		const int32_t holdsDropped =
+		  m_iHoldNoteScores[HNS_LetGo] + m_iHoldNoteScores[HNS_Missed];
+		const int32_t holdsHeld = m_iHoldNoteScores[HNS_Held];
+		const int32_t minesHit = m_iTapNoteScores[TNS_HitMine];
+		return RulesetEngine::EvaluateTapOffsetsFallback(
+		  offsets, holdsDropped, holdsHeld, minesHit, musicRate, chartOd, spec);
+	}
+
+	RulesetEngine::EvaluationResult invalid;
+	invalid.valid = false;
+	invalid.metadata = RulesetEngine::DescribeRuleset(spec, chartOd);
+	return invalid;
+}
+
 LuaFunction(GetGradeFromPercent, GetGradeFromPercent(FArg(1)))
   LuaFunction(FormatPercentScore, PlayerStageStats::FormatPercentScore(FArg(1)))
 
@@ -1107,6 +1201,17 @@ LuaFunction(GetGradeFromPercent, GetGradeFromPercent(FArg(1)))
 		COMMON_RETURN_SELF;
 	}
 
+	static int EvaluateRuleset(T* p, lua_State* L)
+	{
+		const auto defaults = GAMESTATE != nullptr
+								? GAMESTATE->GetActiveRulesetSpec()
+								: RulesetEngine::RulesetSpec{};
+		const auto spec = GameState::ParseRulesetSpecFromLua(L, 1, defaults);
+		const auto res = p->EvaluateRuleset(spec);
+		GameState::PushEvaluationResultToLua(L, res);
+		return 1;
+	}
+
 	LunaPlayerStageStats()
 	{
 		ADD_METHOD(GetNumControllerSteps);
@@ -1160,6 +1265,7 @@ LuaFunction(GetGradeFromPercent, GetGradeFromPercent(FArg(1)))
 		ADD_METHOD(GetSongsPassed);
 		ADD_METHOD(GetSongsPlayed);
 		ADD_METHOD(UnloadReplayData);
+		ADD_METHOD(EvaluateRuleset);
 	}
 };
 
