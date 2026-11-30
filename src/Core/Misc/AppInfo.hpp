@@ -6,6 +6,8 @@
 namespace Core::AppInfo {
     extern const char* APP_TITLE;
     extern const char* APP_VERSION;
+    extern const char* FORK_VERSION;
+    extern const char* FORK_BASE_VERSION;
     extern const char* GIT_HASH;
     extern const char* CRASHPAD_HANDLER_EXE;
     extern const char* BUG_REPORT_URL;
