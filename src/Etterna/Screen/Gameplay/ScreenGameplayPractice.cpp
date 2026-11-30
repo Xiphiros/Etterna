@@ -161,6 +161,7 @@ void
 ScreenGameplayPractice::Update(const float fDeltaTime)
 {
 	if (GAMESTATE->m_pCurSong == nullptr) {
+		SetLuaGCPaused(false);
 		ScreenWithMenuElements::Update(fDeltaTime); // NOLINT(bugprone-parent-virtual-call)
 		return;
 	}
@@ -175,8 +176,11 @@ ScreenGameplayPractice::Update(const float fDeltaTime)
 	}
 
 	if (SCREENMAN->GetTopScreen() != this) {
+		SetLuaGCPaused(false);
 		return;
 	}
+
+	UpdateLuaGCPause();
 
 	m_AutoKeysounds.Update(fDeltaTime);
 
@@ -355,6 +359,7 @@ ScreenGameplayPractice::TogglePause()
 
 	m_pSoundMusic->Pause(newPause);
 	GAMESTATE->SetPaused(newPause);
+	UpdateLuaGCPause();
 }
 
 void
@@ -392,6 +397,7 @@ ScreenGameplayPractice::SetSongPosition(float newSongPositionSeconds,
 	if (unpause && isPaused) {
 		m_pSoundMusic->Pause(false);
 		GAMESTATE->SetPaused(false);
+		UpdateLuaGCPause();
 	}
 
 	// Restart the notedata for the row we just moved to until the end of the
