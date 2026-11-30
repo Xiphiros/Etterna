@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <numeric>
 #include <thread>
 
@@ -84,14 +85,35 @@ PackMultiKeyBlob(const StepsMultiKeyCache& cache)
 }
 
 bool
+IsSqliteCorruptError(int errCode)
+{
+	if (errCode < 0) {
+		return false;
+	}
+	const int baseCode = errCode & 0xFF;
+	return baseCode == SQLITE_CORRUPT || baseCode == SQLITE_NOTADB;
+}
+
+bool
 UnpackMultiKeyBlob(const void* data,
 				   int bytes,
 				   int32_t calcVer,
 				   float osuOd,
 				   StepsMultiKeyCache& out)
 {
-	if (data == nullptr || bytes != static_cast<int>(kMultiKeyBlobBytes) ||
-		calcVer != SongCacheIndex::kMultiKeyCalcVersion) {
+	if (calcVer != MultiKeyCalc::GetCalcVersion()) {
+		return false;
+	}
+	if (bytes == 0) {
+		StepsMultiKeyCache sentinel;
+		sentinel.valid = false;
+		sentinel.populated = true;
+		sentinel.calcVer = calcVer;
+		sentinel.osuOd = std::isfinite(osuOd) ? osuOd : -1.0f;
+		out = sentinel;
+		return true;
+	}
+	if (data == nullptr || bytes != static_cast<int>(kMultiKeyBlobBytes)) {
 		return false;
 	}
 	const auto* ptr = static_cast<const uint8_t*>(data);
@@ -107,6 +129,7 @@ UnpackMultiKeyBlob(const void* data,
 	}
 	StepsMultiKeyCache tmp;
 	tmp.valid = true;
+	tmp.populated = true;
 	tmp.calcVer = calcVer;
 	tmp.osuOd = std::isfinite(osuOd) ? osuOd : -1.0f;
 	read(&tmp.lnRatio, sizeof(tmp.lnRatio));
@@ -195,6 +218,9 @@ ReadDanBadgeJson(const rapidjson::Value& v, MultiKeyCalc::DanBadge& out)
 std::string
 SerializeDanEstimateJson(const MultiKeyCalc::DanEstimate& est)
 {
+	if (!est.valid) {
+		return R"({"valid":false})";
+	}
 	rapidjson::StringBuffer sb;
 	rapidjson::Writer<rapidjson::StringBuffer> w(sb);
 	w.StartObject();
@@ -228,8 +254,16 @@ DeserializeDanEstimateJson(const std::string& json,
 	if (d.HasParseError() || !d.IsObject()) {
 		return false;
 	}
+	if (d.HasMember("valid") && d["valid"].IsBool() && !d["valid"].GetBool()) {
+		MultiKeyCalc::DanEstimate sentinel;
+		sentinel.valid = false;
+		sentinel.status = MultiKeyCalc::CalcStatus::Unsupported;
+		out = sentinel;
+		return true;
+	}
 	MultiKeyCalc::DanEstimate est;
 	est.valid = true;
+	est.status = MultiKeyCalc::CalcStatus::Valid;
 	if (d.HasMember("category") && d["category"].IsString()) {
 		est.category = d["category"].GetString();
 	}
@@ -308,6 +342,9 @@ SongCacheIndex::SongCacheIndex()
 int64_t
 SongCacheIndex::InsertStepsTimingData(const TimingData& timing) const
 {
+	if (db == nullptr) {
+		return -1;
+	}
 	SQLite::Statement insertTimingData(*db,
 									   "INSERT INTO timingdatas VALUES (NULL, "
 									   "?, ?, ?, "
@@ -500,6 +537,9 @@ SongCacheIndex::InsertStepsTimingData(const TimingData& timing) const
 int64_t
 SongCacheIndex::InsertSteps(Steps* pSteps, int64_t songID) const
 {
+	if (db == nullptr || pSteps == nullptr) {
+		return -1;
+	}
 	SQLite::Statement insertSteps(*db,
 								  "INSERT INTO steps VALUES (NULL, "
 								  "?, ?, ?, ?, ?, "
@@ -578,7 +618,7 @@ SongCacheIndex::InsertSteps(Steps* pSteps, int64_t songID) const
 		  e.what());
 	}
 	const auto stepsRowId = sqlite3_last_insert_rowid(db->getHandle());
-	if (pSteps->IsMultiKeyRatedStepsType() && pSteps->HasMultiKeyCache() &&
+	if (pSteps->IsMultiKeyRatedStepsType() && pSteps->HasMultiKeyCacheEntry() &&
 		!pSteps->GetChartKey().empty()) {
 		SaveMultiKeyRating(pSteps->GetChartKey(), pSteps->GetMultiKeyCache());
 	}
@@ -588,8 +628,12 @@ SongCacheIndex::InsertSteps(Steps* pSteps, int64_t songID) const
 bool
 SongCacheIndex::CacheSong(Song& song, const std::string& dir) const
 {
+	std::lock_guard<std::mutex> cacheWriteLock(m_CacheWriteMutex);
+	if (db == nullptr) {
+		return false;
+	}
 	Locator::getLogger()->debug("Caching song {}", dir);
-	DeleteSongFromDBByDir(dir);
+	DeleteSongFromDBByDirUnlocked(dir);
 	try {
 		SQLite::Statement insertSong(*db,
 									 "INSERT INTO songs VALUES (NULL, "
@@ -843,7 +887,23 @@ SongCacheIndex::DeleteDB()
 	}
 	delete db;
 	db = nullptr;
-	FILEMAN->Remove(CACHE_DB);
+	FILEMAN->FlushDirCache("/" + SpecialFiles::CACHE_DIR);
+	if (FILEMAN->IsAFile("/" + CACHE_DB)) {
+		const auto unixTs = static_cast<long long>(std::time(nullptr));
+		const std::string corruptPath =
+		  CACHE_DB + ".corrupt." + std::to_string(unixTs);
+		if (FILEMAN->Move(CACHE_DB, corruptPath)) {
+			Locator::getLogger()->warn(
+			  "Quarantined bad cache db '{}' to '{}'", CACHE_DB, corruptPath);
+		} else {
+			Locator::getLogger()->warn(
+			  "Failed to quarantine bad cache db '{}' to '{}'; leaving file "
+			  "intact",
+			  CACHE_DB,
+			  corruptPath);
+			return;
+		}
+	}
 	FILEMAN->Remove(CACHE_DB + "-wal");
 	FILEMAN->Remove(CACHE_DB + "-shm");
 	try {
@@ -865,13 +925,16 @@ SongCacheIndex::ResetDB()
 	const bool restartTx = (curTransaction != nullptr);
 	DeleteDB();
 	CreateDBTables();
-	if (restartTx) {
+	if (restartTx && db != nullptr) {
 		StartTransaction();
 	}
 }
 void
 SongCacheIndex::CreateDBTables() const
 {
+	if (db == nullptr) {
+		return;
+	}
 	try {
 		db->exec("CREATE TABLE IF NOT EXISTS dbinfo (ID INTEGER PRIMARY KEY, "
 				 "VERSION INTEGER)");
@@ -974,13 +1037,16 @@ SongCacheIndex::OpenDB()
 		ResetDB();
 		return false;
 	}
-	// Try to open ane existing db
+	// Try to open an existing db
 	try {
 		db = new SQLite::Database(FILEMAN->ResolvePath(CACHE_DB),
 								  SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE |
 									SQLITE_OPEN_FULLMUTEX);
 		ConfigureDBPragmas();
 		StartTransaction();
+		if (db == nullptr) {
+			return false;
+		}
 		SQLite::Statement qDBInfo(*db, "SELECT * FROM dbinfo");
 
 		// Should only have one row so no executeStep loop
@@ -998,24 +1064,32 @@ SongCacheIndex::OpenDB()
 			FinishTransaction();
 			return true;
 		}
+		FinishTransaction();
+		ResetDB();
+		return false;
+	} catch (SQLite::Exception& e) {
+		Locator::getLogger()->warn(
+		  "Error reading cache db (code {}): {}", e.getErrorCode(), e.what());
+		if (curTransaction != nullptr) {
+			delete curTransaction;
+			curTransaction = nullptr;
+		}
+		if (IsSqliteCorruptError(e.getErrorCode())) {
+			ResetDB();
+		}
+		return false;
 	} catch (std::exception& e) {
 		Locator::getLogger()->warn("Error reading cache db: {}", e.what());
 		if (curTransaction != nullptr) {
 			delete curTransaction;
 			curTransaction = nullptr;
 		}
+		return false;
 	}
-	FinishTransaction();
-	ResetDB();
-	return false;
 }
 
 SongCacheIndex::~SongCacheIndex()
 {
-	if (db != nullptr) {
-		delete db;
-		db = nullptr;
-	}
 	if (curTransaction != nullptr) {
 		try {
 			curTransaction->commit();
@@ -1026,22 +1100,29 @@ SongCacheIndex::~SongCacheIndex()
 		delete curTransaction;
 		curTransaction = nullptr;
 	}
+	if (db != nullptr) {
+		delete db;
+		db = nullptr;
+	}
 }
 
 void
 SongCacheIndex::LoadHyperCache(LoadingWindow* ld,
 							   std::map<std::string, Song*>& hyperCache)
 {
-	const int count = db->execAndGet("SELECT COUNT(*) FROM songs");
-	if ((ld != nullptr) && count > 0) {
-		ld->SetProgress(0);
-		ld->SetIndeterminate(false);
-		ld->SetTotalWork(count);
+	if (db == nullptr) {
+		return;
 	}
 	std::string lastDir;
-	auto progress = 0;
-	const auto onePercent = std::max(count / 100, 1);
 	try {
+		const int count = db->execAndGet("SELECT COUNT(*) FROM songs");
+		if ((ld != nullptr) && count > 0) {
+			ld->SetProgress(0);
+			ld->SetIndeterminate(false);
+			ld->SetTotalWork(count);
+		}
+		auto progress = 0;
+		const auto onePercent = std::max(count / 100, 1);
 		SQLite::Statement query(*db, "SELECT * FROM songs");
 
 		while (query.executeStep()) {
@@ -1059,12 +1140,21 @@ SongCacheIndex::LoadHyperCache(LoadingWindow* ld,
 			}
 		}
 
+	} catch (SQLite::Exception& e) {
+		Locator::getLogger()->warn(
+		  "Error reading cache. last dir: {} . Error (code {}): {}",
+		  lastDir.c_str(),
+		  e.getErrorCode(),
+		  e.what());
+		if (IsSqliteCorruptError(e.getErrorCode())) {
+			ResetDB();
+		}
+		return;
 	} catch (std::exception& e) {
 		Locator::getLogger()->warn(
 		  "Error reading cache. last dir: {} . Error: {}",
 		  lastDir.c_str(),
 		  e.what());
-		ResetDB();
 		return;
 	}
 }
@@ -1108,21 +1198,28 @@ SongCacheIndex::LoadCache(
 			ld->SetTotalWork(count);
 		}
 	} catch (SQLite::Exception& e) {
-		Locator::getLogger()->warn(
-		  "Failed to count songs in Cache DB (code {}): {}; resetting cache DB",
-		  e.getErrorCode(),
-		  e.what());
-		if (SONGINDEX != nullptr) {
-			SONGINDEX->ResetDB();
+		if (IsSqliteCorruptError(e.getErrorCode())) {
+			Locator::getLogger()->warn(
+			  "Failed to count songs in Cache DB (code {}): {}; resetting "
+			  "cache DB",
+			  e.getErrorCode(),
+			  e.what());
+			if (SONGINDEX != nullptr) {
+				SONGINDEX->ResetDB();
+			}
+		} else {
+			Locator::getLogger()->warn(
+			  "Failed to count songs in Cache DB (code {}): {}; leaving "
+			  "cache DB intact",
+			  e.getErrorCode(),
+			  e.what());
 		}
 		return;
 	} catch (std::exception& e) {
 		Locator::getLogger()->warn(
-		  "Failed to count all from songs table in Cache DB: {}; resetting",
+		  "Failed to count all from songs table in Cache DB: {}; leaving "
+		  "cache DB intact",
 		  e.what());
-		if (SONGINDEX != nullptr) {
-			SONGINDEX->ResetDB();
-		}
 		return;
 	}
 	if (count <= 0) {
@@ -1137,8 +1234,9 @@ SongCacheIndex::LoadCache(
 
 	ThreadData data;
 	std::atomic<bool> abort(false);
+	std::atomic<bool> corrupt(false);
 	auto threadCallback =
-	  [&data, fivePercent, &abort](
+	  [&data, fivePercent, &abort, &corrupt](
 		int limit,
 		int offset,
 		std::vector<std::pair<std::pair<std::string, unsigned int>, Song*>*>*
@@ -1147,6 +1245,11 @@ SongCacheIndex::LoadCache(
 		  auto counter = 0;
 		  auto lastUpdate = 0;
 		  try {
+			  if (SONGINDEX == nullptr || SONGINDEX->db == nullptr) {
+				  abort = true;
+				  data.setUpdated(true);
+				  return;
+			  }
 			  SQLite::Statement query(*SONGINDEX->db,
 									  "SELECT * FROM songs LIMIT " +
 										std::to_string(limit) + " OFFSET " +
@@ -1168,6 +1271,19 @@ SongCacheIndex::LoadCache(
 					  data.setUpdated(true);
 				  }
 			  }
+		  } catch (SQLite::Exception& e) {
+			  Locator::getLogger()->warn(
+				"Error reading cache - ABORTING. Error (code {}): {}",
+				e.getErrorCode(),
+				e.what());
+			  if (IsSqliteCorruptError(e.getErrorCode())) {
+				  corrupt = true;
+			  }
+			  if (abort)
+				  return;
+			  abort = true;
+			  data.setUpdated(true);
+			  return;
 		  } catch (std::exception& e) {
 			  Locator::getLogger()->warn(
 				"Error reading cache - ABORTING. Error: {}", e.what());
@@ -1217,7 +1333,7 @@ SongCacheIndex::LoadCache(
 			}
 			part.clear();
 		}
-		if (SONGINDEX != nullptr) {
+		if (corrupt && SONGINDEX != nullptr) {
 			SONGINDEX->ResetDB();
 		}
 		return;
@@ -1228,6 +1344,9 @@ SongCacheIndex::LoadCache(
 void
 SongCacheIndex::DeleteSongFromDBByCondition(const std::string& condition) const
 {
+	if (db == nullptr) {
+		return;
+	}
 	try {
 		db->exec(
 		  ("DELETE FROM timingdatas WHERE ID IN (SELECT TIMINGDATAID FROM "
@@ -1292,6 +1411,12 @@ SongCacheIndex::DeleteSongFromDB(Song* songPtr) const
 }
 void
 SongCacheIndex::DeleteSongFromDBByDir(const std::string& dir) const
+{
+	std::lock_guard<std::mutex> cacheWriteLock(m_CacheWriteMutex);
+	DeleteSongFromDBByDirUnlocked(dir);
+}
+void
+SongCacheIndex::DeleteSongFromDBByDirUnlocked(const std::string& dir) const
 {
 	if (db == nullptr) {
 		return;
@@ -1391,17 +1516,21 @@ SongCacheIndex::StartTransaction()
 	try {
 		curTransaction = new SQLite::Transaction(*db);
 	} catch (SQLite::Exception& e) {
-		if (e.getErrorCode() == SQLITE_CORRUPT) {
+		if (IsSqliteCorruptError(e.getErrorCode())) {
 			Locator::getLogger()->warn(
-			  "Failed to start transaction because DB was malformed. Resetting "
-			  "and trying again...");
+			  "Failed to start transaction because DB was malformed (code {}). "
+			  "Resetting and trying again...",
+			  e.getErrorCode());
 			ResetDB();
-			try {
-				curTransaction = new SQLite::Transaction(*db);
-			} catch (std::exception& ee) {
-				Locator::getLogger()->error(
-				  "Failed to start transaction after trying a second time: {}",
-				  ee.what());
+			if (db != nullptr) {
+				try {
+					curTransaction = new SQLite::Transaction(*db);
+				} catch (std::exception& ee) {
+					Locator::getLogger()->error(
+					  "Failed to start transaction after trying a second time: "
+					  "{}",
+					  ee.what());
+				}
 			}
 		} else {
 			Locator::getLogger()->warn(
@@ -1821,6 +1950,9 @@ SongCacheIndex::SongFromStatement(Song* song, SQLite::Statement& query) const
 bool
 SongCacheIndex::LoadSongFromCache(Song* song, const std::string& dir)
 {
+	if (db == nullptr || song == nullptr) {
+		return false;
+	}
 	try {
 		SQLite::Statement query(
 		  *db, "SELECT * FROM songs WHERE DIR=? AND DIRHASH=?");
@@ -1853,10 +1985,19 @@ SongCacheIndex::LoadSongFromCache(Song* song, const std::string& dir)
 				}
 			}
 		}
+	} catch (SQLite::Exception& e) {
+		Locator::getLogger()->error(
+		  "Error reading song {} from cache (code {}): {}",
+		  dir.c_str(),
+		  e.getErrorCode(),
+		  e.what());
+		if (IsSqliteCorruptError(e.getErrorCode())) {
+			ResetDB();
+		}
+		return false;
 	} catch (std::exception& e) {
 		Locator::getLogger()->error(
 		  "Error reading song {} from cache: {}", dir.c_str(), e.what());
-		ResetDB();
 		return false;
 	}
 	return true;
@@ -1903,7 +2044,7 @@ SongCacheIndex::LoadAllMultiKeyRatings(
 		SQLite::Statement q(*db,
 							"SELECT chartkey, calc_ver, osu_od, blob FROM "
 							"multikey_ratings WHERE calc_ver = ?");
-		q.bind(1, kMultiKeyCalcVersion);
+		q.bind(1, MultiKeyCalc::GetCalcVersion());
 		while (q.executeStep()) {
 			const std::string ck = static_cast<const char*>(q.getColumn(0));
 			const int32_t calcVer = q.getColumn(1).getInt();
@@ -1926,21 +2067,28 @@ bool
 SongCacheIndex::SaveMultiKeyRating(const std::string& chartkey,
 								   const StepsMultiKeyCache& cache) const
 {
-	if (db == nullptr || chartkey.empty() || !cache.valid) {
+	if (db == nullptr || chartkey.empty() ||
+		(!cache.valid && !cache.populated)) {
 		return false;
 	}
 	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
 	try {
-		const auto blob = PackMultiKeyBlob(cache);
+		static constexpr uint8_t kEmptyBlob = 0;
 		SQLite::Statement stmt(
 		  *db,
 		  "INSERT OR REPLACE INTO multikey_ratings "
 		  "(chartkey, calc_ver, osu_od, blob) VALUES (?, ?, ?, ?)");
 		stmt.bind(1, chartkey);
-		stmt.bind(2, kMultiKeyCalcVersion);
+		stmt.bind(2, MultiKeyCalc::GetCalcVersion());
 		stmt.bind(3, static_cast<double>(cache.osuOd));
-		stmt.bind(4, blob.data(), static_cast<int>(blob.size()));
-		stmt.exec();
+		if (cache.valid) {
+			const auto blob = PackMultiKeyBlob(cache);
+			stmt.bind(4, blob.data(), static_cast<int>(blob.size()));
+			stmt.exec();
+		} else {
+			stmt.bind(4, static_cast<const void*>(&kEmptyBlob), 0);
+			stmt.exec();
+		}
 		return true;
 	} catch (std::exception& e) {
 		Locator::getLogger()->warn(
@@ -1962,22 +2110,29 @@ SongCacheIndex::SaveMultiKeyRatingsBatch(
 		if (curTransaction == nullptr) {
 			localTxn = std::make_unique<SQLite::Transaction>(*db);
 		}
+		const int32_t calcVer = MultiKeyCalc::GetCalcVersion();
+		static constexpr uint8_t kEmptyBlob = 0;
 		SQLite::Statement stmt(
 		  *db,
 		  "INSERT OR REPLACE INTO multikey_ratings "
 		  "(chartkey, calc_ver, osu_od, blob) VALUES (?, ?, ?, ?)");
 		for (const auto& [ck, cache] : rows) {
-			if (ck.empty() || !cache.valid) {
+			if (ck.empty() || (!cache.valid && !cache.populated)) {
 				continue;
 			}
-			const auto blob = PackMultiKeyBlob(cache);
 			stmt.reset();
 			stmt.clearBindings();
 			stmt.bind(1, ck);
-			stmt.bind(2, kMultiKeyCalcVersion);
+			stmt.bind(2, calcVer);
 			stmt.bind(3, static_cast<double>(cache.osuOd));
-			stmt.bind(4, blob.data(), static_cast<int>(blob.size()));
-			stmt.exec();
+			if (cache.valid) {
+				const auto blob = PackMultiKeyBlob(cache);
+				stmt.bind(4, blob.data(), static_cast<int>(blob.size()));
+				stmt.exec();
+			} else {
+				stmt.bind(4, static_cast<const void*>(&kEmptyBlob), 0);
+				stmt.exec();
+			}
 		}
 		if (localTxn != nullptr) {
 			localTxn->commit();
@@ -2008,7 +2163,7 @@ SongCacheIndex::LoadDanCache(const std::string& chartkey,
 		q.bind(1, chartkey);
 		q.bind(2, ratePermille);
 		q.bind(3, odCenti);
-		q.bind(4, kMultiKeyCalcVersion);
+		q.bind(4, MultiKeyCalc::GetCalcVersion());
 		if (!q.executeStep()) {
 			return false;
 		}
@@ -2027,7 +2182,10 @@ SongCacheIndex::SaveDanCache(const std::string& chartkey,
 							 int odCenti,
 							 const MultiKeyCalc::DanEstimate& est) const
 {
-	if (db == nullptr || chartkey.empty() || !est.valid) {
+	const bool isUnsupportedSentinel =
+	  !est.valid && est.status == MultiKeyCalc::CalcStatus::Unsupported;
+	if (db == nullptr || chartkey.empty() ||
+		(!est.valid && !isUnsupportedSentinel)) {
 		return false;
 	}
 	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
@@ -2041,7 +2199,7 @@ SongCacheIndex::SaveDanCache(const std::string& chartkey,
 		stmt.bind(1, chartkey);
 		stmt.bind(2, ratePermille);
 		stmt.bind(3, odCenti);
-		stmt.bind(4, kMultiKeyCalcVersion);
+		stmt.bind(4, MultiKeyCalc::GetCalcVersion());
 		stmt.bind(5, payload);
 		stmt.exec();
 		return true;
