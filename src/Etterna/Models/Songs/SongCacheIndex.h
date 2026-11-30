@@ -30,8 +30,10 @@ class SongCacheIndex
 	void DeleteDB();
 	void CreateDBTables() const;
 	void EnsureMultiKeyTables() const;
+	void DeleteSongFromDBByDirUnlocked(const std::string& dir) const;
 	bool DBEmpty{ true };
 	SQLite::Transaction* curTransaction{ nullptr };
+	mutable std::mutex m_CacheWriteMutex;
 	mutable std::mutex m_MultiKeyDbMutex;
 
   public:
