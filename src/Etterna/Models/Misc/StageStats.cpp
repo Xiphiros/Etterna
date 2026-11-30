@@ -19,9 +19,9 @@
 #include "Etterna/Singletons/GameManager.h"
 #include "Etterna/Models/NoteData/NoteDataUtil.h"
 
-#if !( defined(_WIN32) || defined(__APPLE__)) \
-    && (defined(__x86_64__) || defined(__i386__))
-	#include <cpuid.h> //We only use cpuid.h on x86 Linux :)
+#if !(defined(_WIN32) || defined(__APPLE__)) &&                                \
+  (defined(__x86_64__) || defined(__i386__))
+#include <cpuid.h> //We only use cpuid.h on x86 Linux :)
 #endif
 
 #ifdef _WIN32
@@ -235,7 +235,7 @@ getCpuHash()
 	return val;
 }
 
-#else  // !DARWIN
+#else // !DARWIN
 
 #if defined(__x86_64__) || defined(__i386__)
 
@@ -262,7 +262,8 @@ getCpuHash()
 	asm("mrs %0, MIDR_EL1" : "=r"(midr));
 
 	// Only leave implementer, variant, and architecture bits.
-	// See https://developer.arm.com/documentation/ddi0601/2025-09/AArch64-Registers/MIDR-EL1--Main-ID-Register?lang=en
+	// See
+	// https://developer.arm.com/documentation/ddi0601/2025-09/AArch64-Registers/MIDR-EL1--Main-ID-Register?lang=en
 	return midr >> 16;
 }
 
@@ -325,7 +326,10 @@ StageStats::StageStats()
 	m_bUsedAutoplay = false;
 	m_fMusicRate = 1.F;
 	m_player.Init(PLAYER_1);
-	FOREACH_MultiPlayer(pn) { m_multiPlayer[pn].Init(pn); }
+	FOREACH_MultiPlayer(pn)
+	{
+		m_multiPlayer[pn].Init(pn);
+	}
 }
 
 void
@@ -491,11 +495,9 @@ DetermineScoreEligibility(const PlayerStageStats& pss, const PlayerState& ps)
 
 	// invalidate if any turns are on other than Mirror (shuffle)
 	// (this starts after mirror)
-	for (int ti = PlayerOptions::TURN_BACKWARDS;
-		 ti < PlayerOptions::NUM_TURNS;
+	for (int ti = PlayerOptions::TURN_BACKWARDS; ti < PlayerOptions::NUM_TURNS;
 		 ti++) {
-		PlayerOptions::Turn t =
-		  static_cast<PlayerOptions::Turn>(ti);
+		PlayerOptions::Turn t = static_cast<PlayerOptions::Turn>(ti);
 
 		if (turns[t])
 			return false;
@@ -640,9 +642,31 @@ FillInHighScore(const PlayerStageStats& pss,
 		hs.SetSkillsetSSR(ss, dakine[ss]);
 
 		hs.SetSSRCalcVersion(GetCalcVersion());
+
+		if (steps != nullptr && steps->IsMultiKeyRatedStepsType()) {
+			if (hs.GetGrade() == Grade_Failed ||
+				hs.GetSSRNormPercent() <= 0.F) {
+				hs.ResetMultiKeySkillsets();
+			} else {
+				auto mkVals = pss.CalcMultiKeySSR(hs.GetSSRNormPercent());
+				if (mkVals.size() >= NUM_Skillset &&
+					mkVals[Skill_Overall] > 0.F) {
+					FOREACH_ENUM(Skillset, ss)
+					hs.SetMultiKeySkillsetSSR(ss, mkVals[ss]);
+				} else {
+					hs.ResetMultiKeySkillsets();
+				}
+			}
+			hs.SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
+		}
 	} else {
 		FOREACH_ENUM(Skillset, ss)
 		hs.SetSkillsetSSR(ss, 0.F);
+		hs.ResetMultiKeySkillsets();
+		hs.SetMultiKeyCalcVersion(
+		  (steps != nullptr && steps->IsMultiKeyRatedStepsType())
+			? Steps::kMultiKeyCalcVersion
+			: 0);
 	}
 
 	// Normalize Judgments to J4 (regardless of wifepercent)
@@ -774,9 +798,10 @@ StageStats::FinalizeScores()
 		hs.WriteInputData();
 	}
 
-	profile->SetAnyAchievedGoals(GAMESTATE->m_pCurSteps->GetChartKey(),
-							 GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate,
-							 hs);
+	profile->SetAnyAchievedGoals(
+	  GAMESTATE->m_pCurSteps->GetChartKey(),
+	  GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate,
+	  hs);
 	mostrecentscorekey = hs.GetScoreKey();
 	profile->m_lastSong.FromSong(GAMESTATE->m_pCurSong);
 
