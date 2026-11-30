@@ -233,6 +233,7 @@ class Steps
 	static constexpr int kMultiKeyCalcVersion = 1;
 	auto GetOsuOD() const -> float { return m_fOsuOD; }
 	void SetOsuOD(float od) { m_fOsuOD = od; }
+	void EnsureOsuODFromFile();
 	auto IsMultiKeyRatedStepsType() const -> bool;
 	auto HasMultiKeyCache() const -> bool { return m_MultiKeyCache.valid; }
 	auto GetMultiKeyCache() const -> const StepsMultiKeyCache&
@@ -244,7 +245,7 @@ class Steps
 		m_MultiKeyCache = cache;
 	}
 	auto ExtractMultiKeyNotes() const -> std::vector<MultiKeyCalc::NoteEvent>;
-	auto ComputeMultiKeyCache() -> bool;
+	auto ComputeMultiKeyCache(bool allowFileOdRead = true) -> bool;
 	auto ComputeMultiKeyCacheFromNoteData(const NoteData& nd,
 										  const TimingData* td) -> bool;
 	auto InterpolateMultiKeyRatings(float rate) const
