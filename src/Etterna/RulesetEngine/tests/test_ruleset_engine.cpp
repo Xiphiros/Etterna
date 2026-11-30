@@ -163,6 +163,35 @@ TestOsuManiaV1AndRateInvariance()
 	EXPECT(r15.counts == r1.counts);
 	EXPECT_NEAR(r15.accuracy, r1.accuracy, 1e-6);
 	EXPECT_NEAR(r15.mean_ms, r1.mean_ms, 1e-6);
+
+	// Dropped + regrabbed + overheld LN with tight head stays capped at 50
+	// (never upgraded to 200)
+	{
+		std::vector<ChartNote> ln = { { 0, 1.0, 2.0, true, false } };
+		std::vector<InputSample> in = {
+			{ 0, 1.002, true },
+			{ 0, 1.300, false }, // drop
+			{ 0, 1.600, true },	 // regrab
+			{ 0, 2.500, false }, // overhold
+		};
+		const auto r_drop_oh = EvaluateReplay(ln, in, 1.0, 8.0, spec);
+		EXPECT(r_drop_oh.counts[4] == 1);
+		EXPECT(r_drop_oh.counts[2] == 0);
+		EXPECT(r_drop_oh.overholds == 1);
+	}
+
+	// Early-miss head press (-140ms on OD8: tier 5) marks missed head -> capped
+	// at 50 on clean tail
+	{
+		std::vector<ChartNote> ln = { { 0, 1.0, 2.0, true, false } };
+		std::vector<InputSample> in = {
+			{ 0, 0.860, true },
+			{ 0, 2.000, false },
+		};
+		const auto r_early = EvaluateReplay(ln, in, 1.0, 8.0, spec);
+		EXPECT(r_early.counts[4] == 1);
+		EXPECT(r_early.counts[0] == 0);
+	}
 }
 
 void
