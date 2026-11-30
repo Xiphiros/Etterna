@@ -104,7 +104,12 @@ MusicWheel::Load(const std::string& sType)
 	 * sort, without having to re-sort by title each time. */
 	SONGMAN->SortSongs();
 
-	FOREACH_ENUM(SortOrder, so) { m_WheelItemDatasStatus[so] = INVALID; }
+	lastvalidsearch.clear();
+	groupnamesearchmatch.clear();
+	FOREACH_ENUM(SortOrder, so)
+	{
+		m_WheelItemDatasStatus[so] = INVALID;
+	}
 }
 
 void
@@ -175,7 +180,10 @@ MusicWheel::BeginScreen()
 
 MusicWheel::MusicWheel()
 {
-	FOREACH_ENUM(SortOrder, so) { m_WheelItemDatasStatus[so] = INVALID; }
+	FOREACH_ENUM(SortOrder, so)
+	{
+		m_WheelItemDatasStatus[so] = INVALID;
+	}
 }
 
 // this is a trainwreck and i made it worse -mina
@@ -184,15 +192,20 @@ MusicWheel::ReloadSongList(bool searching, const std::string& findme)
 {
 	// if we fallthrough to pack name matching don't keep reloading if we found
 	// a match -mina
-	if (findme.size() > lastvalidsearch.size() &&
+	if (searching && findme.size() > lastvalidsearch.size() &&
 		!groupnamesearchmatch.empty()) {
 		return;
+	}
+	if (!searching) {
+		lastvalidsearch.clear();
+		groupnamesearchmatch.clear();
 	}
 
 	auto matchesBefore = m__WheelItemDatas[GAMESTATE->m_SortOrder].size();
 	Song* firstItemBefore = nullptr;
 	if (matchesBefore > 1) {
-		firstItemBefore = m__WheelItemDatas[GAMESTATE->m_SortOrder].at(1)->m_pSong;
+		firstItemBefore =
+		  m__WheelItemDatas[GAMESTATE->m_SortOrder].at(1)->m_pSong;
 	}
 
 	auto clearStaleExpandedSection = [&]() {
@@ -315,9 +328,8 @@ MusicWheel::SelectSongOrCourse() -> bool
 		}
 	}
 
-	Locator::getLogger()->info(
-	  "MusicWheel::MusicWheel() - No selectable songs "
-	  "found in WheelData");
+	Locator::getLogger()->info("MusicWheel::MusicWheel() - No selectable songs "
+							   "found in WheelData");
 	return false;
 }
 
@@ -467,7 +479,9 @@ auto
 contains(std::string container, const std::string& findme) -> bool
 {
 	std::transform(
-	  begin(container), end(container), begin(container), ::tolower);
+	  begin(container), end(container), begin(container), [](unsigned char c) {
+		  return static_cast<char>(std::tolower(c));
+	  });
 	return container.find(findme) != std::string::npos;
 }
 
@@ -475,7 +489,10 @@ void
 MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
 {
 
-	std::transform(begin(findme), end(findme), begin(findme), ::tolower);
+	std::transform(
+	  begin(findme), end(findme), begin(findme), [](unsigned char c) {
+		  return static_cast<char>(std::tolower(c));
+	  });
 
 	// Super Search: With specified stuff(Not just the title)
 	auto super_search = false;
@@ -513,7 +530,7 @@ MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
 	std::string findck;
 
 	if (artist != std::string::npos || author != std::string::npos ||
-		title != std::string::npos || subtitle != std::string::npos || 
+		title != std::string::npos || subtitle != std::string::npos ||
 		group != std::string::npos || charter != std::string::npos ||
 		pack != std::string::npos || ck != std::string::npos) {
 		super_search = true;
@@ -553,7 +570,7 @@ MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
 
 	std::vector<Song*> tmp;
 	std::function<bool(Song*)> check;
-	std::function<bool(Song*)> artistcheck; 
+	std::function<bool(Song*)> artistcheck;
 	std::function<bool(Song*)> titlecheck;
 	std::function<bool(Song*)> subtitlecheck;
 	std::function<bool(Song*)> authorcheck;
@@ -607,25 +624,25 @@ MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
 					tmp.push_back(x);
 					continue;
 				}
-		
+
 			if (!findtitle.empty())
 				if (titlecheck(x)) {
 					tmp.push_back(x);
 					continue;
 				}
-		
+
 			if (!findsubtitle.empty())
 				if (subtitlecheck(x)) {
 					tmp.push_back(x);
 					continue;
 				}
-		
+
 			if (!findauthor.empty())
 				if (authorcheck(x)) {
 					tmp.push_back(x);
 					continue;
 				}
-		
+
 			if (!findgroup.empty())
 				if (groupcheck(x)) {
 					tmp.push_back(x);
@@ -637,7 +654,6 @@ MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
 					continue;
 				}
 		}
-		
 	}
 	if (!tmp.empty()) {
 		lastvalidsearch = findme;
@@ -647,7 +663,13 @@ MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
 		if (SearchGroupNames(findme)) {
 			return;
 		}
-		FilterBySearch(inv, lastvalidsearch);
+		if (!lastvalidsearch.empty() && findme != lastvalidsearch) {
+			std::string prev = std::move(lastvalidsearch);
+			lastvalidsearch.clear();
+			FilterBySearch(inv, prev);
+		} else {
+			lastvalidsearch.clear();
+		}
 	}
 }
 
@@ -803,6 +825,9 @@ MusicWheel::BuildWheelItemDatas(
 
 		if (searching) {
 			FilterBySearch(arraySongs, findme);
+		} else {
+			lastvalidsearch.clear();
+			groupnamesearchmatch.clear();
 		}
 		auto afterSearchFilter = std::chrono::steady_clock::now();
 
@@ -944,7 +969,7 @@ MusicWheel::BuildWheelItemDatas(
 				case SORT_TOP_GRADES:
 				case SORT_BPM:
 				case SORT_GROUP: // sections are sorted below
-					break; // don't sort by section
+					break;		 // don't sort by section
 				default:
 					SongUtil::SortSongPointerArrayBySectionName(arraySongs, so);
 					break;
@@ -978,7 +1003,6 @@ MusicWheel::BuildWheelItemDatas(
 					v.emplace_back(pSong);
 					allSongsByGroupFiltered.at(so)[sLastSection] = v;
 				}
-
 			}
 
 		} else {
@@ -1609,7 +1633,7 @@ MusicWheel::SetOpenSection(const std::string& group)
 	if (REMIND_WHEEL_POSITIONS && HIDE_INACTIVE_SECTIONS) {
 		m_viWheelPositions.resize(SONGMAN->GetNumSongGroups());
 	}
-	
+
 	const WheelItemBaseData* old = nullptr;
 	if (!m_CurWheelItemData.empty()) {
 		old = GetCurWheelItemData(m_iSelection);
@@ -1655,7 +1679,7 @@ MusicWheel::SetOpenSection(const std::string& group)
 	} else {
 		// Try to select the item that was selected before changing groups
 		m_iSelection = 0;
-		
+
 		for (auto i = 0; i < static_cast<int>(m_CurWheelItemData.size()); ++i) {
 			if (m_CurWheelItemData[i] == old) {
 				m_iSelection = i;
@@ -1767,7 +1791,12 @@ MusicWheel::PlayerJoined()
 	// Also removed the weird checks for course mode and autogen because
 	// it seems weird that courses wouldn't also be affected by a player
 	// joining, and not doing it in autogen causes other weird problems. -Kyz
-	FOREACH_ENUM(SortOrder, so) { m_WheelItemDatasStatus[so] = INVALID; }
+	lastvalidsearch.clear();
+	groupnamesearchmatch.clear();
+	FOREACH_ENUM(SortOrder, so)
+	{
+		m_WheelItemDatasStatus[so] = INVALID;
+	}
 	SetOpenSection(m_sExpandedSectionName);
 }
 
@@ -1995,14 +2024,18 @@ class LunaMusicWheel : public Luna<MusicWheel>
 		lua_newtable(L);
 		const auto* group = SArg(1);
 
-		if (p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder).count(group) == 0) {
+		if (p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)
+			  .count(group) == 0) {
 			return 1;
 		}
 
 		for (auto i = 0;
-			 i < static_cast<int>(p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)[group].size());
+			 i < static_cast<int>(
+				   p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)[group]
+					 .size());
 			 ++i) {
-			p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)[group][i]->PushSelf(L);
+			p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)[group][i]
+			  ->PushSelf(L);
 			lua_rawseti(L, -2, i + 1);
 		}
 		return 1;
