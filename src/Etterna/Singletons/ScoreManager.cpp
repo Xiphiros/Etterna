@@ -1636,8 +1636,7 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 		}
 
 		if (replay->GetOffsetVector().empty()) {
-			hs->LoadReplayDataFull(FULL_REPLAY_DIR) ||
-			  hs->LoadReplayDataBasic(BASIC_REPLAY_DIR);
+			replay->GeneratePrimitiveVectors();
 		}
 		const auto& rawOffsets = replay->GetOffsetVector();
 		if (!rawOffsets.empty()) {
