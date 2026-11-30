@@ -25,6 +25,7 @@ class SongCacheIndex
 	static std::string MangleName(const std::string& Name);
 
 	bool OpenDB();
+	void ConfigureDBPragmas() const;
 	void ResetDB();
 	void DeleteDB();
 	void CreateDBTables() const;
