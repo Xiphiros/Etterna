@@ -1048,11 +1048,13 @@ sm_main(int argc, char* argv[])
 	    Locator::getLogger()->warn("Crash Handler could not be initialized. Crash reports will not be created.");
 
     // Log App and System Information
-    Locator::getLogger()->info("{} v{} - Build {}",
-                               Core::AppInfo::APP_TITLE,
-                               Core::AppInfo::APP_VERSION,
-                               Core::AppInfo::GIT_HASH);
-    Locator::getLogger()->info("System: {}", Core::Platform::getSystem());
+	Locator::getLogger()->info("{} Fork v{} (based on {} v{} - Build {})",
+							   Core::AppInfo::APP_TITLE,
+							   Core::AppInfo::FORK_VERSION,
+							   Core::AppInfo::APP_TITLE,
+							   Core::AppInfo::FORK_BASE_VERSION,
+							   Core::AppInfo::GIT_HASH);
+	Locator::getLogger()->info("System: {}", Core::Platform::getSystem());
     Locator::getLogger()->info("CPU: {}", Core::Platform::getSystemCPU());
 	Locator::getLogger()->info("System Architecture: {}", Core::Platform::getArchitecture());
 	Locator::getLogger()->info("Total Memory: {}GB", Core::Platform::getSystemMemory() / pow(1024, 3));
