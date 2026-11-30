@@ -85,7 +85,7 @@ TimingWindowSecondsInit(size_t /*TimingWindow*/ i,
 			defaultValueOut = ROLL_DROP_SEC;
 			break;
 		case TW_Checkpoint:
-		 	// similar to TW_Hold, but a little more strict
+			// similar to TW_Hold, but a little more strict
 			defaultValueOut = 0.1664F;
 			break;
 		default:
@@ -551,6 +551,7 @@ Player::Load()
 
 	m_NoteData.LogNonEmptyRows(m_Timing);
 	nerv = m_NoteData.GetNonEmptyRowVector();
+	nervpos = 0;
 	const auto& etaner = m_Timing->BuildAndGetEtaner(nerv);
 	if (m_pPlayerStageStats != nullptr) {
 		m_pPlayerStageStats->serializednd =
@@ -573,7 +574,7 @@ Player::Load()
 	const HighScore* pb = SCOREMAN->GetChartPBAt(
 	  GAMESTATE->m_pCurSteps->GetChartKey(),
 	  GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate);
-	
+
 	// the latter condition checks for Grade_Failed, NUM_Grade, Grade_Invalid
 	if (pb == nullptr || pb->GetGrade() >= Grade_Failed) {
 		wifescorepersonalbest = m_pPlayerState->playertargetgoal;
@@ -1117,14 +1118,27 @@ void
 Player::BroadcastRulesetEvents(
   const std::vector<RulesetEngine::JudgementEvent>& events) const
 {
-	if (!m_bSendJudgmentAndComboMessages || MESSAGEMAN == nullptr ||
-		m_pPlayerState == nullptr || events.empty()) {
+	if (m_pPlayerState == nullptr || events.empty()) {
 		return;
 	}
+	const bool isLiveController =
+	  m_pPlayerState->m_PlayerController == PC_HUMAN ||
+	  m_pPlayerState->m_PlayerController == PC_REPLAY ||
+	  m_pPlayerState->m_PlayerController == PC_SPECTATE;
+	const bool sendMsg =
+	  m_bSendJudgmentAndComboMessages && MESSAGEMAN != nullptr;
 	std::vector<int> countsVec(6, 0);
 	for (const auto& ev : events) {
+		if (ev.is_hold_break && isLiveController && m_pNoteField != nullptr &&
+			ev.col >= 0 && ev.col < m_NoteData.GetNumTracks()) {
+			m_pNoteField->DidHoldNote(ev.col, HNS_LetGo, false);
+		}
+		if (!sendMsg) {
+			continue;
+		}
 		Message msg("RulesetJudgment");
 		msg.SetParam("Player", m_pPlayerState->m_PlayerNumber);
+		msg.SetParam("col", static_cast<int>(ev.col));
 		msg.SetParam("tier", ev.tier + 1);
 		msg.SetParam("label", ev.label);
 		msg.SetParam("offsetMs", static_cast<float>(ev.offset_ms));
@@ -1132,6 +1146,8 @@ Player::BroadcastRulesetEvents(
 		msg.SetParam("isMiss", ev.is_miss);
 		msg.SetParam("isOverhold", ev.is_overhold);
 		msg.SetParam("isHoldDrop", ev.is_hold_drop);
+		msg.SetParam("isHoldBreak", ev.is_hold_break);
+		msg.SetParam("isHeadVisualOnly", ev.is_head_visual_only);
 		msg.SetParam("accuracy", static_cast<float>(ev.accuracy));
 		msg.SetParam("grade", ev.grade);
 		for (size_t i = 0; i < 6; ++i) {
@@ -1139,6 +1155,9 @@ Player::BroadcastRulesetEvents(
 		}
 		msg.SetParam("counts", countsVec);
 		msg.SetParam("holdDrops", static_cast<int>(ev.hold_drops));
+		msg.SetParam("combo", static_cast<int>(ev.combo));
+		msg.SetParam("maxCombo", static_cast<int>(ev.max_combo));
+		msg.SetParam("comboBreaks", static_cast<int>(ev.combo_breaks));
 		msg.SetParam("meanMs", static_cast<float>(ev.mean_ms));
 		msg.SetParam("sdMs", static_cast<float>(ev.sd_ms));
 		MESSAGEMAN->Broadcast(msg);
@@ -1708,8 +1727,8 @@ Player::GetClosestNoteDirectional(int col,
 			}
 			// unsure if autoKeysounds should be excluded. -Wolfman2000
 			if (tn.type == TapNoteType_Empty ||
-				  tn.type == TapNoteType_AutoKeysound ||
-				  tn.type == TapNoteType_Fake) {
+				tn.type == TapNoteType_AutoKeysound ||
+				tn.type == TapNoteType_Fake) {
 				break;
 			}
 			if (!bAllowGraded && tn.result.tns != TNS_None) {
@@ -2002,18 +2021,18 @@ Player::Step(int col,
 			 bool bRelease,
 			 float padStickSeconds)
 {
-	const auto fMusicRate =
-		GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate;
+	const auto fMusicRate = GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate;
 	const auto fHitUpdateDelta =
-		(GAMESTATE->m_Position.m_LastBeatUpdate - RageTimer(tm)) - padStickSeconds;
+	  (GAMESTATE->m_Position.m_LastBeatUpdate - RageTimer(tm)) -
+	  padStickSeconds;
 	const auto fMusicSeconds =
-		GAMESTATE->m_Position.m_fMusicSeconds - (fHitUpdateDelta * fMusicRate);
+	  GAMESTATE->m_Position.m_fMusicSeconds - (fHitUpdateDelta * fMusicRate);
 	if (col != -1 && row == -1) {
 		StepLiveRuleset(col, static_cast<double>(fMusicSeconds), !bRelease);
 	}
-	const auto fSongBeat =
-		GAMESTATE->m_pCurSteps ? m_Timing->GetBeatFromElapsedTime(fMusicSeconds)
-							   : GAMESTATE->m_Position.m_fSongBeat;
+	const auto fSongBeat = GAMESTATE->m_pCurSteps
+							 ? m_Timing->GetBeatFromElapsedTime(fMusicSeconds)
+							 : GAMESTATE->m_Position.m_fSongBeat;
 
 	const auto iSongRow = row == -1 ? BeatToNoteRow(fSongBeat) : row;
 
@@ -2030,8 +2049,7 @@ Player::Step(int col,
 			activeHoldTaps[col]->HoldResult.bActive = false;
 			activeHoldTaps[col]->HoldResult.hns = HNS_Held;
 			activeHoldTaps[col]->HoldResult.fLife = 1.F;
-		}
-		else {
+		} else {
 			// no
 			activeHoldTaps[col]->HoldResult.bActive = false;
 			activeHoldTaps[col]->HoldResult.hns = HNS_LetGo;
@@ -2130,58 +2148,15 @@ Player::Step(int col,
 	 * notes "jack hammers." Hmm.
 	 */
 
-	int iStepSearchRows;
-	static const auto StepSearchDistance = GetMaxStepDistanceSeconds();
-
-	// if the nerv is too small, dont optimize
-	auto skipstart = nerv.size() > 10 ? nerv[10] : iSongRow + 1;
-
-	if (iSongRow < skipstart || iSongRow > static_cast<int>(nerv.size()) - 10) {
-		iStepSearchRows =
-		  max(BeatToNoteRow(m_Timing->GetBeatFromElapsedTime(
-				GAMESTATE->m_Position.m_fMusicSeconds + StepSearchDistance)) -
-				iSongRow,
-			  iSongRow - BeatToNoteRow(m_Timing->GetBeatFromElapsedTime(
-						   GAMESTATE->m_Position.m_fMusicSeconds -
-						   StepSearchDistance))) +
-		  ROWS_PER_BEAT;
-	} else {
-		/* Buncha bullshit that speeds up searching for the rows that we're
-		concerned about judging taps within by avoiding the invocation of
-		the incredibly slow getbeatfromelapsedtime. Needs to be cleaned up a
-		lot, whole system does. Only in use if sequential assumption remains
-		valid. - Mina */
-
-		if (nerv[nervpos] < iSongRow && nervpos < nerv.size()) {
-			nervpos += 1;
-		}
-
-		auto SearchIndexBehind = nervpos;
-		auto SearchIndexAhead = nervpos;
-		auto SearchBeginTime = m_Timing->GetTimeFromRowFast(nerv[nervpos]);
-
-		while (SearchIndexBehind > 1 &&
-			   SearchBeginTime -
-				   m_Timing->GetTimeFromRowFast(nerv[SearchIndexBehind - 1]) <
-				 StepSearchDistance) {
-			SearchIndexBehind -= 1;
-		}
-
-		while (SearchIndexAhead > 1 && SearchIndexAhead + 1 > nerv.size() &&
-			   m_Timing->GetTimeFromRowFast(nerv[SearchIndexAhead + 1]) -
-				   SearchBeginTime <
-				 StepSearchDistance) {
-			SearchIndexAhead += 1;
-		}
-
-		auto MaxLookBehind = nerv[nervpos] - nerv[SearchIndexBehind];
-		auto MaxLookAhead = nerv[SearchIndexAhead] - nerv[nervpos];
-
-		if (nervpos > 0) {
-			iStepSearchRows =
-			  (max(MaxLookBehind, MaxLookAhead) + ROWS_PER_BEAT);
-		}
-	}
+	const auto StepSearchDistance = GetMaxStepDistanceSeconds();
+	const int iStepSearchRows =
+	  max(BeatToNoteRow(m_Timing->GetBeatFromElapsedTime(
+			GAMESTATE->m_Position.m_fMusicSeconds + StepSearchDistance)) -
+			iSongRow,
+		  iSongRow -
+			BeatToNoteRow(m_Timing->GetBeatFromElapsedTime(
+			  GAMESTATE->m_Position.m_fMusicSeconds - StepSearchDistance))) +
+	  ROWS_PER_BEAT;
 
 	// calculate TapNoteScore
 	auto score = TNS_None;
@@ -3143,7 +3118,7 @@ where checkpoints are but I also don't care, so.
 
 Update: both message types are being sent out currently for compatability.
 -Mina*/
-//#define autoplayISHUMAN
+// #define autoplayISHUMAN
 void
 Player::SetMineJudgment(TapNoteScore tns, int iTrack, int iRow)
 {
