@@ -534,21 +534,38 @@ fn solve(lnd: &[f64], eps: f64, n0: f64, from: usize, to: usize) -> f64 {
 }
 
 fn burst(ev: &Events, dem: &HandDemand, d: f64, eps: f64) -> f64 {
-    if BURST_KAPPA <= 0.0 || d <= 0.0 {
+    if BURST_KAPPA <= 0.0 || d <= 0.0 || ev.n == 0 {
         return 0.0;
     }
     let lnd: Vec<f64> = dem.d_burst.iter().map(|&x| x.ln()).collect();
     let t_ev: Vec<f64> = (0..ev.n).map(|i| ev.t[ev.row[i]]).collect();
     let t0_base = ev.t[0];
     let step = BURST_WINDOW / 4.0;
-    let count = ((ev.t[ev.n_rows - 1] + 1e-9 - t0_base) / step).ceil().max(0.0) as usize;
+    let span = ev.t[ev.n_rows - 1] + 1e-9 - t0_base;
+    if !span.is_finite() || span < 0.0 {
+        return 0.0;
+    }
+    let count = (span / step).ceil() as usize;
     let mut best = 0.0f64;
-    for s in 0..count {
+    let mut s = 0usize;
+    while s < count {
         let t0 = t0_base + s as f64 * step;
         let from = lower_bound(&t_ev, t0);
+        if from >= ev.n {
+            break;
+        }
         let to = lower_bound(&t_ev, t0 + BURST_WINDOW);
         if to > from {
             best = best.max(solve(&lnd, eps, BURST_N0, from, to));
+            s += 1;
+        } else {
+            let min_s = ((t_ev[from] - BURST_WINDOW - t0_base) / step).floor();
+            let jump = if min_s.is_finite() && min_s > 0.0 {
+                (min_s as usize).saturating_sub(1)
+            } else {
+                0
+            };
+            s = jump.max(s + 1);
         }
     }
     BURST_KAPPA * best
