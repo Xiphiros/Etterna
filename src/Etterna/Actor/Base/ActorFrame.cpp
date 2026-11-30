@@ -72,6 +72,11 @@ ActorFrame::ActorFrame(const ActorFrame& cpy)
 	CPY(m_specularColor);
 	CPY(m_lightDirection);
 	CPY(m_bFirstUpdate);
+	CPY(m_bHasClipRect);
+	CPY(m_fClipX);
+	CPY(m_fClipY);
+	CPY(m_fClipW);
+	CPY(m_fClipH);
 #undef CPY
 
 	/* If m_bDeleteChildren, we own our children and it's up to us to copy
@@ -257,9 +262,57 @@ ActorFrame::BeginDraw()
 	}
 }
 
+namespace {
+class ScopedClipRect
+{
+  public:
+	ScopedClipRect(bool bActive, float fX, float fY, float fW, float fH)
+	  : m_bActive(bActive && DISPLAY != nullptr)
+	{
+		if (m_bActive) {
+			DISPLAY->PushClipRect(fX, fY, fW, fH);
+		}
+	}
+	~ScopedClipRect()
+	{
+		if (m_bActive && DISPLAY != nullptr) {
+			DISPLAY->PopClipRect();
+		}
+	}
+	ScopedClipRect(const ScopedClipRect&) = delete;
+	auto operator=(const ScopedClipRect&) -> ScopedClipRect& = delete;
+
+  private:
+	bool m_bActive;
+};
+} // namespace
+
+void
+ActorFrame::SetClipRect(float fX, float fY, float fWidth, float fHeight)
+{
+	m_bHasClipRect = true;
+	m_fClipX = fX;
+	m_fClipY = fY;
+	m_fClipW = std::max(0.0F, fWidth);
+	m_fClipH = std::max(0.0F, fHeight);
+}
+
+void
+ActorFrame::ClearClipRect()
+{
+	m_bHasClipRect = false;
+	m_fClipX = 0.0F;
+	m_fClipY = 0.0F;
+	m_fClipW = 0.0F;
+	m_fClipH = 0.0F;
+}
+
 void
 ActorFrame::DrawPrimitives()
 {
+	ScopedClipRect clipGuard(
+	  m_bHasClipRect, m_fClipX, m_fClipY, m_fClipW, m_fClipH);
+
 	if (m_bClearZBuffer) {
 		LuaHelpers::ReportScriptErrorFmt(
 		  "ClearZBuffer not supported on ActorFrames");
@@ -924,6 +977,18 @@ class LunaActorFrame : public Luna<ActorFrame>
 		p->DeleteAllChildren();
 		COMMON_RETURN_SELF;
 	}
+	static int SetClipRect(T* p, lua_State* L)
+	{
+		p->SetClipRect(
+		  FArg(1), FArg(2), std::max(0.0F, FArg(3)), std::max(0.0F, FArg(4)));
+		COMMON_RETURN_SELF;
+	}
+	static int ClearClipRect(T* p, lua_State* L)
+	{
+		p->ClearClipRect();
+		COMMON_RETURN_SELF;
+	}
+	DEFINE_METHOD(HasClipRect, HasClipRect())
 
 	LunaActorFrame()
 	{
@@ -955,6 +1020,9 @@ class LunaActorFrame : public Luna<ActorFrame>
 		ADD_METHOD(AddChildFromPath);
 		ADD_METHOD(RemoveChild);
 		ADD_METHOD(RemoveAllChildren);
+		ADD_METHOD(SetClipRect);
+		ADD_METHOD(ClearClipRect);
+		ADD_METHOD(HasClipRect);
 	}
 };
 
