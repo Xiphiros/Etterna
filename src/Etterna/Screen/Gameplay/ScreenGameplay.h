@@ -30,6 +30,7 @@ class ScreenGameplay : public ScreenWithMenuElements
 	void Init() override;
 	~ScreenGameplay() override;
 	void BeginScreen() override;
+	void EndScreen() override;
 
 	void Update(float fDeltaTime) override;
 	void UpdateBeforeInput() override;
@@ -190,5 +191,11 @@ class ScreenGameplay : public ScreenWithMenuElements
 	// True when the player hit RestartGameplay
 	bool m_bRestarted = false;
 	bool m_bSongPosUpdatedForInput{ false };
+
+	void SetLuaGCPaused(bool bPaused);
+	void UpdateLuaGCPause();
+
+  private:
+	bool m_bLuaGCPaused{ false };
 };
 #endif
