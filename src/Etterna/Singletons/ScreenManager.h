@@ -73,6 +73,8 @@ class ScreenManager
 
 	auto get_input_redirected(PlayerNumber pn) -> bool;
 	void set_input_redirected(PlayerNumber pn, bool redir);
+	void SetTextInputActive(bool bActive);
+	[[nodiscard]] auto IsTextInputActive() const -> bool;
 
 	// Lua
 	void PushSelf(lua_State* L);
@@ -96,6 +98,10 @@ class ScreenManager
 	// seg faulting. It's "AfterInput" because the debug overlay carries out
 	// actions in Input.
 	bool m_bReloadOverlayScreensAfterInput;
+
+	// Tracks whether a theme text-entry control currently owns keyboard focus
+	// so screen-level shortcut hotkeys do not fire while typing.
+	bool m_bTextInputActive{ false };
 
 	// m_input_redirected exists to allow the theme to prevent input being
 	// passed to the normal Screen::Input function, on a per-player basis.
