@@ -605,6 +605,8 @@ Player::Load()
 	  GAMESTATE->GetCurrentStyle(GetPlayerState()->m_PlayerNumber)
 		->m_StepsType);
 
+	InitLiveRulesetSession(0, true);
+
 	// Generate some cache data structure.
 	m_pPlayerState->ResetCacheInfo(/*m_NoteData*/);
 
@@ -714,6 +716,8 @@ Player::Reload()
 	  m_pPlayerState->m_PlayerOptions.GetStage(),
 	  GAMESTATE->GetCurrentStyle(GetPlayerState()->m_PlayerNumber)
 		->m_StepsType);
+
+	InitLiveRulesetSession(iNoteRow, false);
 
 	SAFE_DELETE(m_pIterNeedsTapJudging);
 	m_pIterNeedsTapJudging = new NoteData::all_tracks_iterator(
@@ -1027,6 +1031,98 @@ Player::Update(float fDeltaTime)
 	// Check for completely judged rows.
 	UpdateJudgedRows(fDeltaTime);
 	UpdateTapNotesMissedOlderThan(GetMaxStepDistanceSeconds());
+
+	if (m_bLiveRulesetActive && m_pLiveRulesetSession != nullptr) {
+		m_vLiveRulesetEvents.clear();
+		m_pLiveRulesetSession->AdvanceTo(
+		  static_cast<double>(GAMESTATE->m_Position.m_fMusicSeconds),
+		  m_vLiveRulesetEvents);
+		if (!m_vLiveRulesetEvents.empty()) {
+			BroadcastRulesetEvents(m_vLiveRulesetEvents);
+		}
+	}
+}
+
+void
+Player::InitLiveRulesetSession(int iStartRow, bool allowFileOdRead)
+{
+	m_pLiveRulesetSession.reset();
+	m_vLiveRulesetEvents.clear();
+	m_bLiveRulesetActive = false;
+	if (GAMESTATE == nullptr || m_Timing == nullptr ||
+		m_pPlayerState == nullptr) {
+		return;
+	}
+	const auto spec = GAMESTATE->GetActiveRulesetSpec();
+	if (spec.family == RulesetEngine::Family::Wife3) {
+		return;
+	}
+	if (m_pPlayerState->m_PlayerController != PC_HUMAN &&
+		m_pPlayerState->m_PlayerController != PC_REPLAY &&
+		m_pPlayerState->m_PlayerController != PC_SPECTATE) {
+		return;
+	}
+
+	auto notes = GameState::ExtractRulesetNotes(m_NoteData, m_Timing);
+	if (iStartRow > 0) {
+		const double startSec =
+		  static_cast<double>(m_Timing->GetTimeFromRowFast(iStartRow)) - 0.001;
+		notes.erase(
+		  std::remove_if(notes.begin(),
+						 notes.end(),
+						 [startSec](const RulesetEngine::ChartNote& n) {
+							 return n.head_sec < startSec;
+						 }),
+		  notes.end());
+	}
+
+	double chartOd = -1.0;
+	if (GAMESTATE->m_pCurSteps != nullptr) {
+		if (allowFileOdRead && GAMESTATE->m_pCurSteps->GetOsuOD() < 0.0f) {
+			GAMESTATE->m_pCurSteps->EnsureOsuODFromFile();
+		}
+		chartOd = static_cast<double>(GAMESTATE->m_pCurSteps->GetOsuOD());
+	}
+	const double musicRate =
+	  static_cast<double>(GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate);
+	m_pLiveRulesetSession = std::make_unique<RulesetEngine::LiveSession>(
+	  notes, musicRate, chartOd, spec);
+	if (m_vLiveRulesetEvents.capacity() < 16) {
+		m_vLiveRulesetEvents.reserve(16);
+	}
+	m_bLiveRulesetActive = true;
+}
+
+void
+Player::BroadcastRulesetEvents(
+  const std::vector<RulesetEngine::JudgementEvent>& events) const
+{
+	if (!m_bSendJudgmentAndComboMessages || MESSAGEMAN == nullptr ||
+		m_pPlayerState == nullptr || events.empty()) {
+		return;
+	}
+	std::vector<int> countsVec(6, 0);
+	for (const auto& ev : events) {
+		Message msg("RulesetJudgment");
+		msg.SetParam("Player", m_pPlayerState->m_PlayerNumber);
+		msg.SetParam("tier", ev.tier + 1);
+		msg.SetParam("label", ev.label);
+		msg.SetParam("offsetMs", static_cast<float>(ev.offset_ms));
+		msg.SetParam("isRelease", ev.is_release);
+		msg.SetParam("isMiss", ev.is_miss);
+		msg.SetParam("isOverhold", ev.is_overhold);
+		msg.SetParam("isHoldDrop", ev.is_hold_drop);
+		msg.SetParam("accuracy", static_cast<float>(ev.accuracy));
+		msg.SetParam("grade", ev.grade);
+		for (size_t i = 0; i < 6; ++i) {
+			countsVec[i] = static_cast<int>(ev.counts[i]);
+		}
+		msg.SetParam("counts", countsVec);
+		msg.SetParam("holdDrops", static_cast<int>(ev.hold_drops));
+		msg.SetParam("meanMs", static_cast<float>(ev.mean_ms));
+		msg.SetParam("sdMs", static_cast<float>(ev.sd_ms));
+		MESSAGEMAN->Broadcast(msg);
+	}
 }
 
 // Update a group of holds with shared scoring/life. All of these holds will
@@ -1892,6 +1988,17 @@ Player::Step(int col,
 		(GAMESTATE->m_Position.m_LastBeatUpdate - RageTimer(tm)) - padStickSeconds;
 	const auto fMusicSeconds =
 		GAMESTATE->m_Position.m_fMusicSeconds - (fHitUpdateDelta * fMusicRate);
+	if (m_bLiveRulesetActive && m_pLiveRulesetSession != nullptr && col != -1 &&
+		row == -1) {
+		m_vLiveRulesetEvents.clear();
+		m_pLiveRulesetSession->OnInput(col,
+									   static_cast<double>(fMusicSeconds),
+									   !bRelease,
+									   m_vLiveRulesetEvents);
+		if (!m_vLiveRulesetEvents.empty()) {
+			BroadcastRulesetEvents(m_vLiveRulesetEvents);
+		}
+	}
 	const auto fSongBeat =
 		GAMESTATE->m_pCurSteps ? m_Timing->GetBeatFromElapsedTime(fMusicSeconds)
 							   : GAMESTATE->m_Position.m_fSongBeat;
