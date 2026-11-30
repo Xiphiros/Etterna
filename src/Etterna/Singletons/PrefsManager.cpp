@@ -185,6 +185,10 @@ PrefsManager::PrefsManager()
   , m_sAdditionalFolders("AdditionalFolders", "")
   , m_sOsuLazerDataPath("OsuLazerDataPath", "")
   , m_sOsuLazerMountExecutable("OsuLazerMountExecutable", "")
+  , m_sActiveRulesetFamily("ActiveRulesetFamily", "wife3")
+  , m_iActiveRulesetJudge("ActiveRulesetJudge", 4)
+  , m_fActiveRulesetOd("ActiveRulesetOd", 8.0F)
+  , m_bActiveRulesetAutoOd("ActiveRulesetAutoOd", true)
 
   , m_sDefaultTheme("DefaultTheme", "Rebirth")
 
