@@ -9,6 +9,19 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.2.0] - 2026-11-30 (based on Etterna 0.75.1)
+
+### Added
+
+- Nested hardware scissor clipping on actor frames, allowing scrollable panels and overlays to clip cleanly inside both the main viewport and offscreen render targets.
+- Non-overlapping sound clip replay and playback state queries (`IsPlaying`, `GetLengthSeconds`, `GetPositionSeconds`, `Stop`, `Pause`, and callback cleanup) for theme sound and voice previews without cutting background music.
+
+### Changed
+
+- Enabled LuaJIT trace compilation by removing the permanent instruction-count hook from Lua script calls.
+- Paused Lua garbage collection during active unpaused gameplay and automatically resumed it on pause, screen focus loss, song transitions, and screen exit to eliminate mid-song frame hitches.
+- Removed synchronous pipeline flushes during dynamic texture uploads to keep frame pacing smooth.
+
 ## [0.1.1] - 2026-11-30 (based on Etterna 0.75.1)
 
 ### Changed
