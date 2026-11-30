@@ -203,6 +203,10 @@ class PrefsManager
 	Preference<std::string> m_sAdditionalFolders;
 	Preference<std::string> m_sOsuLazerDataPath;
 	Preference<std::string> m_sOsuLazerMountExecutable;
+	Preference<std::string> m_sActiveRulesetFamily;
+	Preference<int> m_iActiveRulesetJudge;
+	Preference<float> m_fActiveRulesetOd;
+	Preference<bool> m_bActiveRulesetAutoOd;
 
 	// failsafe
 	Preference<std::string> m_sDefaultTheme;
