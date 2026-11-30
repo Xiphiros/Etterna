@@ -1,8 +1,13 @@
 #include "RulesetEngine.h"
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -342,6 +347,873 @@ TestLiveEquivalenceAndFallback()
 	EXPECT_NEAR(fb_v1.accuracy, (800.0 / 1200.0) * 100.0, 1e-4);
 }
 
+void
+TestMidLnBriefLetGoAndReholdParity()
+{
+	// Mid-LN brief let-go + 1ms rehold across V1, Lazer, and Quaver
+	const std::vector<ChartNote> notes = {
+		{ 0, 1.0, 1.0, false, false }, // tap
+		{ 1,
+		  2.0,
+		  3.0,
+		  true,
+		  false }, // LN: hit head, let go 1ms, rehold, clean tail
+		{ 2, 4.0, 5.0, true, false }, // LN: hit head, drop and abandon
+		{ 3, 6.0, 7.0, true, false }, // LN: miss head completely (no input)
+	};
+	const std::vector<InputSample> inputs = {
+		{ 0, 1.005, true },	 { 0, 1.050, false }, { 1, 2.005, true },
+		{ 1, 2.500, false }, // mid-LN brief let-go (-500ms)
+		{ 1, 2.501, true },	 // 1ms rehold
+		{ 1, 3.000, false }, // clean tail release
+		{ 2, 4.005, true },	 { 2, 4.300, false }, // early drop, abandoned
+	};
+
+	auto run_live_and_verify = [&](const RulesetSpec& spec,
+								   std::vector<JudgementEvent>& all_events) {
+		LiveSession live(notes, 1.0, 8.0, spec);
+		double t = 0.0;
+		for (const auto& ev : inputs) {
+			while (t + 0.05 < ev.time_sec) {
+				t += 0.05;
+				live.AdvanceTo(t, all_events);
+			}
+			live.OnInput(ev.col, ev.time_sec, ev.is_press, all_events);
+			t = ev.time_sec;
+		}
+		live.AdvanceTo(8.0, all_events);
+		live.Finish(all_events);
+		const auto snap = live.Snapshot();
+		const auto rep = EvaluateReplay(notes, inputs, 1.0, 8.0, spec);
+		EXPECT(snap.counts == rep.counts);
+		EXPECT(snap.release_counts == rep.release_counts);
+		EXPECT(snap.hold_drops == rep.hold_drops);
+		EXPECT(snap.overholds == rep.overholds);
+		EXPECT(snap.combo == rep.combo);
+		EXPECT(snap.max_combo == rep.max_combo);
+		EXPECT(snap.combo_breaks == rep.combo_breaks);
+		EXPECT_NEAR(snap.accuracy, rep.accuracy, 1e-9);
+		EXPECT(snap.grade == rep.grade);
+		EXPECT_NEAR(snap.mean_ms, rep.mean_ms, 1e-9);
+		EXPECT_NEAR(snap.sd_ms, rep.sd_ms, 1e-9);
+		return snap;
+	};
+
+	// 1. OsuManiaV1: head visual-only combo ticks + tail resolution + immediate
+	// CB
+	{
+		std::vector<JudgementEvent> evs;
+		const auto res = run_live_and_verify(
+		  RulesetSpec{ Family::OsuManiaV1, 4, 8.0, false }, evs);
+		// Tap(0) + LN1_head(visual) + LN1_break + LN1_tail(50) +
+		// LN2_head(visual) + LN2_break + LN2_tail(miss) +
+		// LN3_head_miss(visual) + LN3_tail(miss) = 9 events
+		EXPECT(evs.size() == 9);
+		// Tap: combo 1
+		EXPECT(!evs[0].is_head_visual_only && evs[0].combo == 1);
+		// LN1 head: visual-only, combo 2, counts still 1 tap only
+		EXPECT(evs[1].is_head_visual_only && !evs[1].is_miss &&
+			   evs[1].tier == 0 && evs[1].combo == 2 && evs[1].counts[0] == 1);
+		// LN1 mid-LN drop at 2.500: immediate CB, counts[5] NOT incremented
+		EXPECT(evs[2].is_hold_break && evs[2].is_hold_drop &&
+			   evs[2].is_release && evs[2].tier == 5 && evs[2].combo == 0 &&
+			   evs[2].combo_breaks == 1 && evs[2].counts[5] == 0);
+		// LN1 tail after 1ms rehold: capped at 50 (tier 4), combo 1
+		EXPECT(!evs[3].is_hold_break && evs[3].is_release && evs[3].tier == 4 &&
+			   evs[3].combo == 1 && evs[3].combo_breaks == 1);
+		// LN2 head: visual-only, combo 2
+		EXPECT(evs[4].is_head_visual_only && evs[4].combo == 2);
+		// LN2 early drop: CB #2
+		EXPECT(evs[5].is_hold_break && evs[5].combo == 0 &&
+			   evs[5].combo_breaks == 2);
+		// LN2 abandoned expiry: Miss counted once, combo_breaks stays 2
+		EXPECT(evs[6].is_miss && evs[6].tier == 5 && evs[6].combo == 0 &&
+			   evs[6].combo_breaks == 2);
+		// LN3 missed head expiry: visual-only miss, CB #3
+		EXPECT(evs[7].is_head_visual_only && evs[7].is_miss &&
+			   evs[7].tier == 5 && evs[7].combo == 0 &&
+			   evs[7].combo_breaks == 3);
+		// LN3 abandoned tail expiry: combo_breaks stays 3 (no double CB)
+		EXPECT(!evs[8].is_head_visual_only && evs[8].is_miss &&
+			   evs[8].tier == 5 && evs[8].combo == 0 &&
+			   evs[8].combo_breaks == 3);
+		EXPECT(res.counts[0] == 1); // tap MAX
+		EXPECT(res.counts[4] == 1); // LN1 capped 50
+		EXPECT(res.counts[5] == 2); // LN2 + LN3 Miss (1 per LN)
+		EXPECT(res.max_combo == 2);
+		EXPECT(res.combo == 0);
+		EXPECT(res.combo_breaks == 3);
+	}
+
+	// 2. OsuManiaLazer: immediate mid-LN CB + 1ms rehold -> tail capped at 50
+	{
+		std::vector<JudgementEvent> evs;
+		const auto res = run_live_and_verify(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 8.0, false }, evs);
+		EXPECT(evs.size() == 9);
+		EXPECT(!evs[1].is_head_visual_only && evs[1].combo == 2);
+		EXPECT(evs[2].is_hold_break && evs[2].is_hold_drop &&
+			   evs[2].is_release && evs[2].tier == 5 && evs[2].combo == 0 &&
+			   evs[2].combo_breaks == 1 && evs[2].counts[5] == 0);
+		EXPECT(evs[3].is_release && evs[3].tier == 4 && evs[3].combo == 1 &&
+			   evs[3].combo_breaks == 1);
+		EXPECT(evs[6].is_miss && evs[6].combo_breaks == 2);
+		EXPECT(evs[8].is_miss && evs[8].combo_breaks == 3);
+		EXPECT(res.counts[4] == 1);
+		EXPECT(res.max_combo == 2);
+		EXPECT(res.combo_breaks == 3);
+	}
+
+	// 3. Quaver: immediate mid-LN CB + 1ms rehold -> tail downgraded to Miss
+	{
+		std::vector<JudgementEvent> evs;
+		const auto res =
+		  run_live_and_verify(RulesetSpec{ Family::Quaver, 3, 8.0, true }, evs);
+		EXPECT(evs.size() == 9);
+		EXPECT(evs[2].is_hold_break && evs[2].is_hold_drop &&
+			   evs[2].is_release && evs[2].tier == 5 && evs[2].combo == 0 &&
+			   evs[2].combo_breaks == 1 && evs[2].counts[5] == 0);
+		EXPECT(evs[3].is_release && evs[3].tier == 5 && evs[3].combo == 0 &&
+			   evs[3].combo_breaks == 1);
+		EXPECT(res.max_combo == 2);
+		EXPECT(res.combo_breaks == 3);
+	}
+}
+
+void
+TestCleanV1ComboAndWife3Thresholds()
+{
+	// Clean OsuManiaV1 head+tail combo ticks (1 tap + 2 clean LNs -> combo 5,
+	// counts 3)
+	{
+		const std::vector<ChartNote> clean_notes = {
+			{ 0, 1.0, 1.0, false, false },
+			{ 1, 2.0, 3.0, true, false },
+			{ 2, 4.0, 5.0, true, false },
+		};
+		const std::vector<InputSample> clean_inputs = {
+			{ 0, 1.000, true },	 { 0, 1.040, false }, { 1, 2.000, true },
+			{ 1, 3.000, false }, { 2, 4.000, true },  { 2, 5.000, false },
+		};
+		const auto res =
+		  EvaluateReplay(clean_notes,
+						 clean_inputs,
+						 1.0,
+						 8.0,
+						 RulesetSpec{ Family::OsuManiaV1, 4, 8.0, false });
+		EXPECT(res.counts[0] == 3);
+		EXPECT(res.combo == 5);
+		EXPECT(res.max_combo == 5);
+		EXPECT(res.combo_breaks == 0);
+	}
+
+	// Wife3 / EtternaSC combo threshold (tier <= 2 keeps, tier >= 3 breaks)
+	{
+		const std::vector<ChartNote> taps = {
+			{ 0, 1.0, 1.0, false, false }, // W3 (+60ms) -> combo 1
+			{ 1, 2.0, 2.0, false, false }, // W4 (+100ms) -> CB, combo 0
+			{ 2, 3.0, 3.0, false, false }, // W1 (0ms) -> combo 1
+		};
+		const std::vector<InputSample> in = {
+			{ 0, 1.060, true },
+			{ 1, 2.100, true },
+			{ 2, 3.000, true },
+		};
+		const auto w3 =
+		  EvaluateReplay(taps, in, 1.0, 8.0, RulesetSpec{ Family::Wife3, 4 });
+		EXPECT(w3.combo == 1);
+		EXPECT(w3.max_combo == 1);
+		EXPECT(w3.combo_breaks == 1);
+
+		const auto sc = EvaluateReplay(
+		  taps, in, 1.0, 8.0, RulesetSpec{ Family::EtternaSC, 4 });
+		EXPECT(sc.combo == 1);
+		EXPECT(sc.max_combo == 1);
+		EXPECT(sc.combo_breaks == 1);
+	}
+}
+
+struct SplitMix64
+{
+	uint64_t state;
+	explicit SplitMix64(uint64_t seed)
+	  : state(seed)
+	{
+	}
+
+	auto NextU64() -> uint64_t
+	{
+		uint64_t z = (state += 0x9E3779B97F4A7C15ULL);
+		z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+		z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+		return z ^ (z >> 31U);
+	}
+
+	auto NextInt(int lo, int hi) -> int
+	{
+		if (hi <= lo)
+			return lo;
+		const uint64_t span =
+		  static_cast<uint64_t>(static_cast<int64_t>(hi) - lo + 1);
+		return lo + static_cast<int>(NextU64() % span);
+	}
+
+	auto NextDouble(double lo, double hi) -> double
+	{
+		const double unit =
+		  static_cast<double>(NextU64() >> 11U) * (1.0 / 9007199254740992.0);
+		return lo + unit * (hi - lo);
+	}
+
+	auto NextBool(double prob = 0.5) -> bool
+	{
+		return NextDouble(0.0, 1.0) < prob;
+	}
+};
+
+auto
+EventsMatch(const JudgementEvent& a, const JudgementEvent& b) -> bool
+{
+	return a.col == b.col && a.tier == b.tier &&
+		   a.is_hold_break == b.is_hold_break &&
+		   a.is_head_visual_only == b.is_head_visual_only &&
+		   a.is_release == b.is_release && a.is_miss == b.is_miss &&
+		   a.is_overhold == b.is_overhold && a.is_hold_drop == b.is_hold_drop &&
+		   a.is_mine_hit == b.is_mine_hit && a.combo == b.combo &&
+		   a.max_combo == b.max_combo && a.combo_breaks == b.combo_breaks &&
+		   a.hold_drops == b.hold_drops && a.counts == b.counts &&
+		   std::isfinite(a.accuracy) && std::isfinite(b.accuracy) &&
+		   std::abs(a.accuracy - b.accuracy) <= 1e-9;
+}
+
+auto
+SortValidInputs(const std::vector<InputSample>& raw_inputs)
+  -> std::vector<InputSample>
+{
+	std::vector<InputSample> sorted;
+	sorted.reserve(raw_inputs.size());
+	for (const auto& ev : raw_inputs) {
+		if (ev.col >= 0 && ev.col < kMaxColumns && std::isfinite(ev.time_sec) &&
+			std::abs(ev.time_sec) <= kMaxChartTimeSec) {
+			sorted.push_back(ev);
+		}
+	}
+	std::stable_sort(sorted.begin(),
+					 sorted.end(),
+					 [](const InputSample& a, const InputSample& b) {
+						 return a.time_sec < b.time_sec;
+					 });
+	return sorted;
+}
+
+auto
+RunLiveVsReplayCase(const std::vector<ChartNote>& notes,
+					const std::vector<InputSample>& raw_inputs,
+					const std::vector<double>& sorted_ticks,
+					double rate,
+					double chart_od,
+					const RulesetSpec& spec,
+					EvaluationResult* out_live_res = nullptr,
+					EvaluationResult* out_rep_res = nullptr,
+					std::vector<JudgementEvent>* out_live_evs = nullptr,
+					std::vector<JudgementEvent>* out_rep_evs = nullptr) -> bool
+{
+	const auto sorted_inputs = SortValidInputs(raw_inputs);
+	LiveSession live(notes, rate, chart_od, spec);
+	std::vector<JudgementEvent> live_evs;
+	size_t ti = 0;
+	for (const auto& in : sorted_inputs) {
+		while (ti < sorted_ticks.size() && sorted_ticks[ti] <= in.time_sec) {
+			live.AdvanceTo(sorted_ticks[ti], live_evs);
+			++ti;
+		}
+		live.OnInput(in.col, in.time_sec, in.is_press, live_evs);
+	}
+	while (ti < sorted_ticks.size()) {
+		live.AdvanceTo(sorted_ticks[ti], live_evs);
+		++ti;
+	}
+	live.Finish(live_evs);
+	const auto live_res = live.Snapshot("input_data", true);
+
+	LiveSession rep_session(notes, rate, chart_od, spec);
+	std::vector<JudgementEvent> rep_evs;
+	for (const auto& in : sorted_inputs) {
+		rep_session.OnInput(in.col, in.time_sec, in.is_press, rep_evs);
+	}
+	rep_session.Finish(rep_evs);
+	const auto rep_res =
+	  EvaluateReplay(notes, raw_inputs, rate, chart_od, spec);
+
+	if (out_live_res != nullptr)
+		*out_live_res = live_res;
+	if (out_rep_res != nullptr)
+		*out_rep_res = rep_res;
+	if (out_live_evs != nullptr)
+		*out_live_evs = live_evs;
+	if (out_rep_evs != nullptr)
+		*out_rep_evs = rep_evs;
+
+	const bool summary_ok =
+	  live_res.valid == rep_res.valid && live_res.counts == rep_res.counts &&
+	  live_res.release_counts == rep_res.release_counts &&
+	  live_res.combo == rep_res.combo &&
+	  live_res.max_combo == rep_res.max_combo &&
+	  live_res.combo_breaks == rep_res.combo_breaks &&
+	  live_res.hold_drops == rep_res.hold_drops &&
+	  live_res.overholds == rep_res.overholds &&
+	  live_res.mines_hit == rep_res.mines_hit &&
+	  live_res.grade == rep_res.grade && std::isfinite(live_res.accuracy) &&
+	  std::isfinite(rep_res.accuracy) &&
+	  std::abs(live_res.accuracy - rep_res.accuracy) <= 1e-9;
+	if (!summary_ok || live_evs.size() != rep_evs.size()) {
+		return false;
+	}
+	for (size_t i = 0; i < live_evs.size(); ++i) {
+		if (!EventsMatch(live_evs[i], rep_evs[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void
+ShrinkAndPrintCounterexample(std::vector<ChartNote> notes,
+							 std::vector<InputSample> inputs,
+							 std::vector<double> ticks,
+							 double rate,
+							 double od,
+							 const RulesetSpec& spec)
+{
+	for (size_t i = 0; i < ticks.size();) {
+		auto cand = ticks;
+		cand.erase(cand.begin() + static_cast<ptrdiff_t>(i));
+		if (!RunLiveVsReplayCase(notes, inputs, cand, rate, od, spec))
+			ticks = std::move(cand);
+		else
+			++i;
+	}
+	for (size_t i = 0; i < notes.size();) {
+		auto cand = notes;
+		cand.erase(cand.begin() + static_cast<ptrdiff_t>(i));
+		if (!RunLiveVsReplayCase(cand, inputs, ticks, rate, od, spec))
+			notes = std::move(cand);
+		else
+			++i;
+	}
+	for (size_t i = 0; i < inputs.size();) {
+		auto cand = inputs;
+		cand.erase(cand.begin() + static_cast<ptrdiff_t>(i));
+		if (!RunLiveVsReplayCase(notes, cand, ticks, rate, od, spec))
+			inputs = std::move(cand);
+		else
+			++i;
+	}
+	EvaluationResult lr{};
+	EvaluationResult rr{};
+	std::vector<JudgementEvent> levs;
+	std::vector<JudgementEvent> revs;
+	RunLiveVsReplayCase(
+	  notes, inputs, ticks, rate, od, spec, &lr, &rr, &levs, &revs);
+	std::fprintf(stderr,
+				 "[SHRUNK COUNTEREXAMPLE] family=%.*s judge=%d od=%.2f "
+				 "rate=%.3f notes=%zu inputs=%zu ticks=%zu\n",
+				 static_cast<int>(FamilyToString(spec.family).size()),
+				 FamilyToString(spec.family).data(),
+				 spec.judge,
+				 od,
+				 rate,
+				 notes.size(),
+				 inputs.size(),
+				 ticks.size());
+	for (const auto& n : notes) {
+		std::fprintf(stderr,
+					 "  note{col=%d, head=%.6f, tail=%.6f, hold=%d, mine=%d}\n",
+					 n.col,
+					 n.head_sec,
+					 n.tail_sec,
+					 n.is_hold ? 1 : 0,
+					 n.is_mine ? 1 : 0);
+	}
+	for (const auto& in : inputs) {
+		std::fprintf(stderr,
+					 "  input{col=%d, t=%.6f, press=%d}\n",
+					 in.col,
+					 in.time_sec,
+					 in.is_press ? 1 : 0);
+	}
+	for (double tk : ticks) {
+		std::fprintf(stderr, "  tick{t=%.6f}\n", tk);
+	}
+	std::fprintf(stderr,
+				 "  live: acc=%.9f combo=%d max=%d cb=%d drops=%d evs=%zu\n"
+				 "  rep : acc=%.9f combo=%d max=%d cb=%d drops=%d evs=%zu\n",
+				 lr.accuracy,
+				 lr.combo,
+				 lr.max_combo,
+				 lr.combo_breaks,
+				 lr.hold_drops,
+				 levs.size(),
+				 rr.accuracy,
+				 rr.combo,
+				 rr.max_combo,
+				 rr.combo_breaks,
+				 rr.hold_drops,
+				 revs.size());
+	++g_failures;
+}
+
+void
+GenerateAdversarialScenario(SplitMix64& rng,
+							double rate,
+							std::vector<ChartNote>& notes,
+							std::vector<InputSample>& inputs,
+							std::vector<double>& ticks)
+{
+	notes.clear();
+	inputs.clear();
+	ticks.clear();
+	const int cols = rng.NextInt(2, 8);
+	for (int c = 0; c < cols; ++c) {
+		double cursor = 0.4 + 0.10 * static_cast<double>(rng.NextInt(0, 5));
+		const int n_col = rng.NextInt(2, 6);
+		double key_free_at = 0.0;
+		for (int i = 0; i < n_col; ++i) {
+			const bool is_mine = rng.NextBool(0.12);
+			const bool is_hold = !is_mine && rng.NextBool(0.55);
+			const double dur =
+			  is_hold ? (0.15 * static_cast<double>(rng.NextInt(2, 8)) * rate)
+					  : 0.0;
+			notes.push_back(
+			  ChartNote{ c, cursor, cursor + dur, is_hold, is_mine });
+
+			const int pattern = rng.NextInt(0, 6);
+			if (is_mine) {
+				if (rng.NextBool(0.4) && cursor - 0.12 * rate > key_free_at) {
+					inputs.push_back(
+					  InputSample{ c, cursor - 0.10 * rate, true });
+					inputs.push_back(
+					  InputSample{ c, cursor + 0.10 * rate, false });
+					key_free_at = cursor + 0.12 * rate;
+				}
+			} else if (pattern == 0) {
+				// Complete miss, or missed head + mid-body press/release
+				if (is_hold && rng.NextBool(0.65) && dur >= 0.30 * rate) {
+					const double mid_p = cursor + dur * 0.45;
+					const double mid_r =
+					  rng.NextBool(0.5)
+						? (cursor + dur * 0.70)
+						: (cursor + dur + rng.NextDouble(-0.02, 0.25) * rate);
+					inputs.push_back(InputSample{ c, mid_p, true });
+					inputs.push_back(InputSample{ c, mid_r, false });
+					key_free_at = mid_r + 0.01;
+				}
+			} else if (is_hold && pattern <= 2 && dur >= 0.30 * rate) {
+				// 1ms micro-drop or rapid multi-drops + regrabs on same LN
+				const double hp =
+				  std::max(key_free_at + 0.005,
+						   cursor + rng.NextDouble(-0.08, 0.05) * rate);
+				inputs.push_back(InputSample{ c, hp, true });
+				const int drops = (pattern == 1) ? 1 : rng.NextInt(2, 4);
+				double t_cur = hp + dur * 0.20;
+				for (int d = 0; d < drops && t_cur + 0.015 < cursor + dur;
+					 ++d) {
+					inputs.push_back(InputSample{ c, t_cur, false });
+					const double rehold_dt =
+					  (d == 0) ? (0.001 * rate) : rng.NextDouble(0.001, 0.020);
+					inputs.push_back(InputSample{ c, t_cur + rehold_dt, true });
+					t_cur += rehold_dt + dur * 0.15;
+				}
+				const double tail_r =
+				  cursor + dur + rng.NextDouble(-0.18, 0.24) * rate;
+				if (tail_r > t_cur) {
+					inputs.push_back(InputSample{ c, tail_r, false });
+					key_free_at = tail_r + 0.005;
+				}
+			} else {
+				const double hp =
+				  std::max(key_free_at + 0.005,
+						   cursor + rng.NextDouble(-0.18, 0.16) * rate);
+				const double tr =
+				  is_hold ? (cursor + dur + rng.NextDouble(-0.22, 0.26) * rate)
+						  : (hp + rng.NextDouble(0.01, 0.06));
+				inputs.push_back(InputSample{ c, hp, true });
+				if (tr > hp) {
+					inputs.push_back(InputSample{ c, tr, false });
+					key_free_at = tr + 0.005;
+				}
+			}
+			cursor += dur + rng.NextDouble(0.08, 0.40) * rate;
+		}
+	}
+	// Inject adversarial ghost taps, out-of-bounds columns, and unsorted order
+	const int extra = rng.NextInt(0, 6);
+	for (int e = 0; e < extra; ++e) {
+		const int col = rng.NextInt(-1, cols + 1);
+		const double t = rng.NextDouble(0.05, 6.0);
+		inputs.push_back(InputSample{ col, t, rng.NextBool() });
+	}
+	const int n_ticks = rng.NextInt(15, 60);
+	for (int k = 0; k < n_ticks; ++k) {
+		ticks.push_back(rng.NextDouble(0.0, 9.0));
+	}
+	std::sort(ticks.begin(), ticks.end());
+}
+
+void
+TestBoundedRandomLiveReplayParity()
+{
+	constexpr int kNumRuns = 1000;
+	constexpr double kTimeoutSec = 8.0;
+	constexpr std::array<Family, 5> kFamilies = {
+		Family::OsuManiaV1, Family::OsuManiaLazer, Family::Quaver,
+		Family::Wife3,		Family::EtternaSC,
+	};
+	SplitMix64 rng(0xC0FFEE5EED011ULL);
+	const auto start = std::chrono::steady_clock::now();
+	std::vector<ChartNote> notes;
+	std::vector<InputSample> inputs;
+	std::vector<double> ticks;
+
+	for (int run = 0; run < kNumRuns; ++run) {
+		const double elapsed = std::chrono::duration<double>(
+								 std::chrono::steady_clock::now() - start)
+								 .count();
+		EXPECT(elapsed < kTimeoutSec);
+		if (elapsed >= kTimeoutSec) {
+			break;
+		}
+		const double rate = rng.NextDouble(0.5, 2.2);
+		const double od = rng.NextDouble(0.0, 10.0);
+		GenerateAdversarialScenario(rng, rate, notes, inputs, ticks);
+		for (Family fam : kFamilies) {
+			const int judge =
+			  (fam == Family::Quaver) ? rng.NextInt(0, 7) : rng.NextInt(4, 8);
+			const RulesetSpec spec{ fam, judge, od, rng.NextBool() };
+			if (!RunLiveVsReplayCase(notes, inputs, ticks, rate, od, spec)) {
+				ShrinkAndPrintCounterexample(
+				  notes, inputs, ticks, rate, od, spec);
+				return;
+			}
+		}
+	}
+}
+
+void
+TestOneMsMidLnDropAndReholdSingleCb()
+{
+	constexpr std::array<double, 3> kRates = { 0.75, 1.0, 1.5 };
+	constexpr std::array<RulesetSpec, 3> kSpecs = { {
+	  { Family::OsuManiaV1, 4, 8.0, false },
+	  { Family::OsuManiaLazer, 4, 8.0, false },
+	  { Family::Quaver, 3, 8.0, true },
+	} };
+
+	for (double rate : kRates) {
+		const std::vector<ChartNote> notes = {
+			{ 0, 2.0 * rate, 3.0 * rate, true, false },
+		};
+		const std::vector<InputSample> inputs = {
+			{ 0, 2.000 * rate, true },
+			{ 0, 2.500 * rate, false },
+			{ 0, 2.501 * rate, true },
+			{ 0, 3.000 * rate, false },
+		};
+		const std::vector<double> ticks = {
+			1.0 * rate, 2.25 * rate, 2.5005 * rate, 2.75 * rate, 3.5 * rate,
+		};
+
+		for (const auto& spec : kSpecs) {
+			EvaluationResult live_res{};
+			EvaluationResult rep_res{};
+			std::vector<JudgementEvent> evs;
+			EXPECT(RunLiveVsReplayCase(notes,
+									   inputs,
+									   ticks,
+									   rate,
+									   8.0,
+									   spec,
+									   &live_res,
+									   &rep_res,
+									   &evs));
+			EXPECT(evs.size() == 3);
+			if (evs.size() == 3) {
+				// Head tick
+				EXPECT(evs[0].combo == 1 && evs[0].combo_breaks == 0);
+				if (spec.family == Family::OsuManiaV1) {
+					EXPECT(evs[0].is_head_visual_only);
+				}
+				// Immediate 1ms mid-LN break: CB=1, counts[5] NOT incremented
+				EXPECT(evs[1].is_hold_break && evs[1].is_hold_drop &&
+					   evs[1].is_release && evs[1].tier == 5 &&
+					   evs[1].combo == 0 && evs[1].combo_breaks == 1 &&
+					   evs[1].counts[5] == 0);
+				// Tail release: capped/downgraded tier, CB NOT double-counted
+				const int expected_tail_tier =
+				  (spec.family == Family::Quaver) ? 5 : 4;
+				EXPECT(!evs[2].is_hold_break && evs[2].is_release &&
+					   evs[2].tier == expected_tail_tier);
+				EXPECT(evs[2].combo_breaks == 1);
+				EXPECT(live_res.combo_breaks == 1);
+			}
+		}
+	}
+}
+
+void
+TestRapidMultiDropsAndMissedHeadMidBody()
+{
+	// 1. Multiple rapid mid-LN drops + regrabs on the same LN + interleaved tap
+	{
+		const std::vector<ChartNote> notes = {
+			{ 0, 1.0, 3.0, true, false },
+			{ 1, 1.5, 1.5, false, false },
+		};
+		const std::vector<InputSample> inputs = {
+			{ 0, 1.000, true },	 { 0, 1.200, false }, { 0, 1.205, true },
+			{ 1, 1.500, true },	 { 1, 1.530, false }, { 0, 1.700, false },
+			{ 0, 1.705, true },	 { 0, 2.200, false }, { 0, 2.205, true },
+			{ 0, 3.000, false },
+		};
+		const std::vector<double> ticks = { 1.1, 1.3, 1.6, 1.9, 2.5, 3.5 };
+		for (Family fam :
+			 { Family::OsuManiaV1, Family::OsuManiaLazer, Family::Quaver }) {
+			const int judge = (fam == Family::Quaver) ? 3 : 4;
+			EvaluationResult lr{};
+			std::vector<JudgementEvent> evs;
+			EXPECT(RunLiveVsReplayCase(notes,
+									   inputs,
+									   ticks,
+									   1.0,
+									   8.0,
+									   RulesetSpec{ fam, judge, 8.0, false },
+									   &lr,
+									   nullptr,
+									   &evs));
+			if (fam != Family::Quaver) {
+				EXPECT(lr.hold_drops == 3);
+				EXPECT(lr.counts[4] == 1 && lr.counts[5] == 0);
+				EXPECT(lr.combo == 1);
+			} else {
+				EXPECT(lr.hold_drops == 1);
+				EXPECT(lr.counts[5] == 1);
+				EXPECT(lr.combo == 0);
+			}
+		}
+	}
+
+	// 2. Missed head followed by mid-body press/release (abandoned, held to
+	// tail, and overheld/early-missed tail)
+	{
+		const std::vector<ChartNote> ln = { { 0, 1.0, 3.0, true, false } };
+		const std::vector<InputSample> mid_abandon = {
+			{ 0, 1.800, true },
+			{ 0, 2.100, false },
+		};
+		const std::vector<InputSample> mid_to_tail = {
+			{ 0, 1.800, true },
+			{ 0, 3.000, false },
+		};
+		const std::vector<InputSample> mid_early_miss_tail = {
+			{ 0, 1.800, true },
+			{ 0, 2.860, false },
+		};
+		const std::vector<InputSample> mid_overhold_tail = {
+			{ 0, 1.800, true },
+			{ 0, 3.400, false },
+		};
+		const std::vector<double> ticks = { 1.2, 1.9, 2.4, 3.5 };
+		for (Family fam :
+			 { Family::OsuManiaV1, Family::OsuManiaLazer, Family::Quaver }) {
+			const int judge = (fam == Family::Quaver) ? 3 : 4;
+			const RulesetSpec spec{ fam, judge, 8.0, false };
+			EvaluationResult r_ab{};
+			EvaluationResult r_tl{};
+			EXPECT(RunLiveVsReplayCase(
+			  ln, mid_abandon, ticks, 1.0, 8.0, spec, &r_ab));
+			EXPECT(RunLiveVsReplayCase(
+			  ln, mid_to_tail, ticks, 1.0, 8.0, spec, &r_tl));
+			EXPECT(r_ab.combo_breaks == 1 && r_ab.hold_drops == 0);
+			EXPECT(r_tl.combo_breaks == 1 && r_tl.hold_drops == 0);
+			if (fam == Family::OsuManiaV1) {
+				EvaluationResult r_em{};
+				EXPECT(RunLiveVsReplayCase(
+				  ln, mid_early_miss_tail, ticks, 1.0, 8.0, spec, &r_em));
+				EXPECT(r_em.counts[5] == 1 && r_em.max_combo == 0 &&
+					   r_em.combo_breaks == 1);
+				EXPECT(r_ab.counts[5] == 1 && r_tl.counts[4] == 1 &&
+					   r_tl.counts[5] == 0);
+			} else if (fam == Family::OsuManiaLazer) {
+				EvaluationResult r_oh{};
+				EXPECT(RunLiveVsReplayCase(
+				  ln, mid_overhold_tail, ticks, 1.0, 8.0, spec, &r_oh));
+				EXPECT(r_oh.counts[5] == 2 && r_oh.max_combo == 0 &&
+					   r_oh.combo_breaks == 1);
+				EXPECT(r_ab.counts[5] == 2 && r_tl.counts[5] == 1 &&
+					   r_tl.counts[4] == 1);
+			} else {
+				EXPECT(r_ab.counts[5] == 2 && r_tl.counts[5] == 2);
+			}
+		}
+	}
+}
+
+void
+TestChordLnPartialDropAndWifeScBoundaries()
+{
+	// 1. Simultaneous 4-col chord LNs where col 1 drops 1ms while cols 0,2,3
+	// hold
+	{
+		const std::vector<ChartNote> chord = {
+			{ 0, 2.0, 4.0, true, false },
+			{ 1, 2.0, 4.0, true, false },
+			{ 2, 2.0, 4.0, true, false },
+			{ 3, 2.0, 4.0, true, false },
+		};
+		const std::vector<InputSample> inputs = {
+			{ 0, 2.000, true },	 { 1, 2.000, true },  { 2, 2.000, true },
+			{ 3, 2.000, true },	 { 1, 3.000, false }, { 1, 3.001, true },
+			{ 0, 4.000, false }, { 1, 4.000, false }, { 2, 4.000, false },
+			{ 3, 4.000, false },
+		};
+		const std::vector<double> ticks = { 1.5, 2.5, 3.0005, 3.5, 4.5 };
+		for (Family fam :
+			 { Family::OsuManiaV1, Family::OsuManiaLazer, Family::Quaver }) {
+			const int judge = (fam == Family::Quaver) ? 3 : 4;
+			EvaluationResult lr{};
+			std::vector<JudgementEvent> evs;
+			EXPECT(RunLiveVsReplayCase(chord,
+									   inputs,
+									   ticks,
+									   1.0,
+									   8.0,
+									   RulesetSpec{ fam, judge, 8.0, false },
+									   &lr,
+									   nullptr,
+									   &evs));
+			// 4 heads -> combo 4, then col 1 mid-drop resets combo to 0
+			EXPECT(evs.size() == 9);
+			if (evs.size() == 9) {
+				EXPECT(evs[3].combo == 4 && evs[3].combo_breaks == 0);
+				EXPECT(evs[4].col == 1 && evs[4].is_hold_break &&
+					   evs[4].combo == 0 && evs[4].combo_breaks == 1 &&
+					   evs[4].counts[5] == 0);
+			}
+			EXPECT(lr.hold_drops == 1);
+			EXPECT(lr.combo_breaks == 1);
+			if (fam != Family::Quaver) {
+				EXPECT(lr.combo == 4 && lr.max_combo == 4);
+			} else {
+				// Dead Quaver LN ignores regrab and expires after cols 0,2,3
+				EXPECT(lr.combo == 0 && lr.max_combo == 4);
+			}
+		}
+	}
+
+	// 2. Exact Wife3 (J4..J9) and EtternaSC (J4..J8) tier 2 vs tier 3 boundary
+	for (int j = 4; j <= 9; ++j) {
+		const double w2_ms = 90.0 * Wife3TimingScale(j);
+		const std::vector<ChartNote> taps = {
+			{ 0, 1.0, 1.0, false, false },
+			{ 1, 2.0, 2.0, false, false },
+			{ 2, 3.0, 3.0, false, false },
+		};
+		const std::vector<InputSample> in = {
+			{ 0, 1.0 + (w2_ms - 0.05) / 1000.0, true },
+			{ 1, 2.0 + (w2_ms + 0.05) / 1000.0, true },
+			{ 2, 3.0 - (w2_ms - 0.05) / 1000.0, true },
+		};
+		EvaluationResult w_res{};
+		std::vector<JudgementEvent> w_evs;
+		EXPECT(RunLiveVsReplayCase(taps,
+								   in,
+								   { 1.5, 2.5, 3.5 },
+								   1.0,
+								   8.0,
+								   RulesetSpec{ Family::Wife3, j, 8.0, true },
+								   &w_res,
+								   nullptr,
+								   &w_evs));
+		EXPECT(w_evs.size() == 3);
+		if (w_evs.size() == 3) {
+			EXPECT(w_evs[0].tier == 2 && w_evs[0].combo == 1);
+			EXPECT(w_evs[1].tier == 3 && w_evs[1].combo == 0 &&
+				   w_evs[1].combo_breaks == 1);
+			EXPECT(w_evs[2].tier == 2 && w_evs[2].combo == 1 &&
+				   w_evs[2].combo_breaks == 1);
+		}
+		if (j <= 8) {
+			const double sc_w2_ms = 2.0 * (45.0 * (10.0 - j) / 6.0);
+			const std::vector<InputSample> sc_in = {
+				{ 0, 1.0 + (sc_w2_ms - 0.05) / 1000.0, true },
+				{ 1, 2.0 + (sc_w2_ms + 0.05) / 1000.0, true },
+				{ 2, 3.0 - (sc_w2_ms - 0.05) / 1000.0, true },
+			};
+			EvaluationResult sc_res{};
+			EXPECT(RunLiveVsReplayCase(
+			  taps,
+			  sc_in,
+			  { 1.5, 2.5, 3.5 },
+			  1.0,
+			  8.0,
+			  RulesetSpec{ Family::EtternaSC, j, 8.0, true },
+			  &sc_res));
+			EXPECT(sc_res.counts[2] == 2 && sc_res.counts[3] == 1);
+			EXPECT(sc_res.combo == 1 && sc_res.max_combo == 1 &&
+				   sc_res.combo_breaks == 1);
+		}
+	}
+
+	// 3. EtternaSC LN tier 2 (clean release -> combo) vs tier 3 (drop/overhold
+	// -> CB)
+	{
+		const std::vector<ChartNote> sc_lns = {
+			{ 0, 1.0, 2.0, true, false },
+			{ 1, 3.0, 4.0, true, false },
+		};
+		const std::vector<InputSample> sc_in = {
+			{ 0, 1.060, true },	 { 0, 2.000, false }, { 1, 3.005, true },
+			{ 1, 3.400, false }, { 1, 3.410, true },  { 1, 4.000, false },
+		};
+		EvaluationResult sc_ln_res{};
+		EXPECT(RunLiveVsReplayCase(sc_lns,
+								   sc_in,
+								   { 1.5, 2.5, 3.405, 4.5 },
+								   1.0,
+								   8.0,
+								   RulesetSpec{ Family::EtternaSC, 4 },
+								   &sc_ln_res));
+		EXPECT(sc_ln_res.counts[2] == 1 && sc_ln_res.counts[3] == 1);
+		EXPECT(sc_ln_res.combo == 0 && sc_ln_res.max_combo == 1 &&
+			   sc_ln_res.combo_breaks == 1);
+	}
+
+	// 4. Wife3 simultaneous Mine hit + Head miss expiry boundary parity
+	{
+		const std::vector<ChartNote> notes = {
+			{ 0, 1.820, 1.820, false, false },
+			{ 1, 2.075, 2.075, false, true },
+		};
+		const std::vector<InputSample> inputs = {
+			{ 1, 0.500, true },
+			{ 1, 2.200, false },
+		};
+		if (!RunLiveVsReplayCase(notes,
+								 inputs,
+								 { 2.000 },
+								 1.0,
+								 8.0,
+								 RulesetSpec{ Family::Wife3, 4 })) {
+			ShrinkAndPrintCounterexample(notes,
+										 inputs,
+										 { 2.000 },
+										 1.0,
+										 8.0,
+										 RulesetSpec{ Family::Wife3, 4 });
+		}
+	}
+}
+
 } // namespace
 
 int
@@ -353,6 +1225,12 @@ main()
 	TestOsuManiaLazer();
 	TestEtternaSCAndQuaver();
 	TestLiveEquivalenceAndFallback();
+	TestMidLnBriefLetGoAndReholdParity();
+	TestCleanV1ComboAndWife3Thresholds();
+	TestBoundedRandomLiveReplayParity();
+	TestOneMsMidLnDropAndReholdSingleCb();
+	TestRapidMultiDropsAndMissedHeadMidBody();
+	TestChordLnPartialDropAndWifeScBoundaries();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "FAILED: %d assertions failed\n", g_failures);
 		return EXIT_FAILURE;
