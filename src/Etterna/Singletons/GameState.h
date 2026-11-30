@@ -8,10 +8,12 @@
 #include "Etterna/Models/Songs/SongPosition.h"
 #include "Etterna/Singletons/PrefsManager.h"
 #include "Etterna/Models/Misc/PlayerNumber.h"
+#include "Etterna/RulesetEngine/RulesetEngine.h"
 
 struct Game;
 struct lua_State;
 class LuaTable;
+class NoteData;
 class PlayerState;
 class PlayerOptions;
 class Profile;
@@ -205,6 +207,22 @@ class GameState
 	[[nodiscard]] auto GetLoadingCourseSongIndex() const -> int;
 
 	static auto GetEtternaVersion() -> std::string { return "0.75.1"; }
+
+	[[nodiscard]] auto GetActiveRulesetSpec() const
+	  -> RulesetEngine::RulesetSpec;
+	void SetActiveRulesetSpec(const RulesetEngine::RulesetSpec& spec);
+	static auto ExtractRulesetNotes(const NoteData& nd, const TimingData* td)
+	  -> std::vector<RulesetEngine::ChartNote>;
+	static auto ParseRulesetSpecFromLua(
+	  lua_State* L,
+	  int idx,
+	  const RulesetEngine::RulesetSpec& defaults) -> RulesetEngine::RulesetSpec;
+	static void PushRulesetMetadataToLua(
+	  lua_State* L,
+	  const RulesetEngine::RulesetMetadata& meta);
+	static void PushEvaluationResultToLua(
+	  lua_State* L,
+	  const RulesetEngine::EvaluationResult& res);
 
 	/* is this the best place for this? it's not exactly a pref, and we
 	 * shouldn't be copying and pasting these values everywhere as needed j1-j4
