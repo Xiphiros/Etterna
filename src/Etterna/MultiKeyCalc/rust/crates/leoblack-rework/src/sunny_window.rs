@@ -197,10 +197,10 @@ fn get_ln_parts(pure_ln: bool, p: &OsuFileParser, osu_text: &str, speed_rate: f6
 
     while block_start <= last_note_time {
         let block_len = get_block_len(block_start);
-        if !(block_len > 0.0) {
+        let block_end = block_start + block_len;
+        if !(block_len > 0.0) || !(block_end > block_start) {
             break;
         }
-        let block_end = block_start + block_len;
         let block = count_notes_in_range(p, block_start, block_end, scan_index);
         scan_index = block.next_index;
         let Some(b_start_idx) = block.note_start_idx else {
@@ -215,10 +215,10 @@ fn get_ln_parts(pure_ln: bool, p: &OsuFileParser, osu_text: &str, speed_rate: f6
             loop {
                 let next_start = extend_end;
                 let next_len = get_block_len(next_start);
-                if !(next_len > 0.0) {
+                let next_end = next_start + next_len;
+                if !(next_len > 0.0) || !(next_end > next_start) {
                     break;
                 }
-                let next_end = next_start + next_len;
                 let peek = count_notes_in_range(p, next_start, next_end, scan_index);
                 if peek.note_start_idx.is_none() {
                     break;
