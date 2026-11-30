@@ -213,6 +213,12 @@ class GameState
 	void SetActiveRulesetSpec(const RulesetEngine::RulesetSpec& spec);
 	static auto ExtractRulesetNotes(const NoteData& nd, const TimingData* td)
 	  -> std::vector<RulesetEngine::ChartNote>;
+	static auto ExtractRulesetNotesForReplay(const NoteData& nd,
+											 const TimingData* td,
+											 double musicRate,
+											 double songOffset,
+											 double globalOffset)
+	  -> std::vector<RulesetEngine::ChartNote>;
 	static auto ParseRulesetSpecFromLua(
 	  lua_State* L,
 	  int idx,
