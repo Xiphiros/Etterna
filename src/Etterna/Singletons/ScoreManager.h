@@ -6,6 +6,7 @@
 #include "PrefsManager.h"
 #include "SongManager.h"
 #include "ProfileManager.h"
+#include "Etterna/RulesetEngine/RulesetEngine.h"
 
 #include <map>
 #include <string>
@@ -325,6 +326,11 @@ class ScoreManager
 	{
 		scoresThisSession.push_back(hs);
 	}
+
+	[[nodiscard]] auto EvaluateScoreRuleset(
+	  HighScore* hs,
+	  const RulesetEngine::RulesetSpec& spec,
+	  Steps* steps = nullptr) const -> RulesetEngine::EvaluationResult;
 
   private:
 	std::unordered_map<std::string,
