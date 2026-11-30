@@ -813,17 +813,40 @@ SongCacheIndex::CacheSong(Song& song, const std::string& dir) const
 	}
 }
 
+void
+SongCacheIndex::ConfigureDBPragmas() const
+{
+	if (db == nullptr) {
+		return;
+	}
+	try {
+		db->exec("PRAGMA busy_timeout=5000;");
+		db->exec("PRAGMA journal_mode=WAL;");
+		db->exec("PRAGMA synchronous=NORMAL;");
+		db->exec("PRAGMA temp_store=MEMORY;");
+		db->exec("PRAGMA mmap_size=268435456;");
+		db->exec("PRAGMA cache_size=-65536;");
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn("Failed to configure cache db pragmas: {}",
+								   e.what());
+	}
+}
+
 /*	Reset the DB/
 Must be open already	*/
 void
 SongCacheIndex::DeleteDB()
 {
 	delete db;
+	db = nullptr;
 	FILEMAN->Remove(CACHE_DB);
+	FILEMAN->Remove(CACHE_DB + "-wal");
+	FILEMAN->Remove(CACHE_DB + "-shm");
 	try {
 		db = new SQLite::Database(FILEMAN->ResolvePath(CACHE_DB),
 								  SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE |
 									SQLITE_OPEN_FULLMUTEX);
+		ConfigureDBPragmas();
 	} catch (std::exception& e) {
 		Locator::getLogger()->warn("Error reading cache db: {}", e.what());
 		if (curTransaction != nullptr) {
@@ -892,6 +915,10 @@ SongCacheIndex::CreateDBTables() const
 				 "ON timingdatas(ID)");
 		db->exec("CREATE INDEX IF NOT EXISTS idx_steps "
 				 "ON steps(SONGID)");
+		db->exec("CREATE INDEX IF NOT EXISTS idx_steps_chartkey "
+				 "ON steps(CHARTKEY)");
+		db->exec("CREATE INDEX IF NOT EXISTS idx_steps_timingdataid "
+				 "ON steps(TIMINGDATAID)");
 		db->exec("INSERT INTO dbinfo VALUES (NULL, " +
 				 std::to_string(CACHE_DB_VERSION) + ")");
 		EnsureMultiKeyTables();
@@ -908,6 +935,10 @@ SongCacheIndex::EnsureMultiKeyTables() const
 		return;
 	}
 	try {
+		db->exec("CREATE INDEX IF NOT EXISTS idx_steps_chartkey "
+				 "ON steps(CHARTKEY)");
+		db->exec("CREATE INDEX IF NOT EXISTS idx_steps_timingdataid "
+				 "ON steps(TIMINGDATAID)");
 		db->exec("CREATE TABLE IF NOT EXISTS multikey_ratings ("
 				 "chartkey TEXT PRIMARY KEY, "
 				 "calc_ver INTEGER NOT NULL, "
@@ -940,6 +971,7 @@ SongCacheIndex::OpenDB()
 		db = new SQLite::Database(FILEMAN->ResolvePath(CACHE_DB),
 								  SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE |
 									SQLITE_OPEN_FULLMUTEX);
+		ConfigureDBPragmas();
 		StartTransaction();
 		SQLite::Statement qDBInfo(*db, "SELECT * FROM dbinfo");
 
@@ -1055,6 +1087,9 @@ SongCacheIndex::LoadCache(
   const
 {
 	Locator::getLogger()->info("Beginning LoadCache");
+	if (db == nullptr) {
+		return;
+	}
 	auto count = 0;
 	try {
 		count = db->execAndGet("SELECT COUNT(*) FROM songs");
@@ -1064,9 +1099,27 @@ SongCacheIndex::LoadCache(
 			ld->SetText("Loading Cache\n");
 			ld->SetTotalWork(count);
 		}
+	} catch (SQLite::Exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to count songs in Cache DB (code {}): {}; resetting cache DB",
+		  e.getErrorCode(),
+		  e.what());
+		if (SONGINDEX != nullptr) {
+			SONGINDEX->ResetDB();
+		}
+		return;
 	} catch (std::exception& e) {
 		Locator::getLogger()->warn(
-		  "Failed to count all from songs table in Cache DB: {}", e.what());
+		  "Failed to count all from songs table in Cache DB: {}; resetting",
+		  e.what());
+		if (SONGINDEX != nullptr) {
+			SONGINDEX->ResetDB();
+		}
+		return;
+	}
+	if (count <= 0) {
+		Locator::getLogger()->info("Finished LoadCache");
+		return;
 	}
 	cache.reserve(count);
 	auto fivePercent = std::max(count / 100 * 5, 1);
@@ -1177,22 +1230,115 @@ SongCacheIndex::DeleteSongFromDBByCondition(const std::string& condition) const
 void
 SongCacheIndex::DeleteSongFromDB(Song* songPtr) const
 {
-	auto cond = "dir = \"" + songPtr->GetSongDir() + "\" AND hash = \"" +
-				std::to_string(GetHashForDirectory(songPtr->GetSongDir())) +
-				"\"";
-	DeleteSongFromDBByCondition(cond);
+	if (db == nullptr || songPtr == nullptr) {
+		return;
+	}
+	const std::string& dir = songPtr->GetSongDir();
+	const int64_t dirHash = static_cast<int64_t>(GetHashForDirectory(dir));
+	try {
+		{
+			SQLite::Statement q(
+			  *db,
+			  "DELETE FROM timingdatas WHERE ID IN (SELECT TIMINGDATAID FROM "
+			  "steps WHERE SONGID IN (SELECT ID FROM songs WHERE DIR = ? AND "
+			  "DIRHASH = ?))");
+			q.bind(1, dir);
+			q.bind(2, dirHash);
+			q.exec();
+		}
+		{
+			SQLite::Statement q(
+			  *db,
+			  "DELETE FROM steps WHERE SONGID IN (SELECT ID FROM songs WHERE "
+			  "DIR = ? AND DIRHASH = ?)");
+			q.bind(1, dir);
+			q.bind(2, dirHash);
+			q.exec();
+		}
+		{
+			SQLite::Statement q(
+			  *db, "DELETE FROM songs WHERE DIR = ? AND DIRHASH = ?");
+			q.bind(1, dir);
+			q.bind(2, dirHash);
+			q.exec();
+		}
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to delete song '{}' (dirhash {}) from Cache DB: {}",
+		  dir,
+		  dirHash,
+		  e.what());
+	}
 }
 void
 SongCacheIndex::DeleteSongFromDBByDir(const std::string& dir) const
 {
-	auto cond = "dir=\"" + dir + "\"";
-	DeleteSongFromDBByCondition(cond);
+	if (db == nullptr) {
+		return;
+	}
+	try {
+		{
+			SQLite::Statement q(
+			  *db,
+			  "DELETE FROM timingdatas WHERE ID IN (SELECT TIMINGDATAID FROM "
+			  "steps WHERE SONGID IN (SELECT ID FROM songs WHERE DIR = ?))");
+			q.bind(1, dir);
+			q.exec();
+		}
+		{
+			SQLite::Statement q(
+			  *db,
+			  "DELETE FROM steps WHERE SONGID IN (SELECT ID FROM songs WHERE "
+			  "DIR = ?)");
+			q.bind(1, dir);
+			q.exec();
+		}
+		{
+			SQLite::Statement q(*db, "DELETE FROM songs WHERE DIR = ?");
+			q.bind(1, dir);
+			q.exec();
+		}
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to delete song by dir '{}' from Cache DB: {}", dir, e.what());
+	}
 }
 void
 SongCacheIndex::DeleteSongFromDBByDirHash(unsigned int hash) const
 {
-	auto cond = "hash=\"" + std::to_string(hash) + "\"";
-	DeleteSongFromDBByCondition(cond);
+	if (db == nullptr) {
+		return;
+	}
+	const int64_t dirHash = static_cast<int64_t>(hash);
+	try {
+		{
+			SQLite::Statement q(
+			  *db,
+			  "DELETE FROM timingdatas WHERE ID IN (SELECT TIMINGDATAID FROM "
+			  "steps WHERE SONGID IN (SELECT ID FROM songs WHERE DIRHASH = "
+			  "?))");
+			q.bind(1, dirHash);
+			q.exec();
+		}
+		{
+			SQLite::Statement q(
+			  *db,
+			  "DELETE FROM steps WHERE SONGID IN (SELECT ID FROM songs WHERE "
+			  "DIRHASH = ?)");
+			q.bind(1, dirHash);
+			q.exec();
+		}
+		{
+			SQLite::Statement q(*db, "DELETE FROM songs WHERE DIRHASH = ?");
+			q.bind(1, dirHash);
+			q.exec();
+		}
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to delete song by dirhash {} from Cache DB: {}",
+		  dirHash,
+		  e.what());
+	}
 }
 
 unsigned
