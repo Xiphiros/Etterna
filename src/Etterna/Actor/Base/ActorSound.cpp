@@ -30,6 +30,18 @@ ActorSound::Play()
 }
 
 void
+ActorSound::Replay()
+{
+	if (m_Sound.IsPlaying()) {
+		m_Sound.Stop();
+	}
+	if (m_Sound.m_bPaused) {
+		m_Sound.Pause(false);
+	}
+	m_Sound.Play(m_is_action);
+}
+
+void
 ActorSound::Pause(bool bPause)
 {
 	m_Sound.Pause(bPause);
@@ -76,6 +88,11 @@ class LunaActorSound : public Luna<ActorSound>
 		p->Play();
 		COMMON_RETURN_SELF;
 	}
+	static int Replay(T* p, lua_State* L)
+	{
+		p->Replay();
+		COMMON_RETURN_SELF;
+	}
 	static int pause(T* p, lua_State* L)
 	{
 		p->Pause(BArg(1));
@@ -97,14 +114,21 @@ class LunaActorSound : public Luna<ActorSound>
 		COMMON_RETURN_SELF;
 	}
 	DEFINE_METHOD(get_is_action, m_is_action);
+	DEFINE_METHOD(IsPlaying, IsPlaying());
+	DEFINE_METHOD(GetLengthSeconds, GetLengthSeconds());
+	DEFINE_METHOD(GetPositionSeconds, GetPositionSeconds());
 
 	LunaActorSound()
 	{
 		ADD_METHOD(load);
 		ADD_METHOD(play);
+		ADD_METHOD(Replay);
 		ADD_METHOD(pause);
 		ADD_METHOD(stop);
 		ADD_METHOD(get);
+		ADD_METHOD(IsPlaying);
+		ADD_METHOD(GetLengthSeconds);
+		ADD_METHOD(GetPositionSeconds);
 		ADD_GET_SET_METHODS(is_action);
 	}
 };
