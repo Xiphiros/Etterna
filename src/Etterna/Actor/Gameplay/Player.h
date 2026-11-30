@@ -7,8 +7,10 @@
 #include "RageUtil/Sound/RageSound.h"
 #include "Etterna/Models/NoteData/NoteData.h"
 #include "Etterna/Models/Misc/TimingData.h"
+#include "Etterna/RulesetEngine/RulesetEngine.h"
 
 #include <chrono>
+#include <memory>
 
 class LifeMeter;
 class ScoreKeeper;
@@ -291,6 +293,13 @@ class Player : public ActorFrame
 	bool m_bTickHolds;
 	// This exists so that the board can be drawn underneath combo/judge. -Kyz
 	bool m_drawing_notefield_board;
+
+	void InitLiveRulesetSession(int iStartRow = 0, bool allowFileOdRead = true);
+	void BroadcastRulesetEvents(
+	  const std::vector<RulesetEngine::JudgementEvent>& events) const;
+	std::unique_ptr<RulesetEngine::LiveSession> m_pLiveRulesetSession;
+	std::vector<RulesetEngine::JudgementEvent> m_vLiveRulesetEvents;
+	bool m_bLiveRulesetActive{ false };
 };
 
 /**
