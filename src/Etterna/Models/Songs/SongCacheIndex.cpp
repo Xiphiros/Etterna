@@ -1673,9 +1673,17 @@ SongCacheIndex::LoadSongFromCache(Song* song, const std::string& dir)
 			}
 			StepsMultiKeyCache mk;
 			if (LoadMultiKeyRating(steps->GetChartKey(), mk)) {
-				steps->SetMultiKeyCache(mk);
-				if (steps->GetOsuOD() < 0.0f && mk.osuOd >= 0.0f) {
-					steps->SetOsuOD(mk.osuOd);
+				const float stepsOd = steps->GetOsuOD();
+				const bool odMatches =
+				  stepsOd < 0.0f ||
+				  (mk.osuOd >= 0.0f &&
+				   std::llround(static_cast<double>(stepsOd) * 100.0) ==
+					 std::llround(static_cast<double>(mk.osuOd) * 100.0));
+				if (odMatches) {
+					steps->SetMultiKeyCache(mk);
+					if (stepsOd < 0.0f && mk.osuOd >= 0.0f) {
+						steps->SetOsuOD(mk.osuOd);
+					}
 				}
 			}
 		}
