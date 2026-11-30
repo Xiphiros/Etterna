@@ -195,7 +195,10 @@ class RageSound : public RageSoundBase
 	{
 		return m_sFilePath;
 	}
-	auto IsPlaying() const -> bool { return m_bPlaying; }
+	auto IsPlaying() const -> bool
+	{
+		return m_bPlaying.load(std::memory_order_acquire);
+	}
 
 	auto GetPlaybackRate() const -> float;
 	auto GetStartTime() const -> RageTimer override;
@@ -249,7 +252,7 @@ class RageSound : public RageSoundBase
 	 * return a sane position when stopped, and when playing but pos_map hasn't
 	 * yet been filled. */
 	int m_iStoppedSourceFrame{ 0 };
-	bool m_bPlaying{ false };
+	std::atomic<bool> m_bPlaying{ false };
 	bool m_bDeleteWhenFinished{ false };
 
 	std::string m_sError;
