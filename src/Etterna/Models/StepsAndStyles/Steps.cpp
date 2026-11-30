@@ -612,7 +612,10 @@ Steps::InterpolateMultiKeyRatings(float rate) const -> MultiKeyCalc::RateRatings
 auto
 Steps::GetMSD(float rate, Skillset ss) const -> float
 {
-	if (IsMultiKeyRatedStepsType() && m_MultiKeyCache.valid) {
+	if (IsMultiKeyRatedStepsType()) {
+		if (!m_MultiKeyCache.valid) {
+			return 0.0f;
+		}
 		return MapMultiKeySkillset(
 		  m_StepsType, InterpolateMultiKeyRatings(rate), ss);
 	}
@@ -647,7 +650,7 @@ Steps::SortSkillsetsAtRate(float rate, bool includeoverall)
 	CLAMP(rate, .7F, 2.F);
 
 	std::vector<std::pair<Skillset, float>> mort;
-	if (IsMultiKeyRatedStepsType() && m_MultiKeyCache.valid) {
+	if (IsMultiKeyRatedStepsType()) {
 		const auto ratings = InterpolateMultiKeyRatings(rate);
 		FOREACH_ENUM(Skillset, ss)
 		if (ss != Skill_Overall || includeoverall) {
@@ -745,8 +748,19 @@ Steps::ComputeMultiKeyCacheFromNoteData(const NoteData& nd,
 	return true;
 }
 
+void
+Steps::EnsureOsuODFromFile()
+{
+	if (m_fOsuOD < 0.0f && !m_sFilename.empty()) {
+		const float fileOd = ReadOsuOdFromFile(m_sFilename);
+		if (fileOd >= 0.0f) {
+			m_fOsuOD = fileOd;
+		}
+	}
+}
+
 auto
-Steps::ComputeMultiKeyCache() -> bool
+Steps::ComputeMultiKeyCache(bool allowFileOdRead) -> bool
 {
 	m_MultiKeyCache = StepsMultiKeyCache{};
 	if (!IsMultiKeyRatedStepsType()) {
@@ -756,6 +770,9 @@ Steps::ComputeMultiKeyCache() -> bool
 	const auto notes = ExtractMultiKeyNotes();
 	if (notes.empty()) {
 		return false;
+	}
+	if (allowFileOdRead) {
+		EnsureOsuODFromFile();
 	}
 	const auto sweep = MultiKeyCalc::SweepMultiKey14Rates(
 	  keyCount, notes, static_cast<double>(m_fOsuOD));
@@ -1333,6 +1350,12 @@ FormatDanTier(int keyCount, bool isLn, const MultiKeyCalc::DanBadge& badge)
 	Trim(rawSym);
 	const std::string& mod = badge.modifier;
 	const std::string lnPrefix = isLn ? "LN " : "";
+	std::string boundary;
+	if (badge.full_title.find("\xC2\xB7 <") != std::string::npos) {
+		boundary = "<";
+	} else if (badge.full_title.find("\xC2\xB7 >") != std::string::npos) {
+		boundary = ">";
+	}
 
 	struct GreekSpec
 	{
@@ -1353,10 +1376,10 @@ FormatDanTier(int keyCount, bool isLn, const MultiKeyCalc::DanBadge& badge)
 	for (const auto& g : kGreeks) {
 		if (rawSym == g.key || lastWord == g.key) {
 			out.symbolKey = g.key;
-			out.badgeText = g.badge;
-			out.isGreek = true;
-			out.shortLabel = lnPrefix + std::string(g.title) + mod;
-			out.fullLabel = std::string(g.title) + mod + " Dan";
+			out.badgeText = (boundary + g.badge).substr(0, 3);
+			out.isGreek = boundary.empty();
+			out.shortLabel = lnPrefix + boundary + std::string(g.title) + mod;
+			out.fullLabel = boundary + std::string(g.title) + mod + " Dan";
 			out.tooltipTitle = ssprintf("%dK %s \xC2\xB7 %s",
 										keyCount,
 										isLn ? "LN" : "Regular",
@@ -1372,15 +1395,15 @@ FormatDanTier(int keyCount, bool isLn, const MultiKeyCalc::DanBadge& badge)
 	  });
 	if (rawSym.rfind("wild ", 0) == 0 && lastAllDigits) {
 		out.symbolKey = rawSym;
-		out.badgeText = ("W" + lastWord).substr(0, 3);
-		out.shortLabel = lnPrefix + "Wild " + lastWord + mod;
-		out.fullLabel = "Wild " + lastWord + mod + " Dan";
+		out.badgeText = (boundary + "W" + lastWord).substr(0, 3);
+		out.shortLabel = lnPrefix + boundary + "Wild " + lastWord + mod;
+		out.fullLabel = boundary + "Wild " + lastWord + mod + " Dan";
 	} else if (lastAllDigits) {
 		const int num = std::atoi(lastWord.c_str());
 		out.symbolKey = lastWord;
-		out.badgeText = lastWord.substr(0, 3);
-		out.shortLabel = lnPrefix + lastWord + mod;
-		out.fullLabel = FormatOrdinal(num) + " Dan" + mod;
+		out.badgeText = (boundary + lastWord).substr(0, 3);
+		out.shortLabel = lnPrefix + boundary + lastWord + mod;
+		out.fullLabel = boundary + FormatOrdinal(num) + " Dan" + mod;
 	} else {
 		struct NamedBadge
 		{
@@ -1396,27 +1419,28 @@ FormatDanTier(int keyCount, bool isLn, const MultiKeyCalc::DanBadge& badge)
 			{ "rho", "RHO" },		{ "v", "V" },
 		};
 		out.symbolKey = rawSym;
+		std::string baseBadge;
 		for (const auto& nb : kNamed) {
 			if (rawSym == nb.key) {
-				out.badgeText = nb.badge;
+				baseBadge = nb.badge;
 				break;
 			}
 		}
-		if (out.badgeText.empty()) {
+		if (baseBadge.empty()) {
 			for (char ch : rawSym) {
 				const auto uch = static_cast<unsigned char>(ch);
 				if (std::isalnum(uch) != 0) {
-					out.badgeText.push_back(
-					  static_cast<char>(std::toupper(uch)));
-					if (out.badgeText.size() == 3) {
+					baseBadge.push_back(static_cast<char>(std::toupper(uch)));
+					if (baseBadge.size() == 3) {
 						break;
 					}
 				}
 			}
 		}
+		out.badgeText = (boundary + baseBadge).substr(0, 3);
 		const std::string cap = CapitalizeAsciiWords(rawSym);
-		out.shortLabel = lnPrefix + cap + mod;
-		out.fullLabel = cap + mod + " Dan";
+		out.shortLabel = lnPrefix + boundary + cap + mod;
+		out.fullLabel = boundary + cap + mod + " Dan";
 	}
 	out.tooltipTitle = ssprintf("%dK %s \xC2\xB7 %s",
 								keyCount,
@@ -1449,7 +1473,8 @@ PushDanTierTable(lua_State* L,
 	lua_setfield(L, -2, "fullLabel");
 	lua_pushstring(L, fmt.tooltipTitle.c_str());
 	lua_setfield(L, -2, "tooltipTitle");
-	lua_pushnumber(L, badge.clear_floor);
+	lua_pushnumber(
+	  L, isLn ? 95.0 : (badge.clear_floor > 0.0 ? badge.clear_floor : 96.0));
 	lua_setfield(L, -2, "clearFloor");
 }
 
@@ -1575,7 +1600,10 @@ class LunaSteps : public Luna<Steps>
 	{
 		const auto rate = std::clamp(FArg(1), MIN_MUSIC_RATE, MAX_MUSIC_RATE);
 		const auto goal = FArg(2);
-		if (p->IsMultiKeyRatedStepsType() && p->HasMultiKeyCache()) {
+		if (p->IsMultiKeyRatedStepsType()) {
+			if (!p->HasMultiKeyCache()) {
+				p->ComputeMultiKeyCache();
+			}
 			const auto ssrs = p->ComputeMultiKeySSRs(rate, goal);
 			LuaHelpers::CreateTableFromArray(ssrs, L);
 			return 1;
@@ -1599,7 +1627,8 @@ class LunaSteps : public Luna<Steps>
 	}
 	static auto GetMultiKeyAxes(T* p, lua_State* L) -> int
 	{
-		if (!p->IsMultiKeyRatedStepsType() || !p->HasMultiKeyCache()) {
+		if (!p->IsMultiKeyRatedStepsType() ||
+			(!p->HasMultiKeyCache() && !p->ComputeMultiKeyCache())) {
 			lua_pushnil(L);
 			return 1;
 		}
