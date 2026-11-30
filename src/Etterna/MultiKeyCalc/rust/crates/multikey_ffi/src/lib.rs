@@ -340,7 +340,7 @@ fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcS
 fn estimate_dan_inner(key_count: i32, notes: &[MkcNoteEvent], rate: f64, od: f64) -> MkcDanResult {
     let mut out = empty_dan_result();
     out.category = copy_cstr("RC");
-    if !(4..=10).contains(&key_count) {
+    if !matches!(key_count, 4 | 6 | 7 | 10) {
         return out;
     }
     let Some(clean) = sanitize_ffi_notes(key_count, notes) else {
@@ -423,6 +423,16 @@ fn estimate_dan_non_7k(
     out
 }
 
+pub const MKC_CALC_VERSION: i32 = 1;
+pub const MKC_STATUS_UNSUPPORTED: i32 = -1;
+pub const MKC_STATUS_ERROR: i32 = 0;
+pub const MKC_STATUS_VALID: i32 = 1;
+
+#[no_mangle]
+pub extern "C" fn mkc_calc_version() -> i32 {
+    MKC_CALC_VERSION
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mkc_sweep_14_rates(
     key_count: i32,
@@ -432,20 +442,20 @@ pub unsafe extern "C" fn mkc_sweep_14_rates(
     out: *mut MkcSweep14Result,
 ) -> i32 {
     if out.is_null() {
-        return 0;
+        return MKC_STATUS_ERROR;
     }
     *out = empty_sweep_result();
     if notes_len > 0 && notes_ptr.is_null() {
-        return 0;
+        return MKC_STATUS_ERROR;
     }
     let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
     let res = catch_unwind(AssertUnwindSafe(|| sweep_14_rates_inner(key_count, notes, od)));
     match res {
         Ok(val) => {
             *out = val;
-            val.valid as i32
+            if val.valid != 0 { MKC_STATUS_VALID } else { MKC_STATUS_UNSUPPORTED }
         }
-        Err(_) => 0,
+        Err(_) => MKC_STATUS_ERROR,
     }
 }
 
@@ -459,20 +469,20 @@ pub unsafe extern "C" fn mkc_estimate_dan(
     out: *mut MkcDanResult,
 ) -> i32 {
     if out.is_null() {
-        return 0;
+        return MKC_STATUS_ERROR;
     }
     *out = empty_dan_result();
     if notes_len > 0 && notes_ptr.is_null() {
-        return 0;
+        return MKC_STATUS_ERROR;
     }
     let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
     let res = catch_unwind(AssertUnwindSafe(|| estimate_dan_inner(key_count, notes, rate, od)));
     match res {
         Ok(val) => {
             *out = val;
-            val.valid as i32
+            if val.valid != 0 { MKC_STATUS_VALID } else { MKC_STATUS_UNSUPPORTED }
         }
-        Err(_) => 0,
+        Err(_) => MKC_STATUS_ERROR,
     }
 }
 
@@ -588,5 +598,118 @@ pub unsafe extern "C" fn mkc_eval_polaris_osu(
         1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn calc_version_is_positive_one() {
+        assert_eq!(mkc_calc_version(), 1);
+    }
+
+    #[test]
+    fn sweep_distinguishes_error_unsupported_valid() {
+        let mut sw = empty_sweep_result();
+        let dummy = MkcNoteEvent { col: 0, head_ms: 100.0, tail_ms: 100.0, is_hold: 0 };
+        unsafe {
+            assert_eq!(mkc_sweep_14_rates(7, ptr::null(), 1, 8.0, &mut sw), MKC_STATUS_ERROR);
+            assert_eq!(mkc_sweep_14_rates(7, &dummy, 1, 8.0, ptr::null_mut()), MKC_STATUS_ERROR);
+
+            // Empty / unsupported key count charts return UNSUPPORTED (-1).
+            assert_eq!(mkc_sweep_14_rates(7, ptr::null(), 0, 8.0, &mut sw), MKC_STATUS_UNSUPPORTED);
+            assert_eq!(mkc_sweep_14_rates(5, &dummy, 1, 8.0, &mut sw), MKC_STATUS_UNSUPPORTED);
+
+            // Synthetic dense 7K and 8K charts return VALID (1).
+            let notes7: Vec<MkcNoteEvent> = (0..120)
+                .map(|i| MkcNoteEvent {
+                    col: (i % 7) as i32,
+                    head_ms: (i as f64) * 125.0,
+                    tail_ms: (i as f64) * 125.0,
+                    is_hold: 0,
+                })
+                .collect();
+            assert_eq!(mkc_sweep_14_rates(7, notes7.as_ptr(), notes7.len(), 8.0, &mut sw), MKC_STATUS_VALID);
+            assert_eq!(sw.valid, 1);
+
+            let notes8: Vec<MkcNoteEvent> = (0..120)
+                .map(|i| MkcNoteEvent {
+                    col: (i % 8) as i32,
+                    head_ms: (i as f64) * 125.0,
+                    tail_ms: (i as f64) * 125.0,
+                    is_hold: 0,
+                })
+                .collect();
+            assert_eq!(mkc_sweep_14_rates(8, notes8.as_ptr(), notes8.len(), 8.0, &mut sw), MKC_STATUS_VALID);
+            assert_eq!(sw.valid, 1);
+        }
+    }
+
+    #[test]
+    fn ffi_bounded_property_fuzz_1000_no_panic_and_status_codes() {
+        let mut sw = empty_sweep_result();
+        let mut p7 = MkcProj7kSingle { valid: 0, thumb_right: 0, total_d: 0.0, total_stars: 0.0, level: 0.0, skill_stars: [0.0; 8] };
+        let mut pol = MkcPolarisOsuResult {
+            valid: 0, show_ln: 0, sunny_sr: 0.0, ln_sr: 0.0, ln_ratio: 0.0,
+            rc_level: 0.0, ln_level: 0.0, rc_in_range: 0, ln_in_range: 0, est_diff: [0; 96],
+        };
+        let one = MkcNoteEvent { col: 0, head_ms: 100.0, tail_ms: 100.0, is_hold: 0 };
+        unsafe {
+            assert_eq!(mkc_sweep_14_rates(7, ptr::null(), 1, 8.0, &mut sw), MKC_STATUS_ERROR);
+            assert_eq!(mkc_sweep_14_rates(7, &one, 1, 8.0, ptr::null_mut()), MKC_STATUS_ERROR);
+            assert_eq!(mkc_sweep_14_rates(7, ptr::null(), 0, 8.0, &mut sw), MKC_STATUS_UNSUPPORTED);
+            assert_eq!(mkc_eval_proj7k_single(ptr::null(), 1, 1.0, &mut p7), 0);
+            assert_eq!(mkc_eval_polaris_osu(ptr::null(), 4, 1.0, 8.0, &mut pol), 0);
+            for k in [0, 1, 2, 3, 4, 5, 9, 10, 99] {
+                assert_eq!(mkc_sweep_14_rates(k, &one, 1, 8.0, &mut sw), MKC_STATUS_UNSUPPORTED);
+            }
+            for k in [6, 7, 8] {
+                for ln in [0u8, 1u8] {
+                    let chart: Vec<MkcNoteEvent> = (0..120)
+                        .map(|i| MkcNoteEvent {
+                            col: (i % k as usize) as i32,
+                            head_ms: (i as f64) * 120.0,
+                            tail_ms: (i as f64) * 120.0 + if ln != 0 && i % 2 == 0 { 80.0 } else { 0.0 },
+                            is_hold: if ln != 0 && i % 2 == 0 { 1 } else { 0 },
+                        })
+                        .collect();
+                    assert_eq!(mkc_sweep_14_rates(k, chart.as_ptr(), chart.len(), 8.0, &mut sw), MKC_STATUS_VALID);
+                    assert_eq!(sw.valid, 1);
+                }
+            }
+        }
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let weird_ms = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -500.0, -0.0, 0.0, 120.0, 2.5e8];
+        let rates = [0.0, -1.0, 1.0, 100.0, f64::NAN, f64::INFINITY];
+        let keys = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99];
+        for _ in 0..1000 {
+            let k = keys[(next_u64() as usize) % keys.len()];
+            let n = (next_u64() as usize) % 24;
+            let notes: Vec<MkcNoteEvent> = (0..n)
+                .map(|i| {
+                    let h = if next_u64() % 4 == 0 { weird_ms[(next_u64() as usize) % weird_ms.len()] } else { (i as f64) * 90.0 - 150.0 };
+                    let t = if next_u64() % 4 == 0 { weird_ms[(next_u64() as usize) % weird_ms.len()] } else { h + 60.0 };
+                    MkcNoteEvent { col: ((next_u64() % 12) as i32) - 2, head_ms: h, tail_ms: t, is_hold: (next_u64() & 1) as u8 }
+                })
+                .collect();
+            let rate = rates[(next_u64() as usize) % rates.len()];
+            let od = rates[(next_u64() as usize) % rates.len()];
+            unsafe {
+                let ptr = if notes.is_empty() { ptr::null() } else { notes.as_ptr() };
+                let r1 = mkc_sweep_14_rates(k, ptr, notes.len(), od, &mut sw);
+                assert!(matches!(r1, MKC_STATUS_UNSUPPORTED | MKC_STATUS_ERROR | MKC_STATUS_VALID));
+                let r2 = mkc_eval_proj7k_single(ptr, notes.len(), rate, &mut p7);
+                assert!(r2 == 0 || r2 == 1);
+            }
+        }
     }
 }
