@@ -18,6 +18,9 @@
 #include "Etterna/Singletons/SongManager.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 
+#include <ctime>
+#include <sys/stat.h>
+
 using std::string;
 
 const string ETT_XML = "Etterna.xml";
@@ -29,10 +32,38 @@ static Preference<bool> g_bProfileDataCompress("ProfileDataCompress", false);
 ProfileLoadResult
 XMLProfile::LoadEttFromDir(string dir)
 {
+	m_bLastLoadFailed = false;
 	profiledir = dir + PROFILEMAN->GetStatsPrefix();
 	loadingProfile->IsEtternaProfile = true;
 	const auto fn = profiledir + ETT_XML;
 	const auto fngz = profiledir + ETT_XML_GZ;
+
+	auto quarantineFailedFile =
+	  [&](const string& badPath, ProfileLoadResult res) -> ProfileLoadResult {
+		m_bLastLoadFailed = true;
+		if (PROFILEMAN != nullptr) {
+			PROFILEMAN->SetProfileLoadFailed(dir, true);
+		}
+		if (FILEMAN->IsAFile(badPath)) {
+			const auto unixTs = static_cast<long long>(std::time(nullptr));
+			const string corruptPath =
+			  badPath + ".corrupt." + std::to_string(unixTs);
+			if (FileCopy(badPath, corruptPath)) {
+				Locator::getLogger()->error(
+				  "Copied failed profile '{}' to '{}'; saving disabled for "
+				  "this profile",
+				  badPath,
+				  corruptPath);
+			} else {
+				Locator::getLogger()->error(
+				  "Failed to copy corrupt profile '{}' to '{}'; saving "
+				  "disabled for this profile",
+				  badPath,
+				  corruptPath);
+			}
+		}
+		return res;
+	};
 
 	int iError = 0;
 	uint32_t iCRC32 = 0;
@@ -40,28 +71,45 @@ XMLProfile::LoadEttFromDir(string dir)
 	std::unique_ptr<RageFileBasic> pFile;
 	string loadPath = fn;
 
-	if (FILEMAN->IsAFile(fn)) {
+	const bool hasXml = FILEMAN->IsAFile(fn);
+	const bool hasGz = FILEMAN->IsAFile(fngz);
+	bool useGz = false;
+	if (hasXml && hasGz) {
+		struct stat stXml{};
+		struct stat stGz{};
+		if (stat(FILEMAN->ResolvePath(fn).c_str(), &stXml) == 0 &&
+			stat(FILEMAN->ResolvePath(fngz).c_str(), &stGz) == 0 &&
+			stGz.st_mtime != stXml.st_mtime) {
+			useGz = stGz.st_mtime > stXml.st_mtime;
+		} else {
+			useGz = g_bProfileDataCompress;
+		}
+	} else {
+		useGz = hasGz;
+	}
+
+	if (hasXml && !useGz) {
 		pFile.reset(FILEMAN->Open(fn, RageFile::READ, iError));
 		if (pFile == nullptr) {
 			Locator::getLogger()->warn(
 			  "Error opening {}: {}", fn.c_str(), strerror(iError));
-			return ProfileLoadResult_FailedTampered;
+			return quarantineFailedFile(fn, ProfileLoadResult_FailedTampered);
 		}
-	} else if (FILEMAN->IsAFile(fngz)) {
+	} else if (hasGz) {
 		loadPath = fngz;
 		std::unique_ptr<RageFileBasic> pRawFile(
 		  FILEMAN->Open(fngz, RageFile::READ, iError));
 		if (pRawFile == nullptr) {
 			Locator::getLogger()->warn(
 			  "Error opening {}: {}", fngz.c_str(), strerror(iError));
-			return ProfileLoadResult_FailedTampered;
+			return quarantineFailedFile(fngz, ProfileLoadResult_FailedTampered);
 		}
 		string sError;
 		pFile.reset(GunzipFile(pRawFile.release(), sError, &iCRC32));
 		if (pFile == nullptr) {
 			Locator::getLogger()->warn(
 			  "Error decompressing {}: {}", fngz.c_str(), sError.c_str());
-			return ProfileLoadResult_FailedTampered;
+			return quarantineFailedFile(fngz, ProfileLoadResult_FailedTampered);
 		}
 		bCompressed = true;
 	} else {
@@ -71,23 +119,39 @@ XMLProfile::LoadEttFromDir(string dir)
 	Locator::getLogger()->info("Loading {}", loadPath.c_str());
 	XNode xml;
 	if (!XmlFileUtil::LoadFromFileShowErrors(xml, *pFile))
-		return ProfileLoadResult_FailedTampered;
+		return quarantineFailedFile(loadPath, ProfileLoadResult_FailedTampered);
 	if (bCompressed) {
 		uint32_t iActualCRC32 = 0;
 		if (!pFile->GetCRC32(&iActualCRC32) || iActualCRC32 != iCRC32) {
 			Locator::getLogger()->warn("CRC error loading {}",
 									   loadPath.c_str());
-			return ProfileLoadResult_FailedTampered;
+			return quarantineFailedFile(loadPath,
+										ProfileLoadResult_FailedTampered);
 		}
 	}
 	Locator::getLogger()->info("Done loading from file");
 
-	return LoadEttXmlFromNode(&xml);
+	const ProfileLoadResult res = LoadEttXmlFromNode(&xml);
+	if (res != ProfileLoadResult_Success) {
+		return quarantineFailedFile(loadPath, res);
+	}
+	if (PROFILEMAN != nullptr) {
+		PROFILEMAN->SetProfileLoadFailed(dir, false);
+	}
+	return res;
 }
 
 bool
 XMLProfile::SaveEttXmlToDir(string sDir, const Profile* profile) const
 {
+	if (m_bLastLoadFailed ||
+		(PROFILEMAN != nullptr && PROFILEMAN->IsProfileLoadFailed(sDir))) {
+		Locator::getLogger()->error(
+		  "Refusing to overwrite profile XML in '{}' because its last load "
+		  "failed",
+		  sDir.c_str());
+		return false;
+	}
 	Locator::getLogger()->info("Saving Etterna Profile to: {}", sDir.c_str());
 	const std::unique_ptr<XNode> xml(SaveEttXmlCreateNode(profile));
 	const auto pDir = sDir + PROFILEMAN->GetStatsPrefix();
@@ -95,10 +159,9 @@ XMLProfile::SaveEttXmlToDir(string sDir, const Profile* profile) const
 	const auto fngz = pDir + ETT_XML_GZ;
 	const bool bCompress = g_bProfileDataCompress;
 	const auto& target = bCompress ? fngz : fn;
-	const auto& stale = bCompress ? fn : fngz;
 	{
 		RageFile f;
-		if (!f.Open(target, RageFile::WRITE)) {
+		if (!f.Open(target, RageFile::WRITE | RageFile::SLOW_FLUSH)) {
 			LuaHelpers::ReportScriptErrorFmt("Couldn't open %s for writing: %s",
 											 target.c_str(),
 											 f.GetError().c_str());
@@ -118,11 +181,17 @@ XMLProfile::SaveEttXmlToDir(string sDir, const Profile* profile) const
 				return false;
 		}
 
+		if (f.Flush() == -1) {
+			LuaHelpers::ReportScriptErrorFmt(
+			  "Couldn't flush %s: %s", target.c_str(), f.GetError().c_str());
+			return false;
+		}
 		f.Close();
 	}
 
-	if (FILEMAN->IsAFile(stale))
-		FILEMAN->Remove(stale);
+	// Never delete Etterna.xml when ProfileDataCompress is enabled.
+	if (!bCompress && FILEMAN->IsAFile(fngz))
+		FILEMAN->Remove(fngz);
 
 	return true;
 }
@@ -371,7 +440,7 @@ XMLProfile::MoveBackupToDir(string sFromDir, string sToDir)
 void
 XMLProfile::LoadEttGeneralDataFromNode(const XNode* pNode)
 {
-    Locator::getLogger()->debug("Loading the general node.");
+	Locator::getLogger()->debug("Loading the general node.");
 	ASSERT(pNode->GetName() == "GeneralData");
 
 	string s;
