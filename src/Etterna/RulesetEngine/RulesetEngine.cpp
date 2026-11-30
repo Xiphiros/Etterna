@@ -742,13 +742,17 @@ LiveSession::ResolveHoldRelease(int32_t col,
 			tier = 5;
 		} else if (overheld) {
 			count_overhold = true;
-			const double ah = std::abs(note.head_offset_ms);
-			if (ah < cfg_.osu_overhold_200)
-				tier = 2;
-			else if (ah < cfg_.osu_overhold_100)
-				tier = 3;
-			else
+			if (dropped) {
 				tier = 4;
+			} else {
+				const double ah = std::abs(note.head_offset_ms);
+				if (ah < cfg_.osu_overhold_200)
+					tier = 2;
+				else if (ah < cfg_.osu_overhold_100)
+					tier = 3;
+				else
+					tier = 4;
+			}
 		} else if (dropped) {
 			tier = (rel_ms < -cfg_.osu_ln_50) ? 5 : 4;
 		} else {
@@ -1133,7 +1137,8 @@ LiveSession::OnInput(int32_t col,
 			} else {
 				if (tier < 5)
 					RecordOffsetStat(offset_ms);
-				cs.hold_state = HoldState::Holding;
+				cs.hold_state = (tier == 5) ? HoldState::MissedHeadRegrabbed
+											: HoldState::Holding;
 				cs.hold_note_idx = static_cast<size_t>(idx);
 			}
 		} else if (metadata_.family == Family::Wife3) {
