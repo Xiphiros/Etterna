@@ -1565,25 +1565,30 @@ GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
 	  RulesetEngine::ParseFamily(PREFSMAN->m_sActiveRulesetFamily.Get());
 	spec.family = parsed.value_or(RulesetEngine::Family::Wife3);
 	spec.judge = PREFSMAN->m_iActiveRulesetJudge.Get();
-	spec.od = std::clamp(
-	  static_cast<double>(PREFSMAN->m_fActiveRulesetOd.Get()), 0.0, 10.0);
+	const double rawOd =
+	  static_cast<double>(PREFSMAN->m_fActiveRulesetOd.Get());
+	spec.od = std::isfinite(rawOd) ? std::clamp(rawOd, 0.0, 10.0) : 8.0;
 	spec.auto_od = PREFSMAN->m_bActiveRulesetAutoOd.Get();
 
 	if (spec.family == RulesetEngine::Family::Wife3) {
 		if (auto* pScale =
 			  Preference<float>::GetPreferenceByName("TimingWindowScale")) {
 			const double cur = static_cast<double>(pScale->Get());
-			int bestJudge = 4;
-			double bestDiff = 1e9;
-			for (int j = 4; j <= 9; ++j) {
-				const double diff =
-				  std::abs(cur - RulesetEngine::Wife3TimingScale(j));
-				if (diff < bestDiff) {
-					bestDiff = diff;
-					bestJudge = j;
+			if (std::isfinite(cur)) {
+				int bestJudge = 4;
+				double bestDiff = 1e9;
+				for (int j = 4; j <= 9; ++j) {
+					const double diff =
+					  std::abs(cur - RulesetEngine::Wife3TimingScale(j));
+					if (diff < bestDiff) {
+						bestDiff = diff;
+						bestJudge = j;
+					}
 				}
+				spec.judge = bestJudge;
+			} else {
+				spec.judge = std::clamp(spec.judge, 4, 9);
 			}
-			spec.judge = bestJudge;
 		} else {
 			spec.judge = std::clamp(spec.judge, 4, 9);
 		}
@@ -1658,6 +1663,67 @@ GameState::ExtractRulesetNotes(const NoteData& nd, const TimingData* td)
 }
 
 auto
+GameState::ExtractRulesetNotesForReplay(const NoteData& nd,
+										const TimingData* td,
+										double musicRate,
+										double songOffset,
+										double globalOffset)
+  -> std::vector<RulesetEngine::ChartNote>
+{
+	std::vector<RulesetEngine::ChartNote> notes;
+	if (td == nullptr) {
+		return notes;
+	}
+	const double safeRate =
+	  (std::isfinite(musicRate) && musicRate > 0.0) ? musicRate : 1.0;
+	const double safeSongOff =
+	  std::isfinite(songOffset)
+		? songOffset
+		: static_cast<double>(td->m_fBeat0OffsetInSeconds);
+	const double safeGlobalOff =
+	  std::isfinite(globalOffset) ? globalOffset : 0.0;
+	const double deltaOffset =
+	  (static_cast<double>(td->m_fBeat0OffsetInSeconds) - safeSongOff) -
+	  safeRate * safeGlobalOff;
+
+	const int tracks = nd.GetNumTracks();
+	for (int t = 0; t < tracks; ++t) {
+		for (auto it = nd.begin(t); it != nd.end(t); ++it) {
+			const int row = it->first;
+			const TapNote& tn = it->second;
+			if (!td->IsJudgableAtRow(row)) {
+				continue;
+			}
+			const double headSec =
+			  static_cast<double>(td->GetTimeFromRowFastNoOffset(row)) +
+			  deltaOffset;
+			if (tn.type == TapNoteType_Mine) {
+				notes.push_back(
+				  RulesetEngine::ChartNote{ t, headSec, headSec, false, true });
+			} else if (tn.type == TapNoteType_HoldHead) {
+				const double tailSec =
+				  (tn.iDuration > 0)
+					? static_cast<double>(
+						td->GetTimeFromRowFastNoOffset(row + tn.iDuration)) +
+						deltaOffset
+					: headSec;
+				notes.push_back(
+				  RulesetEngine::ChartNote{ t,
+											headSec,
+											std::max(tailSec, headSec),
+											tailSec > headSec,
+											false });
+			} else if (tn.type == TapNoteType_Tap ||
+					   tn.type == TapNoteType_Lift) {
+				notes.push_back(RulesetEngine::ChartNote{
+				  t, headSec, headSec, false, false });
+			}
+		}
+	}
+	return notes;
+}
+
+auto
 GameState::ParseRulesetSpecFromLua(lua_State* L,
 								   int idx,
 								   const RulesetEngine::RulesetSpec& defaults)
@@ -1682,8 +1748,12 @@ GameState::ParseRulesetSpecFromLua(lua_State* L,
 
 	lua_getfield(L, idx, "judge");
 	if (lua_isnumber(L, -1)) {
-		spec.judge = static_cast<int>(lua_tointeger(L, -1));
-		hasJudge = true;
+		const double rawJudge = lua_tonumber(L, -1);
+		if (std::isfinite(rawJudge)) {
+			spec.judge = static_cast<int>(
+			  std::clamp(std::trunc(rawJudge), -1000.0, 1000.0));
+			hasJudge = true;
+		}
 	}
 	lua_pop(L, 1);
 
@@ -1694,7 +1764,10 @@ GameState::ParseRulesetSpecFromLua(lua_State* L,
 
 	lua_getfield(L, idx, "od");
 	if (lua_isnumber(L, -1)) {
-		spec.od = lua_tonumber(L, -1);
+		const double rawOd = lua_tonumber(L, -1);
+		if (std::isfinite(rawOd)) {
+			spec.od = std::clamp(rawOd, 0.0, 10.0);
+		}
 	}
 	lua_pop(L, 1);
 
