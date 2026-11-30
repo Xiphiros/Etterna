@@ -54,6 +54,9 @@ struct MkcDanResult
 
 extern "C" {
 int32_t
+mkc_calc_version();
+
+int32_t
 mkc_sweep_14_rates(int32_t key_count,
 				   const MkcNoteEvent* notes_ptr,
 				   size_t notes_len,
@@ -97,6 +100,12 @@ UnpackDanHalf(const MkcDanHalf& raw)
 } // namespace
 
 namespace MultiKeyCalc {
+
+int32_t
+GetCalcVersion()
+{
+	return mkc_calc_version();
+}
 
 double
 NormalizeOd(double od)
@@ -250,22 +259,28 @@ SweepMultiKey14Rates(int32_t key_count,
 {
 	Sweep14Result result;
 	if (key_count < 4 || key_count > 10) {
+		result.status = CalcStatus::Unsupported;
 		return result;
 	}
 	const auto sanitized = SanitizeNotes(key_count, notes);
 	if (sanitized.empty() || ExceedsMaxChartTime(sanitized)) {
+		result.status = CalcStatus::Unsupported;
 		return result;
 	}
 	const auto ffi_notes = ToFfiNotes(sanitized);
 	MkcSweep14Result raw{};
-	if (mkc_sweep_14_rates(key_count,
-						   ffi_notes.data(),
-						   ffi_notes.size(),
-						   NormalizeOd(od),
-						   &raw) == 0) {
+	const int32_t rc = mkc_sweep_14_rates(
+	  key_count, ffi_notes.data(), ffi_notes.size(), NormalizeOd(od), &raw);
+	if (rc < 0) {
+		result.status = CalcStatus::Unsupported;
 		return result;
 	}
-	result.valid = raw.valid != 0;
+	if (rc == 0 || raw.valid == 0) {
+		result.status = CalcStatus::Error;
+		return result;
+	}
+	result.valid = true;
+	result.status = CalcStatus::Valid;
 	result.ln_ratio = raw.ln_ratio;
 	for (int i = 0; i < kRateCount; ++i) {
 		result.rates[static_cast<size_t>(i)].overall = raw.rates[i].overall;
@@ -284,26 +299,35 @@ EstimateDan(int32_t key_count,
 			double od)
 {
 	DanEstimate result;
-	if (key_count < 4 || key_count > 10) {
+	if (key_count != 4 && key_count != 6 && key_count != 7 && key_count != 10) {
+		result.status = CalcStatus::Unsupported;
 		return result;
 	}
 	const auto sanitized = SanitizeNotes(key_count, notes);
 	if (sanitized.size() < 2 || ExceedsMaxChartTime(sanitized)) {
+		result.status = CalcStatus::Unsupported;
 		return result;
 	}
 	const double eff_rate =
 	  (std::isfinite(rate) && rate > 0.0) ? std::clamp(rate, 0.05, 10.0) : 1.0;
 	const auto ffi_notes = ToFfiNotes(sanitized);
 	MkcDanResult raw{};
-	if (mkc_estimate_dan(key_count,
-						 ffi_notes.data(),
-						 ffi_notes.size(),
-						 eff_rate,
-						 NormalizeOd(od),
-						 &raw) == 0) {
+	const int32_t rc = mkc_estimate_dan(key_count,
+										ffi_notes.data(),
+										ffi_notes.size(),
+										eff_rate,
+										NormalizeOd(od),
+										&raw);
+	if (rc < 0) {
+		result.status = CalcStatus::Unsupported;
 		return result;
 	}
-	result.valid = raw.valid != 0;
+	if (rc == 0 || raw.valid == 0) {
+		result.status = CalcStatus::Error;
+		return result;
+	}
+	result.valid = true;
+	result.status = CalcStatus::Valid;
 	result.category = ReadFixedString(raw.category, sizeof(raw.category));
 	result.ln_ratio = raw.ln_ratio;
 	result.show_ln = raw.show_ln != 0;
