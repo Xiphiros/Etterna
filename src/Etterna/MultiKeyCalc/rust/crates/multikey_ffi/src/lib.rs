@@ -8,7 +8,7 @@ use std::slice;
 use dan_core::ManiaNote;
 use leoblack_parser::OsuFileParser;
 use leoblack_rework::{calculate_sunny, calculate_sunny_window, OdFlag, TypeBreakdown};
-use ln_skill::{prism_ln_skill, LnMap, LnSkillOptions};
+use ln_skill::{ln_skill_display_values, prism_ln_skill, LnMap, LnSkillOptions};
 use prism::{analyze_prism, is_prism_key_count, PrismOptions};
 
 use crate::dan_format::{format_from_band_label, format_from_dan_calc, FormattedDan};
@@ -145,12 +145,62 @@ fn classify_category(ln_ratio: f64, tb: Option<TypeBreakdown>) -> &'static str {
     if ln_ratio >= 0.9 { "LN" } else { "Mix" }
 }
 
+const MAX_CHART_TIME_MS: f64 = 2.0e8;
+
 fn format_ms(v: f64) -> String {
-    if v.fract() == 0.0 {
+    if v.is_finite() && v.abs() < 1.0e15 && v.fract() == 0.0 {
         format!("{}", v as i64)
-    } else {
+    } else if v.is_finite() {
         format!("{v:.3}")
+    } else {
+        "0".to_string()
     }
+}
+
+fn sanitize_ffi_notes(key_count: i32, notes: &[MkcNoteEvent]) -> Option<Vec<MkcNoteEvent>> {
+    if !(1..=32).contains(&key_count) || notes.is_empty() {
+        return None;
+    }
+    let mut filtered = Vec::with_capacity(notes.len());
+    let mut min_head = 0.0f64;
+    for &n in notes {
+        if n.col < 0 || n.col >= key_count || !n.head_ms.is_finite() {
+            continue;
+        }
+        let is_hold = n.is_hold != 0 && n.tail_ms.is_finite() && n.tail_ms > n.head_ms;
+        if n.head_ms < min_head {
+            min_head = n.head_ms;
+        }
+        filtered.push(MkcNoteEvent {
+            col: n.col,
+            head_ms: n.head_ms,
+            tail_ms: if is_hold { n.tail_ms } else { n.head_ms },
+            is_hold: if is_hold { 1 } else { 0 },
+        });
+    }
+    if filtered.is_empty() {
+        return None;
+    }
+    let shift = if min_head < 0.0 { -min_head } else { 0.0 };
+    for n in &mut filtered {
+        n.head_ms += shift;
+        if !n.head_ms.is_finite() || n.head_ms > MAX_CHART_TIME_MS {
+            return None;
+        }
+        if n.is_hold != 0 {
+            n.tail_ms += shift;
+            if !n.tail_ms.is_finite() || n.tail_ms > MAX_CHART_TIME_MS {
+                return None;
+            }
+            if n.tail_ms <= n.head_ms {
+                n.is_hold = 0;
+                n.tail_ms = n.head_ms;
+            }
+        } else {
+            n.tail_ms = n.head_ms;
+        }
+    }
+    Some(filtered)
 }
 
 pub fn notes_to_osu_text(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> String {
@@ -194,20 +244,37 @@ fn finite_or_zero(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
 }
 
+fn empty_sweep_result() -> MkcSweep14Result {
+    MkcSweep14Result {
+        valid: 0,
+        ln_ratio: 0.0,
+        rates: [MkcRateRow::default(); 14],
+    }
+}
+
+fn empty_dan_result() -> MkcDanResult {
+    MkcDanResult {
+        valid: 0,
+        show_ln: 0,
+        category: [0; 8],
+        ln_ratio: 0.0,
+        sunny_sr: 0.0,
+        ln_sr: 0.0,
+        regular_dan: empty_dan_half(),
+        ln_dan: empty_dan_half(),
+    }
+}
+
 fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcSweep14Result {
     let od = normalize_od(od);
-    let mut out = MkcSweep14Result {
-        valid: 0,
-        ln_ratio: notes_ln_ratio(notes),
-        rates: [MkcRateRow::default(); 14],
-    };
-    if notes.is_empty() {
+    let mut out = empty_sweep_result();
+    let Some(clean) = sanitize_ffi_notes(key_count, notes) else {
         return out;
-    }
+    };
+    out.ln_ratio = notes_ln_ratio(&clean);
     if key_count == 7 {
-        let p7_notes: Vec<(usize, f64, Option<f64>)> = notes
+        let p7_notes: Vec<(usize, f64, Option<f64>)> = clean
             .iter()
-            .filter(|n| n.col >= 0 && n.col < 7)
             .map(|n| {
                 let tail = if n.is_hold != 0 && n.tail_ms > n.head_ms { Some(n.tail_ms) } else { None };
                 (n.col as usize, n.head_ms, tail)
@@ -217,45 +284,45 @@ fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcS
             for (i, prof) in sweep.iter().enumerate() {
                 let mut axes = [0.0f32; 8];
                 for k in 0..8 {
-                    axes[k] = prof.skill_stars[k] as f32;
+                    axes[k] = finite_or_zero(prof.skill_stars[k]) as f32;
                 }
-                out.rates[i] = MkcRateRow { overall: prof.total_stars as f32, axes };
+                out.rates[i] = MkcRateRow { overall: finite_or_zero(prof.total_stars) as f32, axes };
             }
             out.valid = 1;
         }
         return out;
     }
     if is_prism_key_count(key_count) {
-        let mania_notes: Vec<ManiaNote> = notes
+        let mania_notes: Vec<ManiaNote> = clean
             .iter()
-            .filter(|n| n.col >= 0 && n.col < key_count)
             .map(|n| {
                 let hold = n.is_hold != 0 && n.tail_ms > n.head_ms;
                 ManiaNote { column: n.col, time: n.head_ms, end_time: if hold { n.tail_ms } else { n.head_ms }, is_hold: hold }
             })
             .collect();
-        if mania_notes.is_empty() {
-            return out;
-        }
         let ln_map = LnMap { notes: &mania_notes, key_count, od };
         let mut any_valid = false;
         for idx in 0..14 {
             let rate = (7 + idx) as f64 / 10.0;
             let opts = PrismOptions { rate: Some(rate), od: Some(od), goal: None, overall_only: false };
             if let Some(pr) = analyze_prism(&mania_notes, key_count, od, &opts) {
-                let ln_val = prism_ln_skill(&ln_map, &LnSkillOptions { rate: Some(rate), od: Some(od), ..Default::default() })
-                    .and_then(|r| r.rating)
-                    .unwrap_or(0.0);
-                let g = |name: &str| pr.value(name).unwrap_or(0.0) as f32;
+                let base_vals: Vec<(String, f64)> = pr.values.iter().map(|&(k, v)| (k.to_string(), v)).collect();
+                let disp_vals = match prism_ln_skill(&ln_map, &LnSkillOptions { rate: Some(rate), od: Some(od), ..Default::default() }) {
+                    Some(sk) => ln_skill_display_values(&sk, &base_vals),
+                    None => base_vals,
+                };
+                let g = |name: &str| -> f32 {
+                    disp_vals.iter().find(|(k, _)| k == name).map_or(0.0, |&(_, v)| finite_or_zero(v) as f32)
+                };
                 out.rates[idx] = MkcRateRow {
-                    overall: pr.overall() as f32,
+                    overall: finite_or_zero(pr.overall()) as f32,
                     axes: [
                         g("Jumpstream"), // Chordstream
                         g("Handstream"), // Bracket
                         g("JackSpeed"),  // Jack
                         g("Technical"),  // Tech
                         g("Speed"),      // Delay / Speed
-                        ln_val as f32,   // LN
+                        g("LN"),         // LN
                         g("Stream"),     // Stream
                         g("Chordjack"),  // Chordjack
                     ],
@@ -271,22 +338,21 @@ fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcS
 }
 
 fn estimate_dan_inner(key_count: i32, notes: &[MkcNoteEvent], rate: f64, od: f64) -> MkcDanResult {
-    let mut out = MkcDanResult {
-        valid: 0,
-        show_ln: 0,
-        category: copy_cstr("RC"),
-        ln_ratio: notes_ln_ratio(notes),
-        sunny_sr: 0.0,
-        ln_sr: 0.0,
-        regular_dan: empty_dan_half(),
-        ln_dan: empty_dan_half(),
-    };
-    if !(4..=10).contains(&key_count) || notes.len() < 2 {
+    let mut out = empty_dan_result();
+    out.category = copy_cstr("RC");
+    if !(4..=10).contains(&key_count) {
         return out;
     }
-    let eff_rate = if rate.is_finite() && rate > 0.0 { rate } else { 1.0 };
+    let Some(clean) = sanitize_ffi_notes(key_count, notes) else {
+        return out;
+    };
+    out.ln_ratio = notes_ln_ratio(&clean);
+    if clean.len() < 2 {
+        return out;
+    }
+    let eff_rate = if rate.is_finite() && rate > 0.0 { rate.clamp(0.05, 10.0) } else { 1.0 };
     let od = normalize_od(od);
-    let osu_text = notes_to_osu_text(key_count, notes, od);
+    let osu_text = notes_to_osu_text(key_count, &clean, od);
     let parsed = OsuFileParser::parse(&osu_text);
     if key_count == 7 {
         if let Some(pol) = polaris::estimate_polaris_7k(&osu_text, &parsed, eff_rate, OdFlag::Value(od), false) {
@@ -349,9 +415,9 @@ fn estimate_dan_non_7k(
         }
     }
     if let (Some(s), Some(tables)) = (sunny, leoblack_estimators::intervals::dan_index(key_count as f64)) {
-        if let Some(&(_, _, label)) = tables.rc_default.iter().find(|&&(lo, hi, _)| s.star >= lo && s.star <= hi) {
-            out.regular_dan = pack_dan_half(&format_from_band_label(key_count, false, label, 0.0));
-            out.valid = 1;
+        if let Some((label, level)) = polaris::eval_interval_table(tables.rc_default, s.star) {
+            out.regular_dan = pack_dan_half(&format_from_band_label(key_count, false, &label, level));
+            out.valid = if out.regular_dan.has_value != 0 { 1 } else { 0 };
         }
     }
     out
@@ -365,7 +431,11 @@ pub unsafe extern "C" fn mkc_sweep_14_rates(
     od: f64,
     out: *mut MkcSweep14Result,
 ) -> i32 {
-    if out.is_null() || (notes_len > 0 && notes_ptr.is_null()) {
+    if out.is_null() {
+        return 0;
+    }
+    *out = empty_sweep_result();
+    if notes_len > 0 && notes_ptr.is_null() {
         return 0;
     }
     let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
@@ -388,7 +458,11 @@ pub unsafe extern "C" fn mkc_estimate_dan(
     od: f64,
     out: *mut MkcDanResult,
 ) -> i32 {
-    if out.is_null() || (notes_len > 0 && notes_ptr.is_null()) {
+    if out.is_null() {
+        return 0;
+    }
+    *out = empty_dan_result();
+    if notes_len > 0 && notes_ptr.is_null() {
         return 0;
     }
     let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
@@ -409,14 +483,25 @@ pub unsafe extern "C" fn mkc_eval_proj7k_single(
     rate: f64,
     out: *mut MkcProj7kSingle,
 ) -> i32 {
-    if out.is_null() || (notes_len > 0 && notes_ptr.is_null()) || !(rate > 0.0) {
+    if out.is_null() {
+        return 0;
+    }
+    *out = MkcProj7kSingle {
+        valid: 0,
+        thumb_right: 0,
+        total_d: 0.0,
+        total_stars: 0.0,
+        level: 0.0,
+        skill_stars: [0.0; 8],
+    };
+    if (notes_len > 0 && notes_ptr.is_null()) || !rate.is_finite() || !(0.05..=10.0).contains(&rate) {
         return 0;
     }
     let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
     let res = catch_unwind(AssertUnwindSafe(|| {
-        let scaled: Vec<(usize, f64, Option<f64>)> = notes
+        let clean = sanitize_ffi_notes(7, notes)?;
+        let scaled: Vec<(usize, f64, Option<f64>)> = clean
             .iter()
-            .filter(|n| n.col >= 0 && n.col < 7)
             .map(|n| {
                 let tail = if n.is_hold != 0 && n.tail_ms > n.head_ms {
                     Some(n.tail_ms / rate / 1000.0)
@@ -429,13 +514,17 @@ pub unsafe extern "C" fn mkc_eval_proj7k_single(
         proj7k::evaluate_notes(&scaled)
     }));
     if let Ok(Some(p)) = res {
+        let mut skill_stars = [0.0f64; 8];
+        for k in 0..8 {
+            skill_stars[k] = finite_or_zero(p.skill_stars[k]);
+        }
         *out = MkcProj7kSingle {
             valid: 1,
             thumb_right: if p.thumb_right { 1 } else { 0 },
-            total_d: p.total_d,
-            total_stars: p.total_stars,
-            level: proj7k::proj7k_star_to_level(p.total_stars),
-            skill_stars: p.skill_stars,
+            total_d: finite_or_zero(p.total_d),
+            total_stars: finite_or_zero(p.total_stars),
+            level: finite_or_zero(proj7k::proj7k_star_to_level(p.total_stars)),
+            skill_stars,
         };
         1
     } else {
@@ -451,13 +540,29 @@ pub unsafe extern "C" fn mkc_eval_polaris_osu(
     od: f64,
     out: *mut MkcPolarisOsuResult,
 ) -> i32 {
-    if out.is_null() || osu_ptr.is_null() {
+    if out.is_null() {
+        return 0;
+    }
+    *out = MkcPolarisOsuResult {
+        valid: 0,
+        show_ln: 0,
+        sunny_sr: 0.0,
+        ln_sr: 0.0,
+        ln_ratio: 0.0,
+        rc_level: 0.0,
+        ln_level: 0.0,
+        rc_in_range: 0,
+        ln_in_range: 0,
+        est_diff: [0; 96],
+    };
+    if osu_ptr.is_null() {
         return 0;
     }
     let bytes = slice::from_raw_parts(osu_ptr, osu_len);
     let Ok(osu_text) = std::str::from_utf8(bytes) else {
         return 0;
     };
+    let eff_rate = if rate.is_finite() && rate > 0.0 { rate.clamp(0.05, 10.0) } else { 1.0 };
     let res = catch_unwind(AssertUnwindSafe(|| {
         let parsed = OsuFileParser::parse(osu_text);
         let od_flag = if od.is_finite() && od >= 0.0 {
@@ -465,7 +570,7 @@ pub unsafe extern "C" fn mkc_eval_polaris_osu(
         } else {
             OdFlag::Chart
         };
-        polaris::estimate_polaris_7k(osu_text, &parsed, rate, od_flag, false)
+        polaris::estimate_polaris_7k(osu_text, &parsed, eff_rate, od_flag, false)
     }));
     if let Ok(Some(pol)) = res {
         *out = MkcPolarisOsuResult {
