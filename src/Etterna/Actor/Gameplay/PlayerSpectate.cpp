@@ -108,6 +108,7 @@ PlayerSpectate::UpdateLoadedReplay(int startRow)
 	if (replay != nullptr) {
 		SetPlaybackEvents(replay->GeneratePlaybackEvents(startRow));
 		SetDroppedHolds(replay->GenerateDroppedHoldColumnsToRowsMap(startRow));
+		InitLiveRulesetSession(startRow, false);
 	}
 }
 
@@ -303,6 +304,8 @@ PlayerSpectate::Update(float fDeltaTime)
 	// Check for completely judged rows.
 	UpdateJudgedRows(fDeltaTime);
 	UpdateTapNotesMissedOlderThan(GetMaxStepDistanceSeconds());
+	AdvanceLiveRuleset(
+	  static_cast<double>(GAMESTATE->m_Position.m_fMusicSeconds));
 }
 
 void
@@ -700,6 +703,9 @@ PlayerSpectate::Step(int col,
 	const auto fPositionSeconds = forcedSongPositionSeconds != 0.F
 									? forcedSongPositionSeconds
 									: m_Timing->GetTimeFromRowFast(steppedRow);
+	if (!bHeld && col != -1) {
+		StepLiveRuleset(col, static_cast<double>(fPositionSeconds), !bRelease);
+	}
 	const auto fSongBeat =
 	  forcedSongPositionSeconds != 0.F
 		? m_Timing->GetBeatFromElapsedTime(forcedSongPositionSeconds)
