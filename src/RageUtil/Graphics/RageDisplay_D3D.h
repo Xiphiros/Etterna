@@ -75,6 +75,8 @@ class RageDisplay_D3D : public RageDisplay
 
 	void SetSphereEnvironmentMapping(TextureUnit tu, bool b) override;
 	void SetCelShaded(int stage) override;
+	void PushClipRect(float fX, float fY, float fWidth, float fHeight) override;
+	void PopClipRect() override;
 
 	auto IsD3DInternal() -> bool override;
 	[[nodiscard]] auto SupportsFullscreenBorderlessWindow() const
