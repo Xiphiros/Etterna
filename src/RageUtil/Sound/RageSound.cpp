@@ -669,6 +669,9 @@ RageSound::GetPositionSeconds(bool* bApproximate, RageTimer* pTimestamp)
 	if (bApproximate != nullptr)
 		*bApproximate = false;
 
+	if (m_pSource == nullptr || samplerate() <= 0)
+		return 0.0F;
+
 	/* If we're not playing, just report the static position. */
 	if (!IsPlaying())
 		return m_iStoppedSourceFrame / static_cast<float>(samplerate());
@@ -1022,6 +1025,27 @@ class LunaRageSound : public Luna<RageSound>
 		return 1;
 	}
 
+	DEFINE_METHOD(IsPlaying, IsPlaying())
+	DEFINE_METHOD(GetLengthSeconds, GetLengthSeconds())
+
+	static int GetPositionSeconds(T* p, lua_State* L)
+	{
+		lua_pushnumber(L, p->GetPositionSeconds());
+		return 1;
+	}
+
+	static int Stop(T* p, lua_State* L)
+	{
+		p->Stop();
+		COMMON_RETURN_SELF;
+	}
+
+	static int Pause(T* p, lua_State* L)
+	{
+		p->Pause(BArg(1));
+		COMMON_RETURN_SELF;
+	}
+
 	/*
 	static int SetStopMode( T* p, lua_State *L )
 	{
@@ -1034,6 +1058,12 @@ class LunaRageSound : public Luna<RageSound>
 	{
 		ADD_METHOD(GetSampleRate);
 		ADD_METHOD(SetPlayBackCallback);
+		ADD_METHOD(ClearPlayBackCallback);
+		ADD_METHOD(IsPlaying);
+		ADD_METHOD(GetLengthSeconds);
+		ADD_METHOD(GetPositionSeconds);
+		ADD_METHOD(Stop);
+		ADD_METHOD(Pause);
 		ADD_METHOD(get_length);
 		ADD_METHOD(pitch);
 		ADD_METHOD(speed);
