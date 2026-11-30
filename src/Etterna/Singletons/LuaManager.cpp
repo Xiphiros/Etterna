@@ -1533,6 +1533,8 @@ GetFuncArg(int n, lua_State* L)
 
 LuaFunction(ProductFamily, (std::string)Core::AppInfo::APP_TITLE);
 LuaFunction(ProductVersion, (std::string)Core::AppInfo::APP_VERSION);
+LuaFunction(ForkVersion, (std::string)Core::AppInfo::FORK_VERSION);
+LuaFunction(ForkBaseVersion, (std::string)Core::AppInfo::FORK_BASE_VERSION);
 LuaFunction(ProductID, (std::string)Core::AppInfo::APP_TITLE);
 
 LuaFunction(scale, SCALE(FArg(1), FArg(2), FArg(3), FArg(4), FArg(5)));
