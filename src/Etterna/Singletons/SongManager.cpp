@@ -30,6 +30,7 @@
 #include "Etterna/MinaCalc/MinaCalc.h"
 #include "Etterna/FileTypes/XmlFileUtil.h"
 #include "DownloadManager.h"
+#include "ScoreManager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -614,7 +615,31 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 	std::unordered_map<std::string, StepsMultiKeyCache> cachedRows;
 	SONGINDEX->LoadAllMultiKeyRatings(cachedRows);
 
-	std::unordered_map<std::string, std::vector<Steps*>> missingByKey;
+	auto sameStoredOd = [](float a, float b) -> bool {
+		if (a < 0.0f && b < 0.0f) {
+			return true;
+		}
+		if (a < 0.0f || b < 0.0f) {
+			return false;
+		}
+		return std::llround(static_cast<double>(a) * 100.0) ==
+			   std::llround(static_cast<double>(b) * 100.0);
+	};
+	auto stepsOdMatchesCached = [](float stepsOd, float cachedOd) -> bool {
+		if (stepsOd < 0.0f) {
+			return true;
+		}
+		return cachedOd >= 0.0f &&
+			   std::llround(static_cast<double>(stepsOd) * 100.0) ==
+				 std::llround(static_cast<double>(cachedOd) * 100.0);
+	};
+
+	struct MissingGroup
+	{
+		std::string chartKey;
+		std::vector<Steps*> stepsList;
+	};
+	std::unordered_map<std::string, MissingGroup> missingByWorkKey;
 	std::unordered_map<std::string, StepsMultiKeyCache> pendingSaveByKey;
 	size_t attachedCount = 0;
 
@@ -630,40 +655,58 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 			if (ck.empty()) {
 				continue;
 			}
+			auto it = cachedRows.find(ck);
 			if (steps->HasMultiKeyCache()) {
-				if (cachedRows.find(ck) == cachedRows.end()) {
-					pendingSaveByKey.emplace(ck, steps->GetMultiKeyCache());
+				const auto& cur = steps->GetMultiKeyCache();
+				if (it == cachedRows.end() ||
+					!sameStoredOd(cur.osuOd, it->second.osuOd)) {
+					pendingSaveByKey.insert_or_assign(ck, cur);
 				}
 				continue;
 			}
-			auto it = cachedRows.find(ck);
-			if (it != cachedRows.end()) {
+			if (it != cachedRows.end() &&
+				stepsOdMatchesCached(steps->GetOsuOD(), it->second.osuOd)) {
 				steps->SetMultiKeyCache(it->second);
 				if (steps->GetOsuOD() < 0.0f && it->second.osuOd >= 0.0f) {
 					steps->SetOsuOD(it->second.osuOd);
 				}
 				++attachedCount;
 			} else {
-				missingByKey[ck].push_back(steps);
+				// Pre-populate .osu OD on the main thread before grouping and
+				// parallel worker dispatch so workers never touch FILEMAN here.
+				steps->EnsureOsuODFromFile();
+				const int odBucket =
+				  steps->GetOsuOD() >= 0.0f
+					? static_cast<int>(std::llround(
+						static_cast<double>(steps->GetOsuOD()) * 100.0))
+					: -1;
+				const std::string workKey = ck + "#" + std::to_string(odBucket);
+				auto& grp = missingByWorkKey[workKey];
+				if (grp.chartKey.empty()) {
+					grp.chartKey = ck;
+				}
+				grp.stepsList.push_back(steps);
 			}
 		}
 	}
 
 	size_t computedCount = 0;
-	if (!missingByKey.empty()) {
+	if (!missingByWorkKey.empty()) {
 		struct BackfillChartItem
 		{
+			std::string workKey;
 			std::string chartKey;
 			Steps* primary = nullptr;
 			std::vector<Steps*> allSteps;
 		};
 		std::unordered_map<Song*, std::vector<BackfillChartItem>> bySong;
-		for (auto& [ck, list] : missingByKey) {
-			if (list.empty()) {
+		for (auto& [wk, grp] : missingByWorkKey) {
+			if (grp.stepsList.empty()) {
 				continue;
 			}
-			bySong[list.front()->m_pSong].push_back(
-			  BackfillChartItem{ ck, list.front(), std::move(list) });
+			auto* first = grp.stepsList.front();
+			bySong[first->m_pSong].push_back(BackfillChartItem{
+			  wk, grp.chartKey, first, std::move(grp.stepsList) });
 		}
 		std::vector<std::vector<BackfillChartItem>> songBatches;
 		songBatches.reserve(bySong.size());
@@ -671,7 +714,7 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 			songBatches.push_back(std::move(items));
 		}
 
-		const size_t totalMissing = missingByKey.size();
+		const size_t totalMissing = missingByWorkKey.size();
 		if (ld != nullptr) {
 			ld->SetProgress(0);
 			ld->SetIndeterminate(false);
@@ -681,8 +724,14 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 		const int onePercent =
 		  std::max(static_cast<int>(totalMissing / 100), 1);
 
+		struct ComputedRow
+		{
+			std::string workKey;
+			std::string chartKey;
+			StepsMultiKeyCache cache;
+		};
 		std::mutex resultsMutex;
-		std::vector<std::pair<std::string, StepsMultiKeyCache>> computedRows;
+		std::vector<ComputedRow> computedRows;
 		computedRows.reserve(totalMissing);
 
 		auto worker =
@@ -694,10 +743,11 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 			  int lastReported = 0;
 			  for (auto it = workload.first; it != workload.second; ++it) {
 				  for (auto& item : *it) {
-					  if (item.primary->ComputeMultiKeyCache()) {
+					  if (item.primary->ComputeMultiKeyCache(false)) {
 						  const auto& cache = item.primary->GetMultiKeyCache();
 						  std::lock_guard<std::mutex> lk(resultsMutex);
-						  computedRows.emplace_back(item.chartKey, cache);
+						  computedRows.push_back(
+							ComputedRow{ item.workKey, item.chartKey, cache });
 					  }
 					  ++done;
 					  if (done % onePercent == 0) {
@@ -722,15 +772,15 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 
 		std::unordered_map<std::string, StepsMultiKeyCache> computedMap;
 		computedMap.reserve(computedRows.size());
-		for (const auto& [ck, mk] : computedRows) {
-			computedMap.emplace(ck, mk);
-			pendingSaveByKey.emplace(ck, mk);
+		for (const auto& row : computedRows) {
+			computedMap.emplace(row.workKey, row.cache);
+			pendingSaveByKey.insert_or_assign(row.chartKey, row.cache);
 		}
 		computedCount = computedMap.size();
 
 		for (const auto& batch : songBatches) {
 			for (const auto& item : batch) {
-				auto it = computedMap.find(item.chartKey);
+				auto it = computedMap.find(item.workKey);
 				if (it == computedMap.end()) {
 					continue;
 				}
@@ -1473,6 +1523,10 @@ SongManager::SyncProfileAfterSongChange(bool applyFlags)
 		SetFavoritedStatus(prof->FavoritedCharts);
 		SetPermaMirroredStatus(prof->PermaMirrorCharts);
 		SetHasGoal(prof->goalmap);
+		if (SCOREMAN != nullptr) {
+			SCOREMAN->RefreshMultiKeySSRs(prof->m_sProfileID);
+			SCOREMAN->SetAllTopScores(prof->m_sProfileID);
+		}
 	}
 }
 
