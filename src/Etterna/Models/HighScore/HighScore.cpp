@@ -35,6 +35,7 @@ struct HighScoreImpl
 
 	std::string ScoreKey;
 	int SSRCalcVersion;
+	int MultiKeyCalcVersion = 0;
 	Grade grade;
 	unsigned int iScore;
 	float fPercentDP;
@@ -64,6 +65,7 @@ struct HighScoreImpl
 	int iHoldNoteScores[NUM_HoldNoteScore]{};
 	int hnsnorm[NUM_HoldNoteScore]{};
 	float fSkillsetSSRs[NUM_Skillset]{};
+	float fMultiKeySSRs[NUM_Skillset]{};
 	std::string ValidationKeys[NUM_ValidationKey];
 	RadarValues radarValues;
 	float fLifeRemainingSeconds;
@@ -77,6 +79,7 @@ struct HighScoreImpl
 	void LoadFromEttNode(const XNode* pNode);
 	[[nodiscard]] auto GetWifeGrade() const -> Grade;
 	void ResetSkillsets();
+	void ResetMultiKeySkillsets();
 
 	bool is39import = false;
 	int WifeVersion = 0;
@@ -111,12 +114,20 @@ HighScoreImpl::ResetSkillsets()
 	fSkillsetSSRs[ss] = 0.F;
 }
 
+void
+HighScoreImpl::ResetMultiKeySkillsets()
+{
+	FOREACH_ENUM(Skillset, ss)
+	fMultiKeySSRs[ss] = 0.F;
+}
+
 HighScoreImpl::HighScoreImpl()
 {
 	sName = "";
 	ChartKey = "";
 	ScoreKey = "";
 	SSRCalcVersion = 0;
+	MultiKeyCalcVersion = 0;
 	grade = Grade_Invalid;
 	iScore = 0;
 	fPercentDP = 0.F;
@@ -137,6 +148,7 @@ HighScoreImpl::HighScoreImpl()
 	ZERO(iTapNoteScores);
 	ZERO(iHoldNoteScores);
 	ZERO(fSkillsetSSRs);
+	ZERO(fMultiKeySSRs);
 	radarValues.MakeUnknown();
 	fLifeRemainingSeconds = 0;
 	std::string ValidationKey;
@@ -223,6 +235,18 @@ HighScoreImpl::CreateEttNode() const -> XNode*
 		  SkillsetToString(ss), FloatToString(fSkillsetSSRs[ss]).substr(0, 5));
 	}
 
+	if (MultiKeyCalcVersion > 0) {
+		pNode->AppendChild("MultiKeyCalcVersion", MultiKeyCalcVersion);
+		if (fWifeScore > 0.F && fMultiKeySSRs[Skill_Overall] > 0.F &&
+			grade != Grade_Failed) {
+			auto* pMultiKeySSRs = pNode->AppendChild("MultiKeySSRs");
+			FOREACH_ENUM(Skillset, ss)
+			pMultiKeySSRs->AppendChild(
+			  SkillsetToString(ss),
+			  FloatToString(fMultiKeySSRs[ss]).substr(0, 5));
+		}
+	}
+
 	auto* pValidationKeys = pNode->AppendChild("ValidationKeys");
 	pValidationKeys->AppendChild(ValidationKeyToString(ValidationKey_Brittle),
 								 ValidationKeys[ValidationKey_Brittle]);
@@ -298,11 +322,10 @@ HighScoreImpl::LoadFromEttNode(const XNode* pNode)
 			// chart wasnt loaded
 			played_seconds = survSeconds;
 		}
-		// the end result if SurviveSeconds is not present and the chart is not loaded
-		// is simply that played_seconds is 0. there is no recovery.
+		// the end result if SurviveSeconds is not present and the chart is not
+		// loaded is simply that played_seconds is 0. there is no recovery.
 		// (setting it to 0 grants potential to fix it later)
 	}
-
 
 	pNode->GetChildValue("MaxCombo", iMaxCombo);
 	if (pNode->GetChildValue("Modifiers", s)) {
@@ -348,6 +371,18 @@ HighScoreImpl::LoadFromEttNode(const XNode* pNode)
 		}
 	}
 
+	MultiKeyCalcVersion = 0;
+	ZERO(fMultiKeySSRs);
+	pNode->GetChildValue("MultiKeyCalcVersion", MultiKeyCalcVersion);
+	if (fWifeScore > 0.F) {
+		const auto* pMultiKeySSRs = pNode->GetChild("MultiKeySSRs");
+		if (pMultiKeySSRs != nullptr) {
+			FOREACH_ENUM(Skillset, ss)
+			pMultiKeySSRs->GetChildValue(SkillsetToString(ss),
+										 fMultiKeySSRs[ss]);
+		}
+	}
+
 	if (fWifeScore > 0.F) {
 		const auto* pValidationKeys = pNode->GetChild("ValidationKeys");
 		if (pValidationKeys != nullptr) {
@@ -375,7 +410,8 @@ HighScoreImpl::LoadFromEttNode(const XNode* pNode)
 }
 
 auto
-HighScore::DebugString() const -> std::string {
+HighScore::DebugString() const -> std::string
+{
 	return fmt::format(
 	  "HighScore (ck {}, sk {}, rate {}, overall {}, ssrnorm {}, ccon "
 	  "{}, grade {}, date {})",
@@ -444,12 +480,22 @@ HighScore::HighScore()
 }
 
 HighScore::HSImplUniquePtr::~HSImplUniquePtr() = default;
-HighScore::HSImplUniquePtr::HSImplUniquePtr(std::unique_ptr<HighScoreImpl> ptr) :p(std::move(ptr)) {}
-HighScore::HSImplUniquePtr::HSImplUniquePtr(): p(std::make_unique<HighScoreImpl>()) { }
-HighScore::HSImplUniquePtr::HSImplUniquePtr(const HSImplUniquePtr& rhs) {
+HighScore::HSImplUniquePtr::HSImplUniquePtr(std::unique_ptr<HighScoreImpl> ptr)
+  : p(std::move(ptr))
+{
+}
+HighScore::HSImplUniquePtr::HSImplUniquePtr()
+  : p(std::make_unique<HighScoreImpl>())
+{
+}
+HighScore::HSImplUniquePtr::HSImplUniquePtr(const HSImplUniquePtr& rhs)
+{
 	p = rhs.p ? std::make_unique<HighScoreImpl>(*rhs.p) : nullptr;
 }
-auto HighScore::HSImplUniquePtr::operator=(const HSImplUniquePtr& rhs) -> HSImplUniquePtr& {
+auto
+HighScore::HSImplUniquePtr::operator=(const HSImplUniquePtr& rhs)
+  -> HSImplUniquePtr&
+{
 	p = rhs.p ? std::make_unique<HighScoreImpl>(*rhs.p) : nullptr;
 	return *this;
 }
@@ -497,6 +543,11 @@ auto
 HighScore::GetSSRCalcVersion() const -> int
 {
 	return m_Impl->SSRCalcVersion;
+}
+auto
+HighScore::GetMultiKeyCalcVersion() const -> int
+{
+	return m_Impl->MultiKeyCalcVersion;
 }
 auto
 HighScore::GetGrade() const -> Grade
@@ -600,15 +651,13 @@ HighScore::GetCopyOfTapNoteTypeVector() -> std::vector<TapNoteType>
 	return replay->GetCopyOfTapNoteTypeVector();
 }
 auto
-HighScore::GetCopyOfHoldReplayDataVector()
-  -> std::vector<HoldReplayResult>
+HighScore::GetCopyOfHoldReplayDataVector() -> std::vector<HoldReplayResult>
 {
 	CheckReplayIsInit();
 	return replay->GetCopyOfHoldReplayDataVector();
 }
 auto
-HighScore::GetCopyOfMineReplayDataVector()
--> std::vector<MineReplayResult>
+HighScore::GetCopyOfMineReplayDataVector() -> std::vector<MineReplayResult>
 {
 	CheckReplayIsInit();
 	return replay->GetCopyOfMineReplayDataVector();
@@ -656,15 +705,13 @@ HighScore::GetTapNoteTypeVector() -> const std::vector<TapNoteType>&
 	return replay->GetTapNoteTypeVector();
 }
 auto
-HighScore::GetHoldReplayDataVector()
-  -> const std::vector<HoldReplayResult>&
+HighScore::GetHoldReplayDataVector() -> const std::vector<HoldReplayResult>&
 {
 	CheckReplayIsInit();
 	return replay->GetHoldReplayDataVector();
 }
 auto
-HighScore::GetMineReplayDataVector()
--> const std::vector<MineReplayResult>&
+HighScore::GetMineReplayDataVector() -> const std::vector<MineReplayResult>&
 {
 	CheckReplayIsInit();
 	return replay->GetMineReplayDataVector();
@@ -736,6 +783,18 @@ HighScore::GetSkillsetSSR(Skillset ss) const -> float
 	return m_Impl->fSkillsetSSRs[ss];
 }
 auto
+HighScore::GetMultiKeySkillsetSSR(Skillset ss) const -> float
+{
+	return m_Impl->fMultiKeySSRs[ss];
+}
+auto
+HighScore::HasMultiKeySSRs() const -> bool
+{
+	return m_Impl->MultiKeyCalcVersion > 0 &&
+		   m_Impl->fMultiKeySSRs[Skill_Overall] > 0.F &&
+		   m_Impl->grade != Grade_Failed;
+}
+auto
 HighScore::GetWifeVersion() const -> int
 {
 	return m_Impl->WifeVersion;
@@ -788,6 +847,11 @@ void
 HighScore::SetSSRCalcVersion(int cv)
 {
 	m_Impl->SSRCalcVersion = cv;
+}
+void
+HighScore::SetMultiKeyCalcVersion(int cv)
+{
+	m_Impl->MultiKeyCalcVersion = cv;
 }
 void
 HighScore::SetGrade(Grade g)
@@ -881,7 +945,7 @@ HighScore::SetInputDataVector(const std::vector<InputDataEvent>& v)
 	replay->SetInputDataVector(v);
 }
 void
-HighScore::SetMissDataVector(const std::vector <MissReplayResult>& v)
+HighScore::SetMissDataVector(const std::vector<MissReplayResult>& v)
 {
 	CheckReplayIsInit();
 	replay->SetMissReplayDataVector(v);
@@ -979,6 +1043,11 @@ HighScore::SetSkillsetSSR(Skillset ss, float ssr)
 	m_Impl->fSkillsetSSRs[ss] = ssr;
 }
 void
+HighScore::SetMultiKeySkillsetSSR(Skillset ss, float ssr)
+{
+	m_Impl->fMultiKeySSRs[ss] = ssr;
+}
+void
 HighScore::SetValidationKey(ValidationKey vk, std::string k)
 {
 	m_Impl->ValidationKeys[vk] = std::move(k);
@@ -1027,6 +1096,12 @@ void
 HighScore::ResetSkillsets()
 {
 	m_Impl->ResetSkillsets();
+}
+
+void
+HighScore::ResetMultiKeySkillsets()
+{
+	m_Impl->ResetMultiKeySkillsets();
 }
 
 /* We normally don't give direct access to the members.  We need this one
@@ -1104,7 +1179,7 @@ HighScore::GenerateValidationKeys()
 {
 	norms = static_cast<int>(std::lround(GetSSRNormPercent() * 1000000.F));
 	musics = static_cast<int>(std::lround(GetMusicRate() * 100.F));
-	judges = static_cast<int>(std::lround(GetJudgeScale() * 100.F));;
+	judges = static_cast<int>(std::lround(GetJudgeScale() * 100.F));
 
 	auto hash_hex_str = GenerateBrittleValidationKey();
 	SetValidationKey(ValidationKey_Brittle, hash_hex_str);
@@ -1150,7 +1225,8 @@ HighScore::operator!=(const HighScore& other) const -> bool
 	return !operator==(other);
 }
 
-auto HighScore::operator=(const HighScore &) -> HighScore& = default;
+auto
+HighScore::operator=(const HighScore&) -> HighScore& = default;
 
 auto
 HighScore::CreateEttNode() const -> XNode*
@@ -1256,7 +1332,7 @@ auto
 HighScore::RescoreToWife3(float pmax) -> bool
 {
 	// HAHAHA WE NEED TO LOAD THE REPLAY DATA EVEN IF WE KNOW WE HAVE IT
-	CheckReplayIsInit(); 
+	CheckReplayIsInit();
 	if (!replay->GeneratePrimitiveVectors()) {
 		return false;
 	}
@@ -1297,11 +1373,13 @@ HighScore::RescoreToWife3(float pmax) -> bool
 		}
 	}
 
-	const auto holdpoints = static_cast<float>(m_Impl->iHoldNoteScores[HNS_LetGo] +
-							 m_Impl->iHoldNoteScores[HNS_Missed]) *
-							wife3_hold_drop_weight;
+	const auto holdpoints =
+	  static_cast<float>(m_Impl->iHoldNoteScores[HNS_LetGo] +
+						 m_Impl->iHoldNoteScores[HNS_Missed]) *
+	  wife3_hold_drop_weight;
 	const auto minepoints =
-	  static_cast<float>(m_Impl->iTapNoteScores[TNS_HitMine]) * wife3_mine_hit_weight;
+	  static_cast<float>(m_Impl->iTapNoteScores[TNS_HitMine]) *
+	  wife3_mine_hit_weight;
 
 	p4 += holdpoints + minepoints;
 	pj += holdpoints + minepoints;
@@ -1370,7 +1448,7 @@ HighScore::RescoreToDPJudge(int x) -> float
 
 	auto m = static_cast<float>(vOffsetVector.size() * 2);
 	m += static_cast<float>(m_Impl->radarValues[RadarCategory_Holds] +
-		  m_Impl->radarValues[RadarCategory_Rolls]) *
+							m_Impl->radarValues[RadarCategory_Rolls]) *
 		 6;
 	return static_cast<float>(p) / m;
 }
@@ -1445,8 +1523,7 @@ HighScore::NormalizeJudgments() -> bool
 				}
 			}
 		}
-	}
-	else {
+	} else {
 		// or just blindly convert, nobody cares too much about old replays...
 		for (auto& n : vOffsetVector) {
 			const auto x = std::abs(n * 1000.F);
@@ -1470,7 +1547,8 @@ HighScore::NormalizeJudgments() -> bool
 
 	// extreme edge cases: misses dont show up in replays (not confirmed)
 	// so if this happens, add them in
-	if (m_Impl->iTapNoteScoresNormalized[TNS_Miss] < m_Impl->iTapNoteScores[TNS_Miss]) {
+	if (m_Impl->iTapNoteScoresNormalized[TNS_Miss] <
+		m_Impl->iTapNoteScores[TNS_Miss]) {
 		Locator::getLogger()->warn("While converting score key {} a Miss "
 								   "mismatch was found - Norm {} - Count {}",
 								   GetScoreKey(),
@@ -1509,12 +1587,18 @@ HighScore::ConvertDpToWife() -> float
 	const auto ts = 1.F;
 	auto estpoints = 0.F;
 	auto maxpoints = 0.F;
-	estpoints += static_cast<float>(m_Impl->iTapNoteScores[TNS_W1]) * wife3(.01125F, ts);
-	estpoints += static_cast<float>(m_Impl->iTapNoteScores[TNS_W2]) * wife3(.03375F, ts);
-	estpoints += static_cast<float>(m_Impl->iTapNoteScores[TNS_W3]) * wife3(.0675F, ts);
-	estpoints += static_cast<float>(m_Impl->iTapNoteScores[TNS_W4]) * wife3(.1125F, ts);
-	estpoints += static_cast<float>(m_Impl->iTapNoteScores[TNS_W5]) * wife3(.1575F, ts);
-	estpoints += static_cast<float>(m_Impl->iTapNoteScores[TNS_Miss]) * wife3_miss_weight;
+	estpoints +=
+	  static_cast<float>(m_Impl->iTapNoteScores[TNS_W1]) * wife3(.01125F, ts);
+	estpoints +=
+	  static_cast<float>(m_Impl->iTapNoteScores[TNS_W2]) * wife3(.03375F, ts);
+	estpoints +=
+	  static_cast<float>(m_Impl->iTapNoteScores[TNS_W3]) * wife3(.0675F, ts);
+	estpoints +=
+	  static_cast<float>(m_Impl->iTapNoteScores[TNS_W4]) * wife3(.1125F, ts);
+	estpoints +=
+	  static_cast<float>(m_Impl->iTapNoteScores[TNS_W5]) * wife3(.1575F, ts);
+	estpoints +=
+	  static_cast<float>(m_Impl->iTapNoteScores[TNS_Miss]) * wife3_miss_weight;
 
 	FOREACH_ENUM(TapNoteScore, tns)
 	maxpoints += static_cast<float>(2 * m_Impl->iTapNoteScores[tns]);
@@ -1636,10 +1720,29 @@ class LunaHighScore : public Luna<HighScore>
 	}
 	static auto GetSkillsetSSR(T* p, lua_State* L) -> int
 	{
+		const auto ss = Enum::Check<Skillset>(L, 1);
+		lua_pushnumber(L,
+					   p->HasMultiKeySSRs() ? p->GetMultiKeySkillsetSSR(ss)
+											: p->GetSkillsetSSR(ss));
+		return 1;
+	}
+	static auto GetMultiKeySkillsetSSR(T* p, lua_State* L) -> int
+	{
+		lua_pushnumber(L,
+					   p->GetMultiKeySkillsetSSR(Enum::Check<Skillset>(L, 1)));
+		return 1;
+	}
+	static auto GetStockSkillsetSSR(T* p, lua_State* L) -> int
+	{
 		lua_pushnumber(L, p->GetSkillsetSSR(Enum::Check<Skillset>(L, 1)));
 		return 1;
 	}
-	static auto ToggleEtternaValidation(T* p, lua_State * /*L*/) -> int
+	static auto HasMultiKeySSRs(T* p, lua_State* L) -> int
+	{
+		lua_pushboolean(L, static_cast<int>(p->HasMultiKeySSRs()));
+		return 1;
+	}
+	static auto ToggleEtternaValidation(T* p, lua_State* /*L*/) -> int
 	{
 		p->SetEtternaValid(!p->GetEtternaValid());
 		return 0;
@@ -1715,6 +1818,9 @@ class LunaHighScore : public Luna<HighScore>
 		ADD_METHOD(GetWifePoints);
 		ADD_METHOD(RescoreJudges);
 		ADD_METHOD(GetSkillsetSSR);
+		ADD_METHOD(GetMultiKeySkillsetSSR);
+		ADD_METHOD(GetStockSkillsetSSR);
+		ADD_METHOD(HasMultiKeySSRs);
 		ADD_METHOD(GetMusicRate);
 		ADD_METHOD(GetJudgeScale);
 		ADD_METHOD(GetChordCohesion);
