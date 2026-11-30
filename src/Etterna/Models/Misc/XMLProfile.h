@@ -17,9 +17,11 @@ class XMLProfile
 	auto SaveEttXmlToDir(std::string sDir, const Profile* profile) const
 	  -> bool;
 	void SetLoadingProfile(Profile* p) { loadingProfile = p; }
+	auto LastLoadFailed() const -> bool { return m_bLastLoadFailed; }
 
   private:
 	Profile* loadingProfile{};
+	bool m_bLastLoadFailed{ false };
 
 	auto LoadEttXmlFromNode(const XNode* pNode) -> ProfileLoadResult;
 
