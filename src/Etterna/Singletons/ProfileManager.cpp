@@ -115,7 +115,8 @@ ProfileManager::FixedProfiles() const
 ProfileLoadResult
 ProfileManager::LoadProfile(PlayerNumber pn, const std::string& sProfileDir)
 {
-	Locator::getLogger()->debug("LoadingProfile P{}, {}", pn + 1, sProfileDir.c_str());
+	Locator::getLogger()->debug(
+	  "LoadingProfile P{}, {}", pn + 1, sProfileDir.c_str());
 
 	ASSERT(!sProfileDir.empty());
 	ASSERT(sProfileDir.back() == '/');
@@ -127,6 +128,7 @@ ProfileManager::LoadProfile(PlayerNumber pn, const std::string& sProfileDir)
 	// Try to load the original, non-backup data.
 	ProfileLoadResult lr =
 	  GetProfile(pn)->LoadAllFromDir(m_sProfileDir, nullptr);
+	const ProfileLoadResult primaryLr = lr;
 
 	std::string sBackupDir = m_sProfileDir + LAST_GOOD_SUBDIR;
 
@@ -149,14 +151,26 @@ ProfileManager::LoadProfile(PlayerNumber pn, const std::string& sProfileDir)
 		 * was failed_tampered, then the error should be failed_tampered and not
 		 * failed_no_profile. */
 		if (lr == ProfileLoadResult_FailedNoProfile) {
-			Locator::getLogger()->warn("Profile was corrupt and LastGood for {} doesn't exist; "
-					   "error is ProfileLoadResult_FailedTampered",
-					   sProfileDir.c_str());
+			Locator::getLogger()->warn(
+			  "Profile was corrupt and LastGood for {} doesn't exist; "
+			  "error is ProfileLoadResult_FailedTampered",
+			  sProfileDir.c_str());
 			lr = ProfileLoadResult_FailedTampered;
 		}
 	}
 
-	Locator::getLogger()->info("Done loading profile - result {}", static_cast<int>(lr));
+	if (primaryLr == ProfileLoadResult_Success) {
+		SetProfileLoadFailed(sProfileDir, false);
+	} else {
+		const std::string statsDir = sProfileDir + m_stats_prefix;
+		if (FILEMAN->IsAFile(statsDir + "Etterna.xml") ||
+			FILEMAN->IsAFile(statsDir + "Etterna.xml.gz")) {
+			SetProfileLoadFailed(sProfileDir, true);
+		}
+	}
+
+	Locator::getLogger()->info("Done loading profile - result {}",
+							   static_cast<int>(lr));
 
 	return lr;
 }
@@ -198,6 +212,13 @@ ProfileManager::SaveProfile(PlayerNumber pn) const
 	if (m_sProfileDir.empty())
 		return false;
 
+	if (IsProfileLoadFailed(m_sProfileDir)) {
+		Locator::getLogger()->error(
+		  "Refusing to save profile '{}' because its last load failed",
+		  m_sProfileDir);
+		return false;
+	}
+
 	/*
 	 * If the profile we're writing was loaded from the primary (non-backup)
 	 * data, then we've validated it and know it's good.  Before writing our
@@ -222,6 +243,12 @@ ProfileManager::SaveLocalProfile(const std::string& sProfileID)
 	const Profile* pProfile = GetLocalProfile(sProfileID);
 	ASSERT(pProfile != NULL);
 	std::string sDir = LocalProfileIDToDir(sProfileID);
+	if (IsProfileLoadFailed(sDir)) {
+		Locator::getLogger()->error(
+		  "Refusing to save local profile '{}' because its last load failed",
+		  sDir);
+		return false;
+	}
 	bool b = pProfile->SaveAllToDir(sDir);
 	return b;
 }
@@ -260,6 +287,7 @@ void
 ProfileManager::UnloadAllLocalProfiles()
 {
 	g_vLocalProfile.clear();
+	m_setLoadFailedProfileDirs.clear();
 }
 
 void
@@ -283,7 +311,21 @@ ProfileManager::RefreshLocalProfilesFromDisk(LoadingWindow* ld)
 	}
 
 	for (auto& p : g_vLocalProfile) {
-		p.profile.LoadAllFromDir(p.sDir, ld);
+		const ProfileLoadResult lr = p.profile.LoadAllFromDir(p.sDir, ld);
+		const std::string statsDir = p.sDir + m_stats_prefix;
+		const bool hasProfileFile =
+		  FILEMAN->IsAFile(statsDir + "Etterna.xml") ||
+		  FILEMAN->IsAFile(statsDir + "Etterna.xml.gz");
+		if (lr != ProfileLoadResult_Success && hasProfileFile) {
+			SetProfileLoadFailed(p.sDir, true);
+			Locator::getLogger()->error(
+			  "Profile '{}' failed to load (result {}); saving is disabled to "
+			  "protect the existing file on disk",
+			  p.sDir,
+			  static_cast<int>(lr));
+		} else if (lr == ProfileLoadResult_Success) {
+			SetProfileLoadFailed(p.sDir, false);
+		}
 	}
 }
 
@@ -401,22 +443,52 @@ ProfileManager::RenameLocalProfile(const std::string& sProfileID,
 
 	Profile* pProfile = ProfileManager::GetLocalProfile(sProfileID);
 	ASSERT(pProfile != NULL);
+	std::string sProfileDir = LocalProfileIDToDir(sProfileID);
+	if (IsProfileLoadFailed(sProfileDir)) {
+		Locator::getLogger()->error(
+		  "Refusing to save renamed local profile '{}' because its last load "
+		  "failed",
+		  sProfileDir);
+		return false;
+	}
 	pProfile->m_sDisplayName = sNewName;
 
-	std::string sProfileDir = LocalProfileIDToDir(sProfileID);
 	return pProfile->SaveAllToDir(sProfileDir);
 }
 
 bool
 ProfileManager::LastLoadWasTamperedOrCorrupt(PlayerNumber pn) const
 {
-	return !m_sProfileDir.empty() && m_bLastLoadWasTamperedOrCorrupt;
+	return !m_sProfileDir.empty() && (m_bLastLoadWasTamperedOrCorrupt ||
+									  IsProfileLoadFailed(m_sProfileDir));
 }
 
 bool
 ProfileManager::LastLoadWasFromLastGood(PlayerNumber pn) const
 {
 	return !m_sProfileDir.empty() && m_bLastLoadWasFromLastGood;
+}
+
+void
+ProfileManager::SetProfileLoadFailed(const std::string& sProfileDir,
+									 bool bFailed)
+{
+	if (sProfileDir.empty()) {
+		return;
+	}
+	if (bFailed) {
+		m_setLoadFailedProfileDirs.insert(sProfileDir);
+	} else {
+		m_setLoadFailedProfileDirs.erase(sProfileDir);
+	}
+}
+
+bool
+ProfileManager::IsProfileLoadFailed(const std::string& sProfileDir) const
+{
+	return !sProfileDir.empty() &&
+		   m_setLoadFailedProfileDirs.find(sProfileDir) !=
+			 m_setLoadFailedProfileDirs.end();
 }
 
 const std::string&
@@ -503,7 +575,8 @@ ProfileManager::AddStepTotals(PlayerNumber pn,
 }
 
 void
-ProfileManager::GetLocalProfileIDs(std::vector<std::string>& vsProfileIDsOut) const
+ProfileManager::GetLocalProfileIDs(
+  std::vector<std::string>& vsProfileIDsOut) const
 {
 	vsProfileIDsOut.clear();
 	for (auto& i : g_vLocalProfile) {
@@ -716,7 +789,7 @@ class LunaProfileManager : public Luna<ProfileManager>
 			pProfile->PushSelf(L);
 		else
 			lua_pushnil(L);
-		
+
 		return 1;
 	}
 	static int SetProfileIDToUse(T* p, lua_State* L)
