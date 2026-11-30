@@ -8,6 +8,8 @@
 #include "Etterna/Models/Misc/Profile.h"
 #include "arch/LoadingWindow/LoadingWindow.h"
 
+#include <set>
+
 class Song;
 class Steps;
 class Style;
@@ -95,6 +97,8 @@ class ProfileManager
 	auto GetPlayerName(PlayerNumber pn) const -> std::string;
 	auto LastLoadWasTamperedOrCorrupt(PlayerNumber pn) const -> bool;
 	auto LastLoadWasFromLastGood(PlayerNumber pn) const -> bool;
+	void SetProfileLoadFailed(const std::string& sProfileDir, bool bFailed);
+	auto IsProfileLoadFailed(const std::string& sProfileDir) const -> bool;
 
 	void IncrementStepsPlayCount(const Song* pSong,
 								 const Steps* pSteps,
@@ -125,6 +129,7 @@ class ProfileManager
 	mutable bool m_bNeedToBackUpLastLoad; // if true, back up
 										  // profile on next save
 	bool m_bNewProfile;
+	std::set<std::string> m_setLoadFailedProfileDirs;
 };
 
 extern ProfileManager*
