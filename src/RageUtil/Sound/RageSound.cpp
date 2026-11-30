@@ -140,7 +140,7 @@ RageSound::DeleteSelfWhenFinishedPlaying()
 {
 	m_Mutex.Lock();
 
-	if (!m_bPlaying) {
+	if (!m_bPlaying.load(std::memory_order_acquire)) {
 		m_Mutex.Unlock();
 		delete this;
 		return;
@@ -479,7 +479,9 @@ RageSound::StartPlaying(float fGiven, bool forcedTime)
 	ASSERT(!m_Mutex.IsLockedByThisThread());
 
 	SOUNDMAN->StartMixing(this);
-	Pause(m_bPaused);
+	if (!Pause(m_bPaused) && m_bPlaying.load(std::memory_order_acquire)) {
+		SoundIsFinishedPlaying();
+	}
 
 	//	LOG->Trace("StartPlaying %p finished (%s)", this,
 	// this->GetLoadedFilePath().c_str());
@@ -497,9 +499,7 @@ RageSound::SetPositionSeconds(float fGiven)
 		m_bPlaying = false;
 		// SetPositionFrames(lround(fGiven * samplerate()));
 
-		// and funnily enough in conjunction with the above hack if we dont put
-		// this into a while loop the song sync breaks in those situations
-		while (!m_bPlaying)
+		for (int iAttempt = 0; iAttempt < 2 && !m_bPlaying; ++iAttempt)
 			StartPlaying(fGiven, true);
 	}
 }
@@ -512,6 +512,9 @@ RageSound::StopPlaying()
 
 	/* Tell the sound driver to stop mixing this sound. */
 	SOUNDMAN->StopMixing(this);
+	if (m_bPlaying.load(std::memory_order_acquire)) {
+		SoundIsFinishedPlaying();
+	}
 }
 
 /* This is called by sound drivers when we're done playing. */
