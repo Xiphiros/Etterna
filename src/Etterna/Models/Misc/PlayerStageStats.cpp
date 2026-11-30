@@ -911,18 +911,47 @@ PlayerStageStats::EvaluateRuleset(const RulesetEngine::RulesetSpec& spec) const
 				style->GetTransformedNoteDataForStyle(PLAYER_1, nd, ndo);
 				nd = ndo;
 				PlayerOptions po;
+				int seed = 0;
 				if (!m_HighScore.GetModifiers().empty()) {
 					po.Init();
 					po.SetForReplay(true);
 					po.FromString(m_HighScore.GetModifiers());
+					seed = m_HighScore.GetStageSeed();
 				} else if (GAMESTATE != nullptr &&
 						   GAMESTATE->m_pPlayerState != nullptr) {
 					po = GAMESTATE->m_pPlayerState->m_PlayerOptions.GetStage();
+					seed = GAMESTATE->m_iStageSeed;
+				}
+				const int savedSeed =
+				  GAMESTATE != nullptr ? GAMESTATE->m_iStageSeed : 0;
+				if (seed == 0) {
+					po.m_bTurns[PlayerOptions::TURN_SHUFFLE] = false;
+					po.m_bTurns[PlayerOptions::TURN_SOFT_SHUFFLE] = false;
+					po.m_bTurns[PlayerOptions::TURN_SUPER_SHUFFLE] = false;
+					po.m_bTurns[PlayerOptions::TURN_HRAN_SHUFFLE] = false;
+				} else if (GAMESTATE != nullptr) {
+					GAMESTATE->m_iStageSeed = seed;
 				}
 				NoteDataUtil::TransformNoteData(
 				  nd, *td, po, style->m_StepsType);
+				if (GAMESTATE != nullptr) {
+					GAMESTATE->m_iStageSeed = savedSeed;
+				}
 			}
-			const auto notes = GameState::ExtractRulesetNotes(nd, td);
+			const double songOffset =
+			  !m_HighScore.GetScoreKey().empty()
+				? static_cast<double>(m_HighScore.GetSongOffset())
+				: static_cast<double>(td->m_fBeat0OffsetInSeconds);
+			const double globalOffset =
+			  (m_HighScore.replay != nullptr &&
+			   m_HighScore.replay->GetReplayType() == ReplayType_Input)
+				? static_cast<double>(m_HighScore.replay->GetGlobalOffset())
+				: (PREFSMAN != nullptr
+					 ? static_cast<double>(
+						 PREFSMAN->m_fGlobalOffsetSeconds.Get())
+					 : 0.0);
+			const auto notes = GameState::ExtractRulesetNotesForReplay(
+			  nd, td, musicRate, songOffset, globalOffset);
 			std::vector<RulesetEngine::InputSample> samples;
 			samples.reserve(InputData.size());
 			for (const auto& ev : InputData) {
