@@ -40,13 +40,16 @@ class PlayerStageStats
 	// - Mina
 	auto GetWifeGrade() -> Grade;
 	[[nodiscard]] auto CalcSSR(float ssrpercent) const -> std::vector<float>;
+	[[nodiscard]] auto CalcMultiKeySSR(float ssrpercent) const
+	  -> std::vector<float>;
 	void GenerateValidationKeys(HighScore& hs) const;
 	[[nodiscard]] auto GetPercentDancePoints() const -> float;
 	[[nodiscard]] auto GetWifeScore() const -> float;
 	[[nodiscard]] auto GetCurWifeScore() const -> float;
 	[[nodiscard]] auto GetMaxWifeScore() const -> float;
 	[[nodiscard]] auto GetTimingScale() const -> float;
-	[[nodiscard]] auto GetInputDataVector() const -> std::vector<InputDataEvent>;
+	[[nodiscard]] auto GetInputDataVector() const
+	  -> std::vector<InputDataEvent>;
 	[[nodiscard]] auto GetMissDataVector() const
 	  -> std::vector<MissReplayResult>;
 	[[nodiscard]] auto GetOffsetVector() const -> std::vector<float>;
