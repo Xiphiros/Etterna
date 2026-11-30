@@ -211,18 +211,20 @@ ScreenSelectMusic::BeginScreen()
 	}
 
 	if (GAMESTATE->GetCurrentStyle(PLAYER_INVALID) == nullptr) {
-		Locator::getLogger()->warn("The Style has not been set.  A theme must set the Style "
-				   "before loading ScreenSelectMusic.");
+		Locator::getLogger()->warn(
+		  "The Style has not been set.  A theme must set the Style "
+		  "before loading ScreenSelectMusic.");
 		// Instead of crashing, set the first compatible style.
 		std::vector<StepsType> vst;
 		GAMEMAN->GetStepsTypesForGame(GAMESTATE->m_pCurGame, vst);
 		const auto* pStyle = GAMEMAN->GetFirstCompatibleStyle(
 		  GAMESTATE->m_pCurGame, GAMESTATE->GetNumSidesJoined(), vst[0]);
 		if (pStyle == nullptr) {
-			Locator::getLogger()->warn("No compatible styles for {} with {} player{}.",
-							   GAMESTATE->m_pCurGame->m_szName,
-							   GAMESTATE->GetNumSidesJoined(),
-							   GAMESTATE->GetNumSidesJoined() == 1 ? "" : "s");
+			Locator::getLogger()->warn(
+			  "No compatible styles for {} with {} player{}.",
+			  GAMESTATE->m_pCurGame->m_szName,
+			  GAMESTATE->GetNumSidesJoined(),
+			  GAMESTATE->GetNumSidesJoined() == 1 ? "" : "s");
 			SCREENMAN->SetNewScreen("ScreenTitleMenu");
 		}
 		GAMESTATE->SetCurrentStyle(pStyle, PLAYER_INVALID);
@@ -289,8 +291,7 @@ ScreenSelectMusic::CheckBackgroundRequests(bool bForce)
 	if (delayedchartupdatewaiting) {
 		if (g_ScreenStartedLoadingAt
 			  .Ago() > // not sure if i need the "moving fast" check -mina
-			SAMPLE_MUSIC_DELAY_INIT)
-		{
+			SAMPLE_MUSIC_DELAY_INIT) {
 			MESSAGEMAN->Broadcast("DelayedChartUpdate");
 			delayedchartupdatewaiting = false;
 		}
@@ -327,7 +328,9 @@ ScreenSelectMusic::PlayLoopMusic()
 }
 
 void
-ScreenSelectMusic::PlayCurrentSongSampleMusic(bool bForcePlay, bool bForceAccurate, bool bExtended)
+ScreenSelectMusic::PlayCurrentSongSampleMusic(bool bForcePlay,
+											  bool bForceAccurate,
+											  bool bExtended)
 {
 	if (g_bSampleMusicWaiting || bForcePlay) {
 		if (g_ScreenStartedLoadingAt.Ago() < SAMPLE_MUSIC_DELAY_INIT)
@@ -351,7 +354,7 @@ ScreenSelectMusic::PlayCurrentSongSampleMusic(bool bForcePlay, bool bForceAccura
 				m_sSampleMusicToPlay = pSong->GetPreviewMusicPath();
 				m_bSampleMusicIsBGM = false;
 			}
-			
+
 			if (!m_sSampleMusicToPlay.empty() &&
 				ActorUtil::GetFileType(m_sSampleMusicToPlay) != FT_Sound) {
 				LuaHelpers::ReportScriptErrorFmt(
@@ -369,8 +372,7 @@ ScreenSelectMusic::PlayCurrentSongSampleMusic(bool bForcePlay, bool bForceAccura
 					m_fSampleStartSeconds = 5.F;
 					m_fSampleLengthSeconds = pSong->GetLastSecond() + 2.F;
 				}
-			}
-			else
+			} else
 				m_fSampleLengthSeconds = pSong->m_fMusicSampleLengthSeconds;
 		}
 
@@ -567,7 +569,8 @@ ScreenSelectMusic::Input(const InputEventPlus& input)
 		return false;
 	}
 
-	if (!IsTransitioning() && m_SelectionState != SelectionState_Finalized) {
+	if (!IsTransitioning() && m_SelectionState != SelectionState_Finalized &&
+		!SCREENMAN->IsTextInputActive()) {
 		auto bHoldingCtrl =
 		  INPUTFILTER->IsBeingPressed(
 			DeviceInput(DEVICE_KEYBOARD, KEY_LCTRL)) ||
@@ -600,8 +603,7 @@ ScreenSelectMusic::Input(const InputEventPlus& input)
 				if (CachePackForRanking(GAMESTATE->m_pCurSong->m_sGroupName))
 					return true;
 			}
-		} else if (bHoldingCtrl &&
-				   input.DeviceI.button == KEY_BACK &&
+		} else if (bHoldingCtrl && input.DeviceI.button == KEY_BACK &&
 				   input.type == IET_FIRST_PRESS && m_MusicWheel.IsSettled()) {
 			if (DeleteCurrentSong())
 				return true;
@@ -1009,7 +1011,8 @@ ScreenSelectMusic::UpdateSelectButton(PlayerNumber pn, bool bSelectIsDown)
 void
 ScreenSelectMusic::ChangeSteps(PlayerNumber pn, int dir)
 {
-	Locator::getLogger()->debug("ScreenSelectMusic::ChangeSteps( {}, {} )", static_cast<int>(pn), dir);
+	Locator::getLogger()->debug(
+	  "ScreenSelectMusic::ChangeSteps( {}, {} )", static_cast<int>(pn), dir);
 
 	ASSERT(GAMESTATE->IsHumanPlayer(pn));
 
@@ -1123,9 +1126,7 @@ ScreenSelectMusic::HandleScreenMessage(const ScreenMessage& SM)
 			// need to resume the song preview that was automatically paused
 			m_MusicWheel.ChangeMusic(0);
 		}
-	}
-	else if (SM == SM_BackFromCalcTestStuff)
-	{
+	} else if (SM == SM_BackFromCalcTestStuff) {
 		auto ans = ScreenTextEntry::s_sLastAnswer;
 		std::vector<std::string> words;
 		std::istringstream iss(ans);
@@ -1254,15 +1255,20 @@ ScreenSelectMusic::HandleScreenMessage(const ScreenMessage& SM)
 void
 ScreenSelectMusic::OnConfirmSongDeletion()
 {
-	//Temporary hacky workaround -- std::filesystem is unavailable before the macOS 10.15 sdk, and we're currently using an old sdk for backwards compatibility.
-	//Do nothing until this is properly implemented
+	// Temporary hacky workaround -- std::filesystem is unavailable before the
+	// macOS 10.15 sdk, and we're currently using an old sdk for backwards
+	// compatibility. Do nothing until this is properly implemented
 #if defined(__APPLE__)
-	#warning "ScreenSelectMusic::OnConfirmSongDeletion is unimplemented for mac target!"
-	Locator::getLogger()->warn("Deleting songs unimplemented on macOS!  (ScreenSelectMusic::OnConfirmSongDeletion)");
+#warning                                                                       \
+  "ScreenSelectMusic::OnConfirmSongDeletion is unimplemented for mac target!"
+	Locator::getLogger()->warn("Deleting songs unimplemented on macOS!  "
+							   "(ScreenSelectMusic::OnConfirmSongDeletion)");
 #else
 	auto* deletedSong = m_pSongAwaitingDeletionConfirmation;
 	if (!deletedSong) {
-		Locator::getLogger()->warn("Attempted to delete a null song (ScreenSelectMusic::OnConfirmSongDeletion)");
+		Locator::getLogger()->warn(
+		  "Attempted to delete a null song "
+		  "(ScreenSelectMusic::OnConfirmSongDeletion)");
 		return;
 	}
 
@@ -1280,9 +1286,10 @@ ScreenSelectMusic::OnConfirmSongDeletion()
 
 	// refresh the song list
 	m_MusicWheel.ReloadSongList(false, "");
-	
+
 	// delete the song directory from disk
-	Locator::getLogger()->info("Deleting song directory: {}", songDir.generic_string());
+	Locator::getLogger()->info("Deleting song directory: {}",
+							   songDir.generic_string());
 	try {
 		std::filesystem::remove_all(songDir);
 	} catch (std::filesystem::filesystem_error& e) {
@@ -1329,7 +1336,8 @@ ScreenSelectMusic::SelectCurrent(PlayerNumber pn, GameplayMode mode)
 
 	switch (m_SelectionState) {
 		case SelectionState_Finalized: {
-			Locator::getLogger()->warn("song selection made while selectionstate_finalized");
+			Locator::getLogger()->warn(
+			  "song selection made while selectionstate_finalized");
 			return false;
 		}
 		case SelectionState_SelectingSong: {
@@ -1534,11 +1542,11 @@ ScreenSelectMusic::AfterMusicChange()
 			GAMESTATE->m_sLastSongGroup = m_MusicWheel.GetSelectedSection();
 		}
 		if (b_PreviewNoteFieldIsActive)
-		// if previewnotefield we are moving out of a pack
-		// into the pack list (that's what this block of code is for
-		// handling) manually call songmans cleanup function (compresses all
-		// steps); we could optimize by only compressing the pack but this
-		// is pretty fast anyway -mina
+			// if previewnotefield we are moving out of a pack
+			// into the pack list (that's what this block of code is for
+			// handling) manually call songmans cleanup function (compresses all
+			// steps); we could optimize by only compressing the pack but this
+			// is pretty fast anyway -mina
 			SONGMAN->Cleanup();
 	} else {
 		GAMESTATE->m_pPreferredSong = pSong;
@@ -1705,7 +1713,7 @@ ScreenSelectMusic::AfterMusicChange()
 		SOUND->StopMusic();
 		// some SampleMusicPreviewModes don't want the sample music immediately.
 		if (SAMPLE_MUSIC_PREVIEW_MODE !=
-			  SampleMusicPreviewMode_StartToPreview) {
+			SampleMusicPreviewMode_StartToPreview) {
 			if (!m_sSampleMusicToPlay.empty())
 				// dont run basic preview if chart preview is running
 				// lua handles that stuff (we need to change that)
@@ -1820,8 +1828,7 @@ ScreenSelectMusic::ReloadCurrentSong()
 			// this should be the new list of steps after reload
 			for (auto* steps : to_reload->GetAllSteps()) {
 				const auto& ck = steps->GetChartKey();
-				if (goals.contains(ck) &&
-					goals.at(ck).Get().size() > 0) {
+				if (goals.contains(ck) && goals.at(ck).Get().size() > 0) {
 					steps->SetHasGoal(true);
 				} else {
 					steps->SetHasGoal(false);
@@ -2142,16 +2149,14 @@ class LunaScreenSelectMusic : public Luna<ScreenSelectMusic>
 		auto replayRng = hs->GetStageSeed();
 		auto hsMods = hs->GetModifiers();
 		REPLAYS->ResetActiveReplaySettings();
-		REPLAYS->StoreActiveReplaySettings(scoreRate,
-										   hsMods,
-										   usesMirror,
-										   replayRng);
+		REPLAYS->StoreActiveReplaySettings(
+		  scoreRate, hsMods, usesMirror, replayRng);
 		REPLAYS->StoreOldSettings(
 		  oldRate, oldMods, ft, ns, GAMESTATE->m_iStageSeed);
 
 		// lock the game into replay mode and GO
 		Locator::getLogger()->info("Viewing replay for score key {}",
-				   hs->GetScoreKey().c_str());
+								   hs->GetScoreKey().c_str());
 		GamePreferences::m_AutoPlay.Set(PC_REPLAY);
 		GAMESTATE->m_pPlayerState->m_PlayerController = PC_REPLAY;
 
@@ -2168,8 +2173,7 @@ class LunaScreenSelectMusic : public Luna<ScreenSelectMusic>
 
 		if (steps == nullptr || hs == nullptr ||
 			hs->GetChartKey() != steps->GetChartKey()) {
-			SCREENMAN->SystemMessage(
-			  "No chart or no HighScore is selected.");
+			SCREENMAN->SystemMessage("No chart or no HighScore is selected.");
 			lua_pushboolean(L, false);
 			return 1;
 		}
@@ -2251,7 +2255,7 @@ class LunaScreenSelectMusic : public Luna<ScreenSelectMusic>
 
 		// go
 		Locator::getLogger()->info("Viewing evaluation screen for score key {}",
-				   score->GetScoreKey().c_str());
+								   score->GetScoreKey().c_str());
 		p->SetNextScreenName("ScreenEvaluationNormal");
 		p->StartTransitioningScreen(SM_BeginFadingOut);
 
@@ -2351,7 +2355,7 @@ class LunaScreenSelectMusic : public Luna<ScreenSelectMusic>
 		} else {
 			lua_pushboolean(L, p->CachePackForRanking(SArg(1)));
 		}
-		
+
 		return 1;
 	}
 	static int RefreshOsuLazerLibrary(T* p, lua_State* L)
