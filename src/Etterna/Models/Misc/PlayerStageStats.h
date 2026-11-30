@@ -7,6 +7,7 @@
 #include "PlayerNumber.h"
 #include "RadarValues.h"
 #include "NoteTypes.h"
+#include "Etterna/RulesetEngine/RulesetEngine.h"
 #include <map>
 
 class Steps;
@@ -223,6 +224,8 @@ class PlayerStageStats
 
 	void UnloadReplayData(); // i don't really trust the deconstructors here,
 							 // also prefer flexibility in this -mina
+	[[nodiscard]] auto EvaluateRuleset(const RulesetEngine::RulesetSpec& spec)
+	  const -> RulesetEngine::EvaluationResult;
 	HighScore m_HighScore;
 	float m_fPlayedSeconds{};
 
