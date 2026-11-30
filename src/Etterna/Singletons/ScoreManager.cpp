@@ -17,8 +17,11 @@
 
 #include "GameManager.h"
 #include "GameState.h"
+#include "Etterna/Models/Misc/PlayerOptions.h"
 #include "Etterna/Models/Misc/TimingData.h"
+#include "Etterna/Models/NoteData/NoteDataUtil.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
+#include "Etterna/Models/StepsAndStyles/Style.h"
 #include "Etterna/MinaCalc/MinaCalcHelpers.h"
 
 using std::lock_guard;
@@ -1556,6 +1559,19 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 		musicRate = 1.0;
 	}
 
+	const bool hadLoadedReplay =
+	  (hs->replay != nullptr &&
+	   hs->replay->GetReplayType() != ReplayType_Invalid);
+	auto unloadIfNeeded = [&]() {
+		if (!hadLoadedReplay) {
+			hs->UnloadReplayData();
+		}
+	};
+
+	RulesetEngine::EvaluationResult result;
+	result.valid = false;
+	result.metadata = RulesetEngine::DescribeRuleset(spec, chartOd);
+
 	Replay* replay = hs->GetReplay();
 	if (replay != nullptr) {
 		if (replay->GetReplayType() == ReplayType_Invalid) {
@@ -1565,8 +1581,42 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 		if (!inputData.empty() && steps != nullptr) {
 			TimingData* td = steps->GetTimingData();
 			if (td != nullptr) {
-				NoteData nd = replay->GetNoteData(steps, true);
-				const auto notes = GameState::ExtractRulesetNotes(nd, td);
+				NoteData nd = steps->GetNoteData();
+				const Style* style =
+				  GAMEMAN != nullptr
+					? GAMEMAN->GetStyleForStepsType(steps->m_StepsType)
+					: nullptr;
+				if (style != nullptr) {
+					NoteData ndo;
+					style->GetTransformedNoteDataForStyle(PLAYER_1, nd, ndo);
+					nd = ndo;
+					PlayerOptions po;
+					po.Init();
+					po.SetForReplay(true);
+					po.FromString(hs->GetModifiers());
+					const int seed = hs->GetStageSeed();
+					const int savedSeed =
+					  GAMESTATE != nullptr ? GAMESTATE->m_iStageSeed : 0;
+					if (seed == 0) {
+						po.m_bTurns[PlayerOptions::TURN_SHUFFLE] = false;
+						po.m_bTurns[PlayerOptions::TURN_SOFT_SHUFFLE] = false;
+						po.m_bTurns[PlayerOptions::TURN_SUPER_SHUFFLE] = false;
+						po.m_bTurns[PlayerOptions::TURN_HRAN_SHUFFLE] = false;
+					} else if (GAMESTATE != nullptr) {
+						GAMESTATE->m_iStageSeed = seed;
+					}
+					NoteDataUtil::TransformNoteData(
+					  nd, *td, po, style->m_StepsType);
+					if (GAMESTATE != nullptr) {
+						GAMESTATE->m_iStageSeed = savedSeed;
+					}
+				}
+				const auto notes = GameState::ExtractRulesetNotesForReplay(
+				  nd,
+				  td,
+				  musicRate,
+				  static_cast<double>(replay->GetSongOffset()),
+				  static_cast<double>(replay->GetGlobalOffset()));
 				std::vector<RulesetEngine::InputSample> samples;
 				samples.reserve(inputData.size());
 				for (const auto& ev : inputData) {
@@ -1578,11 +1628,17 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 					  static_cast<double>(ev.songPositionSeconds),
 					  ev.is_press });
 				}
-				return RulesetEngine::EvaluateReplay(
+				result = RulesetEngine::EvaluateReplay(
 				  notes, samples, musicRate, chartOd, spec);
+				unloadIfNeeded();
+				return result;
 			}
 		}
 
+		if (replay->GetOffsetVector().empty()) {
+			hs->LoadReplayDataFull(FULL_REPLAY_DIR) ||
+			  hs->LoadReplayDataBasic(BASIC_REPLAY_DIR);
+		}
 		const auto& rawOffsets = replay->GetOffsetVector();
 		if (!rawOffsets.empty()) {
 			const auto& noteTypes = replay->GetTapNoteTypeVector();
@@ -1599,20 +1655,18 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 										 hs->GetHoldNoteScore(HNS_Missed);
 			const int32_t holdsHeld = hs->GetHoldNoteScore(HNS_Held);
 			const int32_t minesHit = hs->GetTapNoteScore(TNS_HitMine);
-			return RulesetEngine::EvaluateTapOffsetsFallback(offsets,
-															 holdsDropped,
-															 holdsHeld,
-															 minesHit,
-															 musicRate,
-															 chartOd,
-															 spec);
+			result = RulesetEngine::EvaluateTapOffsetsFallback(offsets,
+															   holdsDropped,
+															   holdsHeld,
+															   minesHit,
+															   musicRate,
+															   chartOd,
+															   spec);
 		}
 	}
 
-	RulesetEngine::EvaluationResult invalid;
-	invalid.valid = false;
-	invalid.metadata = RulesetEngine::DescribeRuleset(spec, chartOd);
-	return invalid;
+	unloadIfNeeded();
+	return result;
 }
 
 #include "Etterna/Models/Lua/LuaBinding.h"
