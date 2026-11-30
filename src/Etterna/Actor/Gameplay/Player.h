@@ -295,6 +295,8 @@ class Player : public ActorFrame
 	bool m_drawing_notefield_board;
 
 	void InitLiveRulesetSession(int iStartRow = 0, bool allowFileOdRead = true);
+	void StepLiveRuleset(int col, double timeSec, bool isPress);
+	void AdvanceLiveRuleset(double timeSec);
 	void BroadcastRulesetEvents(
 	  const std::vector<RulesetEngine::JudgementEvent>& events) const;
 	std::unique_ptr<RulesetEngine::LiveSession> m_pLiveRulesetSession;
