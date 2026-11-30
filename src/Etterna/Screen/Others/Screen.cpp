@@ -134,20 +134,26 @@ Screen::EndScreen()
 void
 Screen::UpdateTimedFunctions(float fDeltaTime)
 {
-	for (auto& delayedF : delayedFunctions) {
+	std::vector<std::pair<std::function<void()>, float>> pending;
+	pending.swap(delayedFunctions);
+
+	std::vector<std::pair<std::function<void()>, float>> remaining;
+	remaining.reserve(pending.size());
+
+	for (auto& delayedF : pending) {
 		delayedF.second -= fDeltaTime;
 		if (delayedF.second <= 0) {
 			delayedF.first();
+		} else {
+			remaining.push_back(std::move(delayedF));
 		}
 	}
-	// Doing this in place did weird things
-	delayedFunctions.erase(
-	  std::remove_if(delayedFunctions.begin(),
-					 delayedFunctions.end(),
-					 [](std::pair<std::function<void()>, float>& x) {
-						 return x.second <= 0;
-					 }),
-	  delayedFunctions.end());
+
+	// Preserve any delayed functions registered by callbacks above.
+	for (auto& added : delayedFunctions) {
+		remaining.push_back(std::move(added));
+	}
+	delayedFunctions.swap(remaining);
 	if (!delayedPeriodicFunctionIdsToDelete.empty()) {
 		auto* L = LUA->Get();
 		for (auto id : delayedPeriodicFunctionIdsToDelete) {
