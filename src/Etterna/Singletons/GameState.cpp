@@ -25,6 +25,7 @@
 #include "StatsManager.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Models/StepsAndStyles/Style.h"
+#include "Etterna/Models/Misc/TimingData.h"
 #include "ThemeManager.h"
 #include "SongManager.h"
 #include "Etterna/Models/Misc/Profile.h"
@@ -33,6 +34,7 @@
 #include "Core/Services/Locator.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #if !(defined(__linux__) && defined(__aarch64__)) && !defined(SUPPORT_DISCORD_SDK)
 #error Something went wrong - Discord Social SDK should be supported on "all" platforms except for Linux arm64
@@ -1552,6 +1554,245 @@ GameState::IsPracticeMode()
 	return ispractice;
 }
 
+auto
+GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
+{
+	RulesetEngine::RulesetSpec spec;
+	if (PREFSMAN == nullptr) {
+		return spec;
+	}
+	const auto parsed =
+	  RulesetEngine::ParseFamily(PREFSMAN->m_sActiveRulesetFamily.Get());
+	spec.family = parsed.value_or(RulesetEngine::Family::Wife3);
+	spec.judge = PREFSMAN->m_iActiveRulesetJudge.Get();
+	spec.od = std::clamp(
+	  static_cast<double>(PREFSMAN->m_fActiveRulesetOd.Get()), 0.0, 10.0);
+	spec.auto_od = PREFSMAN->m_bActiveRulesetAutoOd.Get();
+
+	if (spec.family == RulesetEngine::Family::Wife3) {
+		if (auto* pScale =
+			  Preference<float>::GetPreferenceByName("TimingWindowScale")) {
+			const double cur = static_cast<double>(pScale->Get());
+			int bestJudge = 4;
+			double bestDiff = 1e9;
+			for (int j = 4; j <= 9; ++j) {
+				const double diff =
+				  std::abs(cur - RulesetEngine::Wife3TimingScale(j));
+				if (diff < bestDiff) {
+					bestDiff = diff;
+					bestJudge = j;
+				}
+			}
+			spec.judge = bestJudge;
+		} else {
+			spec.judge = std::clamp(spec.judge, 4, 9);
+		}
+	}
+	return spec;
+}
+
+void
+GameState::SetActiveRulesetSpec(const RulesetEngine::RulesetSpec& rawSpec)
+{
+	const auto meta = RulesetEngine::DescribeRuleset(rawSpec);
+	if (PREFSMAN != nullptr) {
+		PREFSMAN->m_sActiveRulesetFamily.Set(meta.family_id);
+		PREFSMAN->m_iActiveRulesetJudge.Set(meta.judge);
+		PREFSMAN->m_fActiveRulesetOd.Set(static_cast<float>(meta.od));
+		PREFSMAN->m_bActiveRulesetAutoOd.Set(meta.auto_od);
+		if (meta.family == RulesetEngine::Family::Wife3) {
+			if (auto* pScale =
+				  Preference<float>::GetPreferenceByName("TimingWindowScale")) {
+				pScale->Set(static_cast<float>(
+				  RulesetEngine::Wife3TimingScale(meta.judge)));
+			}
+		}
+		PREFSMAN->SavePrefsToDisk();
+	}
+	if (MESSAGEMAN != nullptr) {
+		MESSAGEMAN->Broadcast("ActiveRulesetChanged");
+	}
+}
+
+auto
+GameState::ExtractRulesetNotes(const NoteData& nd, const TimingData* td)
+  -> std::vector<RulesetEngine::ChartNote>
+{
+	std::vector<RulesetEngine::ChartNote> notes;
+	if (td == nullptr) {
+		return notes;
+	}
+	const int tracks = nd.GetNumTracks();
+	for (int t = 0; t < tracks; ++t) {
+		for (auto it = nd.begin(t); it != nd.end(t); ++it) {
+			const int row = it->first;
+			const TapNote& tn = it->second;
+			if (!td->IsJudgableAtRow(row)) {
+				continue;
+			}
+			const double headSec =
+			  static_cast<double>(td->GetTimeFromRowFast(row));
+			if (tn.type == TapNoteType_Mine) {
+				notes.push_back(
+				  RulesetEngine::ChartNote{ t, headSec, headSec, false, true });
+			} else if (tn.type == TapNoteType_HoldHead) {
+				const double tailSec =
+				  (tn.iDuration > 0)
+					? static_cast<double>(
+						td->GetTimeFromRowFast(row + tn.iDuration))
+					: headSec;
+				notes.push_back(
+				  RulesetEngine::ChartNote{ t,
+											headSec,
+											std::max(tailSec, headSec),
+											tailSec > headSec,
+											false });
+			} else if (tn.type == TapNoteType_Tap ||
+					   tn.type == TapNoteType_Lift) {
+				notes.push_back(RulesetEngine::ChartNote{
+				  t, headSec, headSec, false, false });
+			}
+		}
+	}
+	return notes;
+}
+
+auto
+GameState::ParseRulesetSpecFromLua(lua_State* L,
+								   int idx,
+								   const RulesetEngine::RulesetSpec& defaults)
+  -> RulesetEngine::RulesetSpec
+{
+	RulesetEngine::RulesetSpec spec = defaults;
+	if (L == nullptr || idx < 1 || idx > lua_gettop(L) ||
+		!lua_istable(L, idx)) {
+		return spec;
+	}
+	bool hasJudge = false;
+	lua_getfield(L, idx, "family");
+	if (lua_isstring(L, -1)) {
+		const char* s = lua_tostring(L, -1);
+		if (s != nullptr) {
+			if (const auto fam = RulesetEngine::ParseFamily(s)) {
+				spec.family = *fam;
+			}
+		}
+	}
+	lua_pop(L, 1);
+
+	lua_getfield(L, idx, "judge");
+	if (lua_isnumber(L, -1)) {
+		spec.judge = static_cast<int>(lua_tointeger(L, -1));
+		hasJudge = true;
+	}
+	lua_pop(L, 1);
+
+	if (!hasJudge && spec.family == RulesetEngine::Family::Quaver &&
+		defaults.family != RulesetEngine::Family::Quaver) {
+		spec.judge = 3;
+	}
+
+	lua_getfield(L, idx, "od");
+	if (lua_isnumber(L, -1)) {
+		spec.od = lua_tonumber(L, -1);
+	}
+	lua_pop(L, 1);
+
+	lua_getfield(L, idx, "autoOd");
+	if (lua_isboolean(L, -1)) {
+		spec.auto_od = lua_toboolean(L, -1) != 0;
+	}
+	lua_pop(L, 1);
+
+	return spec;
+}
+
+void
+GameState::PushRulesetMetadataToLua(lua_State* L,
+									const RulesetEngine::RulesetMetadata& meta)
+{
+	lua_newtable(L);
+	lua_pushstring(L, meta.family_id.c_str());
+	lua_setfield(L, -2, "family");
+	lua_pushinteger(L, meta.judge);
+	lua_setfield(L, -2, "judge");
+	lua_pushnumber(L, meta.od);
+	lua_setfield(L, -2, "od");
+	lua_pushboolean(L, meta.auto_od ? 1 : 0);
+	lua_setfield(L, -2, "autoOd");
+	lua_pushnumber(L, meta.effective_od);
+	lua_setfield(L, -2, "effectiveOd");
+	lua_pushstring(L, meta.short_label.c_str());
+	lua_setfield(L, -2, "shortLabel");
+	lua_pushstring(L, meta.full_label.c_str());
+	lua_setfield(L, -2, "fullLabel");
+
+	lua_createtable(L, 6, 0);
+	for (int i = 0; i < 6; ++i) {
+		lua_pushstring(L, meta.tier_labels[static_cast<size_t>(i)].c_str());
+		lua_rawseti(L, -2, i + 1);
+	}
+	lua_setfield(L, -2, "tierLabels");
+}
+
+void
+GameState::PushEvaluationResultToLua(lua_State* L,
+									 const RulesetEngine::EvaluationResult& res)
+{
+	lua_newtable(L);
+	lua_pushboolean(L, res.valid ? 1 : 0);
+	lua_setfield(L, -2, "valid");
+	lua_pushstring(L, res.source.c_str());
+	lua_setfield(L, -2, "source");
+	lua_pushboolean(L, res.has_timed_ln ? 1 : 0);
+	lua_setfield(L, -2, "hasTimedLn");
+	lua_pushstring(L, res.metadata.family_id.c_str());
+	lua_setfield(L, -2, "family");
+	lua_pushnumber(L, res.metadata.effective_od);
+	lua_setfield(L, -2, "effectiveOd");
+	lua_pushinteger(L, res.metadata.judge);
+	lua_setfield(L, -2, "judge");
+	lua_pushstring(L, res.metadata.short_label.c_str());
+	lua_setfield(L, -2, "shortLabel");
+	lua_pushstring(L, res.metadata.full_label.c_str());
+	lua_setfield(L, -2, "fullLabel");
+	lua_pushnumber(L, res.accuracy);
+	lua_setfield(L, -2, "accuracy");
+	lua_pushstring(L, res.grade.c_str());
+	lua_setfield(L, -2, "grade");
+
+	lua_createtable(L, 6, 0);
+	for (int i = 0; i < 6; ++i) {
+		lua_pushstring(
+		  L, res.metadata.tier_labels[static_cast<size_t>(i)].c_str());
+		lua_rawseti(L, -2, i + 1);
+	}
+	lua_setfield(L, -2, "tierLabels");
+
+	lua_createtable(L, 6, 0);
+	for (int i = 0; i < 6; ++i) {
+		lua_pushinteger(L, res.counts[static_cast<size_t>(i)]);
+		lua_rawseti(L, -2, i + 1);
+	}
+	lua_setfield(L, -2, "counts");
+
+	lua_createtable(L, 6, 0);
+	for (int i = 0; i < 6; ++i) {
+		lua_pushinteger(L, res.release_counts[static_cast<size_t>(i)]);
+		lua_rawseti(L, -2, i + 1);
+	}
+	lua_setfield(L, -2, "releaseCounts");
+
+	lua_pushinteger(L, res.hold_drops);
+	lua_setfield(L, -2, "holdDrops");
+	lua_pushinteger(L, res.overholds);
+	lua_setfield(L, -2, "overholds");
+	lua_pushnumber(L, res.mean_ms);
+	lua_setfield(L, -2, "meanMs");
+	lua_pushnumber(L, res.sd_ms);
+	lua_setfield(L, -2, "sdMs");
+}
+
 // lua start
 #include "Etterna/Models/Lua/LuaBinding.h"
 
@@ -2028,6 +2269,44 @@ class LunaGameState : public Luna<GameState>
 		LuaHelpers::Push(L, st);
 		return 1;
 	}
+	static int GetActiveRuleset(T* p, lua_State* L)
+	{
+		Steps* steps = nullptr;
+		if (lua_gettop(L) >= 1 && !lua_isnil(L, 1)) {
+			steps = Luna<Steps>::check(L, 1);
+		} else {
+			steps = p->m_pCurSteps;
+		}
+		double chartOd = -1.0;
+		if (steps != nullptr) {
+			if (steps->GetOsuOD() < 0.0f) {
+				steps->EnsureOsuODFromFile();
+			}
+			chartOd = static_cast<double>(steps->GetOsuOD());
+		}
+		const auto spec = p->GetActiveRulesetSpec();
+		const auto meta = RulesetEngine::DescribeRuleset(spec, chartOd);
+		GameState::PushRulesetMetadataToLua(L, meta);
+		return 1;
+	}
+	static int SetActiveRuleset(T* p, lua_State* L)
+	{
+		const auto cur = p->GetActiveRulesetSpec();
+		const auto next = GameState::ParseRulesetSpecFromLua(L, 1, cur);
+		p->SetActiveRulesetSpec(next);
+		double chartOd = -1.0;
+		Steps* steps = p->m_pCurSteps;
+		if (steps != nullptr) {
+			if (steps->GetOsuOD() < 0.0f) {
+				steps->EnsureOsuODFromFile();
+			}
+			chartOd = static_cast<double>(steps->GetOsuOD());
+		}
+		const auto meta =
+		  RulesetEngine::DescribeRuleset(p->GetActiveRulesetSpec(), chartOd);
+		GameState::PushRulesetMetadataToLua(L, meta);
+		return 1;
+	}
 
 	DEFINE_METHOD(GetEtternaVersion, GetEtternaVersion())
 	DEFINE_METHOD(IsPracticeMode, IsPracticeMode())
@@ -2119,6 +2398,8 @@ class LunaGameState : public Luna<GameState>
 		ADD_METHOD(SetPracticeMode);
 		ADD_METHOD(GetTimingScales);
 		ADD_METHOD(GetPreferredStepsType);
+		ADD_METHOD(GetActiveRuleset);
+		ADD_METHOD(SetActiveRuleset);
 	}
 };
 
