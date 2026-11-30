@@ -221,6 +221,7 @@ void
 ScreenGameplayReplay::Update(const float fDeltaTime)
 {
 	if (GAMESTATE->m_pCurSong == nullptr) {
+		SetLuaGCPaused(false);
 		ScreenWithMenuElements::Update(fDeltaTime); // NOLINT(bugprone-parent-virtual-call)
 		return;
 	}
@@ -235,8 +236,11 @@ ScreenGameplayReplay::Update(const float fDeltaTime)
 	}
 
 	if (SCREENMAN->GetTopScreen() != this) {
+		SetLuaGCPaused(false);
 		return;
 	}
+
+	UpdateLuaGCPause();
 
 	m_AutoKeysounds.Update(fDeltaTime);
 
@@ -630,6 +634,7 @@ ScreenGameplayReplay::TogglePause()
 	}
 	m_pSoundMusic->Pause(newPause);
 	GAMESTATE->SetPaused(newPause);
+	UpdateLuaGCPause();
 }
 
 // lua
