@@ -23,6 +23,7 @@ project(Etterna
 		VERSION 0.75.1
         HOMEPAGE_URL https://github.com/etternagame/etterna/
         LANGUAGES C CXX ASM)
+set(FORK_VERSION "0.1.0")
 
 ## CMake and Compiler Setup
 set(CMAKE_CXX_STANDARD 20)                                      # Minimum C++ Version
@@ -181,7 +182,7 @@ endif()
 
 ## Source - Add source to the Etterna target
 add_subdirectory(src/Etterna)
-target_link_libraries(Etterna PRIVATE multikey_calc)
+target_link_libraries(Etterna PRIVATE multikey_calc ruleset_engine)
 add_subdirectory(src/arch)
 add_subdirectory(src/archutils)
 add_subdirectory(src/RageUtil)
