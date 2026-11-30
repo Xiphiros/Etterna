@@ -25,6 +25,7 @@ struct HighScore
 	[[nodiscard]] auto DebugString() const -> std::string;
 	[[nodiscard]] auto GetChartKey() const -> const std::string&;
 	[[nodiscard]] auto GetSSRCalcVersion() const -> int;
+	[[nodiscard]] auto GetMultiKeyCalcVersion() const -> int;
 	/**
 	 * @brief Retrieve the grade earned from this score.
 	 * @return the grade.
@@ -77,7 +78,8 @@ struct HighScore
 	  -> std::vector<MissReplayResult>;
 	[[nodiscard]] auto GetCopyOfSetOnlineReplayTimestampVector()
 	  -> std::vector<float>;
-	[[nodiscard]] auto GetInputDataVector() -> const std::vector<InputDataEvent>&;
+	[[nodiscard]] auto GetInputDataVector()
+	  -> const std::vector<InputDataEvent>&;
 	[[nodiscard]] auto GetScoreKey() const -> const std::string&;
 	[[nodiscard]] auto GetTopScore() const -> int;
 	[[nodiscard]] auto GetReplayType() -> ReplayType;
@@ -110,6 +112,7 @@ struct HighScore
 	void SetName(const std::string& sName);
 	void SetChartKey(const std::string& ck);
 	void SetSSRCalcVersion(int cv);
+	void SetMultiKeyCalcVersion(int cv);
 	void SetGrade(Grade g);
 	void SetScore(unsigned int iScore);
 	void SetPercentDP(float f);
@@ -162,7 +165,7 @@ struct HighScore
 	auto operator>=(HighScore const& other) const -> bool;
 	auto operator==(HighScore const& other) const -> bool;
 	auto operator!=(HighScore const& other) const -> bool;
-	auto operator=(const HighScore &) -> HighScore&;
+	auto operator=(const HighScore&) -> HighScore&;
 
 	[[nodiscard]] auto CreateEttNode() const -> XNode*;
 	void LoadFromEttNode(const XNode* pNode);
@@ -176,6 +179,7 @@ struct HighScore
 	void InitReplay();
 	void UnloadReplayData();
 	void ResetSkillsets();
+	void ResetMultiKeySkillsets();
 	auto GetReplay() -> Replay*;
 
 	[[nodiscard]] auto GetDisplayName() const -> const std::string&;
@@ -187,8 +191,11 @@ struct HighScore
 	auto RescoreToWife3(float pmax) -> bool;
 	auto RescoreToDPJudge(int x) -> float;
 	[[nodiscard]] auto GetSkillsetSSR(Skillset ss) const -> float;
+	[[nodiscard]] auto GetMultiKeySkillsetSSR(Skillset ss) const -> float;
+	[[nodiscard]] auto HasMultiKeySSRs() const -> bool;
 	[[nodiscard]] auto GetWifeVersion() const -> int;
 	void SetSkillsetSSR(Skillset ss, float ssr);
+	void SetMultiKeySkillsetSSR(Skillset ss, float ssr);
 	void SetValidationKey(ValidationKey vk, std::string k);
 	void SetTopScore(int i);
 	void GenerateValidationKeys();
@@ -218,7 +225,8 @@ struct HighScore
 	Replay* replay = nullptr;
 
   private:
-	struct HSImplUniquePtr {
+	struct HSImplUniquePtr
+	{
 		std::unique_ptr<HighScoreImpl> p;
 
 		HSImplUniquePtr();
@@ -227,10 +235,10 @@ struct HighScore
 		HSImplUniquePtr(std::unique_ptr<HighScoreImpl> ptr);
 		auto operator=(const HSImplUniquePtr& rhs) -> HSImplUniquePtr&;
 
-		HighScoreImpl *operator->() { return &*p; }
-		HighScoreImpl &operator*() { return *p; }
-		HighScoreImpl const *operator->() const { return &*p; }
-		HighScoreImpl const &operator*() const { return *p; }
+		HighScoreImpl* operator->() { return &*p; }
+		HighScoreImpl& operator*() { return *p; }
+		HighScoreImpl const* operator->() const { return &*p; }
+		HighScoreImpl const& operator*() const { return *p; }
 	};
 	HSImplUniquePtr m_Impl;
 	void CheckReplayIsInit();
