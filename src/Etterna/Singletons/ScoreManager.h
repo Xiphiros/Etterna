@@ -190,6 +190,7 @@ class ScoreManager
 		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID);
 	void RecalculateSSRs(LoadingWindow* ld);
 	void RecalculateSSRs(const std::string& profileID);
+	void RefreshMultiKeySSRs(const std::string& profileID);
 	static auto ComputeMultiKeyScoreSSRs(Steps* steps,
 										 float musicrate,
 										 float ssrpercent,
