@@ -385,6 +385,8 @@ ScreenGameplay::InitSongQueues()
 
 ScreenGameplay::~ScreenGameplay()
 {
+	SetLuaGCPaused(false);
+
 	if (this->IsFirstUpdate()) {
 		/* We never received any updates. That means we were deleted without
 		 * being used, and never actually played. (This can happen when backing
@@ -882,6 +884,35 @@ ScreenGameplay::BeginScreen()
 	}
 }
 
+void
+ScreenGameplay::EndScreen()
+{
+	SetLuaGCPaused(false);
+	ScreenWithMenuElements::EndScreen();
+}
+
+void
+ScreenGameplay::SetLuaGCPaused(bool bPaused)
+{
+	if (m_bLuaGCPaused == bPaused || LUA == nullptr) {
+		return;
+	}
+	Lua* L = LUA->Get();
+	lua_gc(L, bPaused ? LUA_GCSTOP : LUA_GCRESTART, 0);
+	LUA->Release(L);
+	m_bLuaGCPaused = bPaused;
+}
+
+void
+ScreenGameplay::UpdateLuaGCPause()
+{
+	const bool bShouldPause =
+	  (m_DancingState == STATE_DANCING) && GAMESTATE != nullptr &&
+	  !GAMESTATE->GetPaused() && !GAMESTATE->m_bLoadingNextSong &&
+	  (SCREENMAN == nullptr || SCREENMAN->GetTopScreen() == this);
+	SetLuaGCPaused(bShouldPause);
+}
+
 auto
 ScreenGameplay::AllAreFailing() -> bool
 {
@@ -996,6 +1027,7 @@ void
 ScreenGameplay::Update(float fDeltaTime)
 {
 	if (GAMESTATE->m_pCurSong == nullptr) {
+		SetLuaGCPaused(false);
 		m_bSongPosUpdatedForInput = false;
 		/* ScreenDemonstration will move us to the next screen.  We just need to
 		 * survive for one update without crashing.  We need to call
@@ -1021,8 +1053,11 @@ ScreenGameplay::Update(float fDeltaTime)
 	 * when we called Screen::Update, and the ctor might set a new
 	 * GAMESTATE->m_pCurSong, so the above check can fail.) */
 	if (SCREENMAN->GetTopScreen() != this) {
+		SetLuaGCPaused(false);
 		return;
 	}
+
+	UpdateLuaGCPause();
 
 	// LOG->Trace( "m_fOffsetInBeats = %f, m_fBeatsPerSecond = %f,
 	// m_Music.GetPositionSeconds = %f", m_fOffsetInBeats, m_fBeatsPerSecond,
@@ -1343,6 +1378,7 @@ void
 ScreenGameplay::BeginBackingOutFromGameplay()
 {
 	m_DancingState = STATE_OUTRO;
+	SetLuaGCPaused(false);
 	ResetGiveUpTimers(false);
 
 	m_pSoundMusic->StopPlaying();
@@ -1718,6 +1754,7 @@ ScreenGameplay::HandleScreenMessage(const ScreenMessage& SM)
 		GAMESTATE->m_bGameplayLeadIn.Set(false);
 		m_DancingState =
 		  STATE_DANCING; // STATE CHANGE!  Now the user is allowed to press Back
+		UpdateLuaGCPause();
 		TriggerDiscordRPCUpdate();
 	} else if (SM == SM_NotesEnded) // received while STATE_DANCING
 	{
@@ -1798,9 +1835,11 @@ ScreenGameplay::HandleScreenMessage(const ScreenMessage& SM)
 
 		// End round.
 		if (m_DancingState == STATE_OUTRO) { // ScreenGameplay already ended
+			SetLuaGCPaused(false);
 			return;							 // ignore
 		}
 		m_DancingState = STATE_OUTRO;
+		SetLuaGCPaused(false);
 		ResetGiveUpTimers(false);
 
 		const auto bAllReallyFailed = STATSMAN->m_CurStageStats.Failed();
@@ -1834,6 +1873,7 @@ ScreenGameplay::HandleScreenMessage(const ScreenMessage& SM)
 		m_Out.StartTransitioning(SM_DoNextScreen);
 		SOUND->PlayOnceFromAnnouncer("gameplay cleared");
 	} else if (SM == SM_StartLoadingNextSong) {
+		SetLuaGCPaused(false);
 		// Next song.
 		// give a little life back between stages
 		if (GetPlayerInfo()->m_pLifeMeter != nullptr) {
@@ -1913,11 +1953,14 @@ ScreenGameplay::HandleScreenMessage(const ScreenMessage& SM)
 	} else if (SM == SM_GainFocus) {
 		// We do this ourself.
 		SOUND->HandleSongTimer(false);
+		UpdateLuaGCPause();
 	} else if (SM == SM_LoseFocus) {
 		// We might have turned the song timer off. Be sure to turn it back on.
 		SOUND->HandleSongTimer(true);
+		SetLuaGCPaused(false);
 	} else if (SM == SM_BeginFailed) {
 		m_DancingState = STATE_OUTRO;
+		SetLuaGCPaused(false);
 		ResetGiveUpTimers(false);
 		m_GameplayAssist.StopPlaying(); // Stop any queued assist ticks.
 		TweenOffScreen();
@@ -1969,6 +2012,7 @@ ScreenGameplay::HandleMessage(const Message& msg)
 void
 ScreenGameplay::Cancel(ScreenMessage smSendWhenDone)
 {
+	SetLuaGCPaused(false);
 	m_pSoundMusic->Stop();
 
 	ScreenWithMenuElements::Cancel(smSendWhenDone);
