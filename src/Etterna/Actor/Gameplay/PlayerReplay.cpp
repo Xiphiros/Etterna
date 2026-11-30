@@ -145,9 +145,9 @@ PlayerReplay::UpdateHoldNotes(int iSongRow,
 
 			// start no earlier than the top of the current hold
 			// stop when the current row is reached or end of drops is reached
-			// this loop behavior implies you CAN drop a single hold more than once.
-			// that would be incorrect behavior because you cant score a note twice
-			// but ... account for impossible scenarios anyways
+			// this loop behavior implies you CAN drop a single hold more than
+			// once. that would be incorrect behavior because you cant score a
+			// note twice but ... account for impossible scenarios anyways
 			for (auto it = droppedHolds.at(trtn.iTrack).lower_bound(trtn.iRow);
 				 it != droppedHolds.at(trtn.iTrack).end() && *it <= iSongRow;
 				 it = droppedHolds.at(trtn.iTrack).lower_bound(*it + 1)) {
@@ -369,7 +369,7 @@ PlayerReplay::CheckForSteps(const std::chrono::steady_clock::time_point& tm)
 
 	const auto fSongBeat = GAMESTATE->m_Position.m_fSongBeat;
 	const auto iSongRow = BeatToNoteRow(fSongBeat);
-	
+
 	std::vector<PlaybackEvent> evts;
 	std::vector<int> rows;
 	const auto it = playbackEvents.lower_bound(ARBITRARY_MIN_GAMEPLAY_NUMBER);
@@ -737,7 +737,7 @@ PlayerReplay::Step(int col,
 	}
 
 	// Check for tap
-	static const auto StepSearchDistance = GetMaxStepDistanceSeconds();
+	const auto StepSearchDistance = GetMaxStepDistanceSeconds();
 	const auto iStepSearchRows =
 	  std::max(BeatToNoteRow(m_Timing->GetBeatFromElapsedTime(
 				 fPositionSeconds + StepSearchDistance)) -
@@ -776,12 +776,12 @@ PlayerReplay::Step(int col,
 		if (closestNR != rowBeingJudged) {
 			// BANDAID BANDAID BANDAID
 			// BANDAID BANDAID BANDAID
-			Locator::getLogger()->trace(
-			  "Dumped PlayerReplay input because it might break something: closestnr {} "
-			  "- beingjudged {} - rowtojudge {}",
-			  closestNR,
-			  rowBeingJudged,
-			  rowToJudge);
+			Locator::getLogger()->trace("Dumped PlayerReplay input because it "
+										"might break something: closestnr {} "
+										"- beingjudged {} - rowtojudge {}",
+										closestNR,
+										rowBeingJudged,
+										rowToJudge);
 			return;
 		}
 
@@ -881,8 +881,8 @@ PlayerReplay::Step(int col,
 					}
 				}
 			}
-		} else if (NoteDataWithScoring::IsRowCompletelyJudged(
-					 m_NoteData, rowBeingJudged)) {
+		} else if (NoteDataWithScoring::IsRowCompletelyJudged(m_NoteData,
+															  rowBeingJudged)) {
 			FlashGhostRow(rowBeingJudged);
 		}
 	}
@@ -915,8 +915,7 @@ PlayerReplay::Step(int col,
 			  col, steppedRow, MAX_NOTE_ROW, MAX_NOTE_ROW, true, false);
 		}
 		if (rowBeingJudged != -1) {
-			const auto& tn =
-			  m_NoteData.GetTapNote(col, rowBeingJudged);
+			const auto& tn = m_NoteData.GetTapNote(col, rowBeingJudged);
 			PlayKeysound(tn, score);
 		}
 	}
