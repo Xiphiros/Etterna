@@ -107,10 +107,13 @@ NormalizeOd(double od)
 	return std::clamp(od, 0.0, 20.0);
 }
 
+inline constexpr int32_t kMaxSanitizeKeys = 32;
+inline constexpr double kMaxChartTimestampMs = 2.0e8;
+
 std::vector<NoteEvent>
 SanitizeNotes(int32_t key_count, const std::vector<NoteEvent>& notes)
 {
-	if (key_count <= 0 || notes.empty()) {
+	if (key_count <= 0 || key_count > kMaxSanitizeKeys || notes.empty()) {
 		return {};
 	}
 	std::vector<NoteEvent> filtered;
@@ -138,7 +141,18 @@ SanitizeNotes(int32_t key_count, const std::vector<NoteEvent>& notes)
 	std::vector<std::vector<NoteEvent>> by_col(static_cast<size_t>(key_count));
 	for (auto& n : filtered) {
 		n.head_ms += shift;
-		n.tail_ms += shift;
+		if (!std::isfinite(n.head_ms)) {
+			continue;
+		}
+		if (n.is_hold) {
+			n.tail_ms += shift;
+			if (!std::isfinite(n.tail_ms) || n.tail_ms <= n.head_ms) {
+				n.is_hold = false;
+				n.tail_ms = n.head_ms;
+			}
+		} else {
+			n.tail_ms = n.head_ms;
+		}
 		by_col[static_cast<size_t>(n.col)].push_back(n);
 	}
 	std::vector<NoteEvent> out;
@@ -217,6 +231,18 @@ ToFfiNotes(const std::vector<NoteEvent>& sanitized)
 	return ffi;
 }
 
+static bool
+ExceedsMaxChartTime(const std::vector<NoteEvent>& sanitized)
+{
+	for (const auto& n : sanitized) {
+		if (n.head_ms > kMaxChartTimestampMs ||
+			n.tail_ms > kMaxChartTimestampMs) {
+			return true;
+		}
+	}
+	return false;
+}
+
 Sweep14Result
 SweepMultiKey14Rates(int32_t key_count,
 					 const std::vector<NoteEvent>& notes,
@@ -227,7 +253,7 @@ SweepMultiKey14Rates(int32_t key_count,
 		return result;
 	}
 	const auto sanitized = SanitizeNotes(key_count, notes);
-	if (sanitized.empty()) {
+	if (sanitized.empty() || ExceedsMaxChartTime(sanitized)) {
 		return result;
 	}
 	const auto ffi_notes = ToFfiNotes(sanitized);
@@ -262,10 +288,11 @@ EstimateDan(int32_t key_count,
 		return result;
 	}
 	const auto sanitized = SanitizeNotes(key_count, notes);
-	if (sanitized.size() < 2) {
+	if (sanitized.size() < 2 || ExceedsMaxChartTime(sanitized)) {
 		return result;
 	}
-	const double eff_rate = (std::isfinite(rate) && rate > 0.0) ? rate : 1.0;
+	const double eff_rate =
+	  (std::isfinite(rate) && rate > 0.0) ? std::clamp(rate, 0.05, 10.0) : 1.0;
 	const auto ffi_notes = ToFfiNotes(sanitized);
 	MkcDanResult raw{};
 	if (mkc_estimate_dan(key_count,
