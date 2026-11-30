@@ -653,7 +653,8 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 				// if this is not a rescore and has already been run on the
 				// current calc vers, skip if it is a rescore, rerun it even
 				// if the calc version is the same
-				if (!remarried && hs->GetSSRCalcVersion() == GetCalcVersion()) {
+				if (!remarried && !isMultiKey &&
+					hs->GetSSRCalcVersion() == GetCalcVersion()) {
 					continue;
 				}
 
@@ -889,6 +890,37 @@ ScoreManager::ComputeMultiKeyScoreSSRs(Steps* steps,
 }
 
 void
+ScoreManager::RefreshMultiKeySSRs(const std::string& profileID)
+{
+	auto profIt = AllProfileScores.find(profileID);
+	if (profIt == AllProfileScores.end()) {
+		return;
+	}
+	for (auto* hs : profIt->second) {
+		if (hs == nullptr) {
+			continue;
+		}
+		auto* steps = SONGMAN->GetStepsByChartkey(hs->GetChartKey());
+		if (steps == nullptr || !steps->IsMultiKeyRatedStepsType()) {
+			continue;
+		}
+		const float ssrpercent = hs->GetSSRNormPercent();
+		if (!hs->GetEtternaValid() || ssrpercent <= 0.0f || ssrpercent > 1.0f ||
+			hs->GetGrade() == Grade_Failed) {
+			hs->ResetSkillsets();
+			continue;
+		}
+		const auto ssrVals = ComputeMultiKeyScoreSSRs(
+		  steps, hs->GetMusicRate(), ssrpercent, hs->GetGrade());
+		FOREACH_ENUM(Skillset, ss)
+		{
+			hs->SetSkillsetSSR(ss, ssrVals[ss]);
+		}
+		hs->SetSSRCalcVersion(GetCalcVersion());
+	}
+}
+
+void
 ScoreManager::UnInvalidateAllScores(const std::string& profileID)
 {
 	for (auto& i : pscores[profileID]) {
@@ -903,6 +935,7 @@ ScoreManager::CalcPlayerRating(float& prating,
 							   float* pskillsets,
 							   const std::string& profileID)
 {
+	RefreshMultiKeySSRs(profileID);
 	SetAllTopScores(profileID);
 
 	std::vector<float> skillz;
