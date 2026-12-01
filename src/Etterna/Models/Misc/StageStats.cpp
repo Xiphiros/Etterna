@@ -790,12 +790,37 @@ StageStats::FinalizeScores()
 	}
 
 	// write replays
+	bool wroteInputData = false;
 	{
 		// replay data (deprecated)
 		hs.WriteReplayData();
 
 		// compressed input data
-		hs.WriteInputData();
+		wroteInputData = hs.WriteInputData();
+	}
+
+	if (auto* store = PROFILEMAN->GetProfileStore(profile->m_sProfileID)) {
+		const int64_t globalOffsetUs =
+		  PREFSMAN != nullptr
+			? static_cast<int64_t>(std::llround(
+				static_cast<double>(PREFSMAN->m_fGlobalOffsetSeconds) * 1e6))
+			: 0;
+		const auto activeSpec = GAMESTATE != nullptr
+								  ? GAMESTATE->GetActiveRulesetSpec()
+								  : RulesetEngine::RulesetSpec{};
+		const std::string originRulesetId =
+		  ProfileManager::FormatRulesetId(activeSpec);
+		auto rec = ProfileManager::BuildPlayUpsertRecord(
+		  hs, pSteps, wroteInputData, globalOffsetUs, originRulesetId, "live");
+		if (originRulesetId != "wife3:j4") {
+			const auto rsEval = m_player.EvaluateRuleset(activeSpec);
+			if (rsEval.valid) {
+				rec.evaluations.push_back(
+				  ProfileManager::BuildEvaluationFromRulesetResult(
+					rsEval, activeSpec, "live"));
+			}
+		}
+		store->EnqueueUpsertPlay(std::move(rec));
 	}
 
 	profile->SetAnyAchievedGoals(
