@@ -60,6 +60,41 @@ sameDouble(double got, double want) -> bool
 	return std::memcmp(&got, &want, sizeof got) == 0;
 }
 
+// The float a restart holds: the profile loader parses the saved text with
+// strtof.
+auto
+floatAfterRestart(float value, Format format) -> float
+{
+	char text[512];
+	std::snprintf(text,
+				  sizeof text,
+				  format == Format::SixDecimals ? "%f" : "%.3f",
+				  static_cast<double>(value));
+	return std::strtof(text, nullptr);
+}
+
+void
+reportMismatch(const char* check,
+			   const char* origin,
+			   Format format,
+			   float value,
+			   double got,
+			   double want)
+{
+	++failures;
+	if (failures <= maxReportedFailures) {
+		std::printf("FAIL: %s: %s: %s float %.9g (bits %08x): got [%.17g] "
+					"want [%.17g]\n",
+					check,
+					origin,
+					format == Format::SixDecimals ? "%f" : "%.3f",
+					static_cast<double>(value),
+					std::bit_cast<std::uint32_t>(value),
+					got,
+					want);
+	}
+}
+
 void
 checkAgainstReference(float value, const char* origin)
 {
@@ -67,17 +102,15 @@ checkAgainstReference(float value, const char* origin)
 		const auto got = helperValue(value, format);
 		const auto want = referenceValue(value, format);
 		if (!sameDouble(got, want)) {
-			++failures;
-			if (failures <= maxReportedFailures) {
-				std::printf("FAIL: %s: %s float %.9g (bits %08x): got [%.17g] "
-							"want [%.17g]\n",
-							origin,
-							format == Format::SixDecimals ? "%f" : "%.3f",
-							static_cast<double>(value),
-							std::bit_cast<std::uint32_t>(value),
-							got,
-							want);
-			}
+			reportMismatch("text reference", origin, format, value, got, want);
+		}
+		// A value read back from its saved text and saved again gives the same
+		// number, so a score measured in memory equals the one after a restart.
+		const auto again =
+		  helperValue(floatAfterRestart(value, format), format);
+		if (!sameDouble(again, got)) {
+			reportMismatch(
+			  "restart round trip", origin, format, value, again, got);
 		}
 	}
 }
