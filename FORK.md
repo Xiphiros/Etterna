@@ -9,6 +9,22 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.3.0] - 2026-11-30 (based on Etterna 0.75.1)
+
+### Added
+
+- Local SQLite profile history database with one-time automatic import from existing profile saves, keeping original XML profiles and input replays intact.
+- Fast profile history queries for themes, including daily activity calendars with streaks, recent personal bests by ruleset and keymode, recent and favorite song recommendations, and cached per-song and per-pack completion summaries.
+- Automatic corruption quarantine for malformed profile databases that preserves a timestamped backup and rebuilds cleanly from existing profile data without touching healthy files on busy locks.
+
+### Changed
+
+- Background profile writes now coalesce onto a dedicated writer queue with clean checkpointing on save, profile switch, and exit so gameplay and menus stay hitch-free.
+
+### Fixed
+
+- Added keymode filtering to music-wheel chart filters so 4K, 6K, and 8K song searches stay confined to the selected keymode instead of mixing charts across key counts.
+
 ## [0.2.0] - 2026-11-30 (based on Etterna 0.75.1)
 
 ### Added
