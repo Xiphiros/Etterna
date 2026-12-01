@@ -222,6 +222,25 @@ pillarById(const EvaluationResult& r, std::string_view id)
 	return r.pillars.front();
 }
 
+// The overall rating over the first six pillars of the result. The golden
+// rating values below were produced over those six pillars, so they stay a
+// proof of the mapping and of the harmonic mean whatever the overall rating
+// covers.
+constexpr std::size_t goldenRatingPillars = 6;
+
+RatingSummary
+ratingOverGoldenPillars(const EvaluationResult& r)
+{
+	if (r.pillars.size() < goldenRatingPillars) {
+		check(false, "fewer pillars than the golden rating values cover");
+		return RatingSummary();
+	}
+	const std::vector<PillarSummary> six(
+	  r.pillars.begin(),
+	  r.pillars.begin() + static_cast<std::ptrdiff_t>(goldenRatingPillars));
+	return computeRatingSummary(six);
+}
+
 const std::vector<ScoreAttempt>&
 attemptsOf(const EvaluationResult& r, std::string_view id)
 {
@@ -831,10 +850,10 @@ testSpreadGateWithNanZeroHitColumn()
 	checkEnum(p.gating, GatingKind::RightPacing, "G1 gating");
 	checkEqual(p.totalAttempts, 2, "G1 total");
 	checkBits(p.workingRating, 100.0, "G1 working rating");
-	checkBits(r.rating.workingRating, 100.00000000000003, "G1 overall rating");
-	checkBits(
-	  r.rating.workingHarmonicBpm, 60.000000000000007, "G1 harmonic tempo");
-	checkBits(r.rating.progressToNextRank,
+	const RatingSummary g1 = ratingOverGoldenPillars(r);
+	checkBits(g1.workingRating, 100.00000000000003, "G1 overall rating");
+	checkBits(g1.workingHarmonicBpm, 60.000000000000007, "G1 harmonic tempo");
+	checkBits(g1.progressToNextRank,
 			  2.8421709430404008e-16,
 			  "G1 progress to the next rank");
 
@@ -1019,10 +1038,10 @@ testBothHandAndTieOrder()
 	checkHand(p.right, "right", right, "G3");
 	checkEnum(p.gating, GatingKind::Balanced, "G3 gating");
 	checkBits(p.workingRating, 122.91666666666666, "G3 pillar rating");
-	checkBits(r.rating.workingRating, 103.57142857142857, "G3 overall rating");
-	checkBits(
-	  r.rating.workingHarmonicBpm, 60.779220779220779, "G3 harmonic tempo");
-	checkBits(r.rating.progressToNextRank,
+	const RatingSummary g3 = ratingOverGoldenPillars(r);
+	checkBits(g3.workingRating, 103.57142857142857, "G3 overall rating");
+	checkBits(g3.workingHarmonicBpm, 60.779220779220779, "G3 harmonic tempo");
+	checkBits(g3.progressToNextRank,
 			  0.035714285714285691,
 			  "G3 progress to the next rank");
 }
@@ -1562,25 +1581,98 @@ testPassDayExtraction()
 	}
 }
 
+// The plays of the waiting-hand scenario on one pillar: Left fast-tracks, then
+// passes twice at 65 while Right is still at 60, then Right advances on its
+// second pass day. The keys are keyPrefix followed by a to e.
+std::vector<ScoreAttempt>
+releaseScript(std::string_view pillar, const std::string& keyPrefix)
+{
+	return {
+		makeAttempt(
+		  pillar, handLeft, 60, "2026-11-10 10:00:00", keyPrefix + "a", 99.0),
+		makeAttempt(
+		  pillar, handLeft, 65, "2026-11-10 10:01:00", keyPrefix + "b", 99.0),
+		makeAttempt(
+		  pillar, handLeft, 65, "2026-11-11 10:01:00", keyPrefix + "c", 97.5),
+		makeAttempt(
+		  pillar, handRight, 60, "2026-11-12 10:01:00", keyPrefix + "d", 97.5),
+		makeAttempt(
+		  pillar, handRight, 60, "2026-11-13 10:01:00", keyPrefix + "e", 97.5),
+	};
+}
+
+// Every field of one pillar's summary after releaseScript(): Left at 70 after
+// being released, Right at 65, the pillar held at 65 by Right.
+void
+checkReleaseOutcome(const PillarSummary& p,
+					const std::string& keyPrefix,
+					const std::string& what)
+{
+	HandWant left;
+	left.working = 70;
+	left.peak = 70;
+	left.latestHalf1 = 97.5;
+	left.latestHalf2 = 97.5;
+	left.events = 2;
+	checkHand(p.left, "left", left, what);
+	checkEvent(p.left,
+			   0,
+			   0,
+			   "2026-11-10 10:00:00",
+			   60,
+			   65,
+			   EpochEventType::Advance,
+			   keyPrefix + "a",
+			   EpochCause::FastTrack,
+			   "",
+			   0,
+			   what + " left event 0");
+	checkEvent(p.left,
+			   1,
+			   0,
+			   "2026-11-13 10:01:00",
+			   65,
+			   70,
+			   EpochEventType::Advance,
+			   keyPrefix + "e",
+			   EpochCause::OtherHandAdvanced,
+			   "right",
+			   65,
+			   what + " left event 1");
+	HandWant right;
+	right.working = 65;
+	right.peak = 65;
+	right.latestHalf1 = 97.5;
+	right.latestHalf2 = 97.5;
+	right.events = 1;
+	checkHand(p.right, "right", right, what);
+	checkEvent(p.right,
+			   0,
+			   0,
+			   "2026-11-13 10:01:00",
+			   60,
+			   65,
+			   EpochEventType::Advance,
+			   keyPrefix + "e",
+			   EpochCause::TwoPassDays,
+			   "",
+			   0,
+			   what + " right event");
+	checkEqual(p.unlockedWorkingBpm, 65, what + " unlocked");
+	checkEqual(p.peakVerifiedBpm, 65, what + " peak");
+	checkEnum(p.gating, GatingKind::RightPacing, what + " gating");
+	checkBits(p.workingRating, 122.91666666666666, what + " working rating");
+	checkBits(p.peakRating, 122.91666666666666, what + " peak rating");
+	checkEqual(p.totalAttempts, 5, what + " total attempts");
+}
+
 // A hand that earned its step while the other hand is behind keeps waiting;
 // when the other hand advances, the waiting hand takes its step at once with
 // a cause that names the other hand.
 void
 testWaitingHandIsReleased()
 {
-	const std::vector<ScoreAttempt> attempts = {
-		makeAttempt(
-		  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "G8a", 99.0),
-		makeAttempt(
-		  pillarDouble, handLeft, 65, "2026-11-10 10:01:00", "G8b", 99.0),
-		makeAttempt(
-		  pillarDouble, handLeft, 65, "2026-11-11 10:01:00", "G8c", 97.5),
-		makeAttempt(
-		  pillarDouble, handRight, 60, "2026-11-12 10:01:00", "G8d", 97.5),
-		makeAttempt(
-		  pillarDouble, handRight, 60, "2026-11-13 10:01:00", "G8e", 97.5),
-	};
-	const EvaluationResult r = evaluateAll(attempts);
+	const EvaluationResult r = evaluateAll(releaseScript(pillarDouble, "G8"));
 	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
 	if (list.size() != 5) {
 		check(false, "G8: expected 5 attempts");
@@ -1634,62 +1726,116 @@ testWaitingHandIsReleased()
 				 EpochCause::TwoPassDays,
 				 65);
 
-	const PillarSummary& p = pillarById(r, pillarDouble);
-	HandWant left;
-	left.working = 70;
-	left.peak = 70;
-	left.latestHalf1 = 97.5;
-	left.latestHalf2 = 97.5;
-	left.events = 2;
-	checkHand(p.left, "left", left, "G8");
-	checkEvent(p.left,
-			   0,
-			   0,
-			   "2026-11-10 10:00:00",
-			   60,
-			   65,
-			   EpochEventType::Advance,
-			   "G8a",
-			   EpochCause::FastTrack,
-			   "",
-			   0,
-			   "G8 left event 0");
-	checkEvent(p.left,
-			   1,
-			   0,
-			   "2026-11-13 10:01:00",
-			   65,
-			   70,
-			   EpochEventType::Advance,
-			   "G8e",
-			   EpochCause::OtherHandAdvanced,
-			   "right",
-			   65,
-			   "G8 left event 1");
-	HandWant right;
-	right.working = 65;
-	right.peak = 65;
-	right.latestHalf1 = 97.5;
-	right.latestHalf2 = 97.5;
-	right.events = 1;
-	checkHand(p.right, "right", right, "G8");
-	checkEvent(p.right,
-			   0,
-			   0,
-			   "2026-11-13 10:01:00",
-			   60,
-			   65,
-			   EpochEventType::Advance,
-			   "G8e",
-			   EpochCause::TwoPassDays,
-			   "",
-			   0,
-			   "G8 right event");
-	checkEqual(p.unlockedWorkingBpm, 65, "G8 unlocked");
-	checkEqual(p.peakVerifiedBpm, 65, "G8 peak");
-	checkEnum(p.gating, GatingKind::RightPacing, "G8 gating");
-	checkBits(p.workingRating, 122.91666666666666, "G8 working rating");
-	checkBits(p.peakRating, 122.91666666666666, "G8 peak rating");
+	checkReleaseOutcome(pillarById(r, pillarDouble), "G8", "G8");
+}
+
+// The ids are spelled out here, apart from the constants, so a misspelt id or
+// a changed order fails this check; the catalog test fails too, because it
+// compares every family's pillar with these ids.
+void
+testPillarIdList()
+{
+	const char* want[] = { "trill",		 "triples",	  "double",
+						   "paradiddle", "bracket",	  "handoff",
+						   "anchor",	 "jumptrill", "twohandtrill" };
+	checkEqual(pillarIds.size(), sizeof want / sizeof want[0], "pillar count");
+	for (std::size_t i = 0; i < pillarIds.size() && i < 9; ++i) {
+		checkEqual(std::string(pillarIds[i]),
+				   std::string(want[i]),
+				   sformat("pillar id %zu", i));
+	}
+}
+
+void
+checkRatingEqual(const RatingSummary& got,
+				 const RatingSummary& want,
+				 const std::string& what)
+{
+	checkBits(got.workingRating, want.workingRating, what + " workingRating");
+	checkBits(got.peakRating, want.peakRating, what + " peakRating");
+	checkBits(
+	  got.workingHarmonicBpm, want.workingHarmonicBpm, what + " working tempo");
+	checkBits(got.peakHarmonicBpm, want.peakHarmonicBpm, what + " peak tempo");
+	checkEqual(got.rankIndex, want.rankIndex, what + " rankIndex");
+	checkEqual(got.nextRankIndex, want.nextRankIndex, what + " nextRankIndex");
+	checkBits(
+	  got.nextRankRating, want.nextRankRating, what + " nextRankRating");
+	checkBits(got.progressToNextRank,
+			  want.progressToNextRank,
+			  what + " progressToNextRank");
+}
+
+// A player with attempts only in the first six pillars: those summaries are
+// the ones the same attempts give with no other pillar present, the later
+// pillars sit at the starting state, and the overall rating covers all of
+// them, the unplayed ones at the lowest tempo.
+void
+testUnplayedPillarsAndUnchangedOriginals()
+{
+	std::vector<ScoreAttempt> attempts;
+	for (std::size_t i = 0; i < goldenRatingPillars; ++i) {
+		const std::vector<ScoreAttempt> script =
+		  releaseScript(pillarIds[i], sformat("P%zu", i));
+		attempts.insert(attempts.end(), script.begin(), script.end());
+	}
+	const EvaluationResult r = evaluateAll(attempts);
+	checkEqual(r.pillars.size(), pillarIds.size(), "summary count");
+	if (r.pillars.size() != pillarIds.size()) {
+		return;
+	}
+
+	for (std::size_t i = 0; i < pillarIds.size(); ++i) {
+		const PillarSummary& p = r.pillars[i];
+		const std::string what = "pillar " + std::string(pillarIds[i]);
+		checkEqual(p.id, std::string(pillarIds[i]), what + " id");
+		if (i < goldenRatingPillars) {
+			checkReleaseOutcome(p, sformat("P%zu", i), what);
+			continue;
+		}
+		checkHand(p.left, "left", HandWant(), what);
+		checkHand(p.right, "right", HandWant(), what);
+		checkEqual(p.unlockedWorkingBpm, minBpm, what + " unlocked");
+		checkEqual(p.peakVerifiedBpm, minBpm, what + " peak");
+		checkBits(p.workingRating, 100.0, what + " working rating");
+		checkBits(p.peakRating, 100.0, what + " peak rating");
+		checkEqual(p.rankIndex, 0, what + " rank");
+		checkEnum(p.gating, GatingKind::Balanced, what + " gating");
+		checkEqual(p.totalAttempts, 0, what + " total attempts");
+		check(attemptsOf(r, pillarIds[i]).empty(), what + " has no attempts");
+	}
+
+	checkRatingEqual(r.rating, computeRatingSummary(r.pillars), "overall");
+
+	// Over the six played pillars alone, all at 65 BPM, the rating is the
+	// fixed value of the golden rating checks; the three unplayed pillars pull
+	// it down.
+	const RatingSummary six = ratingOverGoldenPillars(r);
+	checkBits(six.workingHarmonicBpm, 65.0, "six pillars harmonic tempo");
+	checkBits(six.workingRating, 122.91666666666666, "six pillars rating");
+	checkBits(
+	  six.progressToNextRank, 0.22916666666666657, "six pillars progress");
+	check(r.rating.workingRating < six.workingRating,
+		  "unplayed pillars lower the overall rating");
+}
+
+// Every pillar, the three played with both hands on one chart included, gives
+// the same result for the same plays: the rules do not look at the pillar.
+void
+testEveryPillarFollowsTheSameRules()
+{
+	std::vector<ScoreAttempt> attempts;
+	for (std::size_t i = 0; i < pillarIds.size(); ++i) {
+		const std::vector<ScoreAttempt> script =
+		  releaseScript(pillarIds[i], sformat("P%zu", i));
+		attempts.insert(attempts.end(), script.begin(), script.end());
+	}
+	const EvaluationResult r = evaluateAll(attempts);
+	for (std::size_t i = 0; i < pillarIds.size() && i < r.pillars.size(); ++i) {
+		checkReleaseOutcome(r.pillars[i],
+							sformat("P%zu", i),
+							"pillar " + std::string(pillarIds[i]));
+	}
+	checkRatingEqual(r.rating, computeRatingSummary(r.pillars), "all played");
 }
 
 // The cap mid-climb: the gating and the waiting state before release.
@@ -1757,11 +1903,11 @@ testClimbToTheTopAndMastery()
 	checkBits(p.workingRating, 1200.0, "climb pillar rating");
 	checkBits(p.peakRating, 1200.0, "climb pillar peak rating");
 	checkEqual(p.rankIndex, 9, "climb pillar rank");
+	const RatingSummary golden = ratingOverGoldenPillars(r);
+	checkBits(golden.workingRating, 142.30769230769235, "climb overall rating");
 	checkBits(
-	  r.rating.workingRating, 142.30769230769235, "climb overall rating");
-	checkBits(
-	  r.rating.workingHarmonicBpm, 69.230769230769241, "climb harmonic tempo");
-	checkEqual(r.rating.rankIndex, 0, "climb overall rank");
+	  golden.workingHarmonicBpm, 69.230769230769241, "climb harmonic tempo");
+	checkEqual(golden.rankIndex, 0, "climb overall rank");
 
 	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
 	if (list.size() == 98) {
@@ -1802,7 +1948,7 @@ testClimbToTheTopAndMastery()
 			pillarById(r2, pillarDouble).right.workingBpm == 300,
 		  "climb: reversed input gives the same result");
 
-	// All six pillars at the top give the top rating and rank.
+	// Every pillar at the top gives the top rating and rank.
 	std::vector<ScoreAttempt> all;
 	for (std::string_view id : pillarIds) {
 		for (ScoreAttempt a : climb) {
@@ -1834,7 +1980,9 @@ testResultShapeAndOverwrittenFields()
 		checkEqual(r.pillars[i].totalAttempts, 0, "G10 no attempts");
 		checkEnum(r.pillars[i].gating, GatingKind::Balanced, "G10 gating");
 	}
-	checkBits(r.rating.workingRating, 100.00000000000003, "G10 rating");
+	checkBits(ratingOverGoldenPillars(r).workingRating,
+			  100.00000000000003,
+			  "G10 rating");
 
 	const EvaluationResult none = evaluateAll({});
 	checkEqual(
@@ -1936,7 +2084,8 @@ testEpochRatchetInvariantsProperty()
 		const int n = 10 + rng.intn(80);
 		std::vector<ScoreAttempt> attempts;
 		for (int i = 0; i < n; ++i) {
-			const std::string& pid = ids[static_cast<std::size_t>(rng.intn(6))];
+			const std::string& pid = ids[static_cast<std::size_t>(
+			  rng.intn(static_cast<int>(ids.size())))];
 			const std::string& hand = hands[rng.intn(2)];
 			// Half of the plays are at the starting tempo, the working tempo
 			// of every fresh hand.
@@ -1976,8 +2125,8 @@ testEpochRatchetInvariantsProperty()
 
 		const EvaluationResult r = evaluateAll(attempts);
 		const std::string t = sformat("trial %d: ", trial);
-		if (r.pillars.size() != 6) {
-			check(false, t + "expected 6 pillars");
+		if (r.pillars.size() != pillarIds.size()) {
+			check(false, t + "expected one summary per pillar id");
 			continue;
 		}
 		countEpochEvents(r, advances, demotions);
@@ -2226,7 +2375,8 @@ generateMultiMonthStream(Rng& rng, int trial)
 		  handIdx == 1 ? std::string(handRight) : std::string(handLeft);
 		std::string pid = primaryPillar;
 		if (rng.intn(8) == 0) {
-			pid = ids[static_cast<std::size_t>(rng.intn(6))];
+			pid = ids[static_cast<std::size_t>(
+			  rng.intn(static_cast<int>(ids.size())))];
 		}
 
 		int bpm = approxBpm[handIdx];
@@ -2468,6 +2618,9 @@ main()
 	testDemoteAtFloorLogsEvent();
 	testPassDayExtraction();
 	testWaitingHandIsReleased();
+	testPillarIdList();
+	testUnplayedPillarsAndUnchangedOriginals();
+	testEveryPillarFollowsTheSameRules();
 	testCappedStateBeforeRelease();
 	testClimbToTheTopAndMastery();
 	testResultShapeAndOverwrittenFields();
