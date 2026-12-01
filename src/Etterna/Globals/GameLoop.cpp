@@ -15,6 +15,7 @@
 #include "Etterna/Singletons/NetworkSyncManager.h"
 #include "RageUtil/Misc/RageInput.h"
 #include "Etterna/Singletons/ScreenManager.h"
+#include "Etterna/Singletons/TrainingManager.h"
 
 #include <chrono>
 #include <mutex>
@@ -398,6 +399,7 @@ namespace GameLoop {
 			}
 			NSMAN->Update(fDeltaTime);
 			DLMAN->Update(fDeltaTime);
+			TRAININGMAN->Update(fDeltaTime);
 
 			static float deviceCheckWait = 0.f;
 			deviceCheckWait += fDeltaTime;
