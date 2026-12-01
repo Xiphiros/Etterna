@@ -215,7 +215,15 @@ ProfileStore::NormalizeStepsTypeFilter(const std::string& raw) -> std::string
 		lower.push_back(
 		  static_cast<char>(std::tolower(static_cast<unsigned char>(raw[i]))));
 	}
-	if (lower.empty() || lower == "all") {
+	if (lower.rfind("stepstype_", 0) == 0) {
+		lower.erase(0, 10);
+	}
+	for (char& ch : lower) {
+		if (ch == '_') {
+			ch = '-';
+		}
+	}
+	if (lower.empty() || lower == "all" || lower == "invalid") {
 		return "";
 	}
 	if (lower == "4k") {
@@ -277,7 +285,12 @@ ProfileStore::ParseLocalDateTime(const std::string& playedAt,
 	t.tm_min = minute;
 	t.tm_sec = second;
 	t.tm_isdst = -1;
-	const std::time_t epoch = std::mktime(&t);
+	std::time_t epoch = static_cast<std::time_t>(-1);
+	{
+		static std::mutex s_mktimeMutex;
+		std::lock_guard<std::mutex> lock(s_mktimeMutex);
+		epoch = std::mktime(&t);
+	}
 	outEpoch =
 	  (epoch == static_cast<std::time_t>(-1)) ? 0 : static_cast<int64_t>(epoch);
 	return true;
@@ -334,9 +347,14 @@ auto
 ProfileStore::NextPlayId(int64_t playedEpochSec) -> int64_t
 {
 	std::lock_guard<std::mutex> lock(m_idMutex);
-	const int64_t epochMs = playedEpochSec * 1000LL;
-	const int64_t relMs =
-	  epochMs > kSnowflakeEpochMs ? (epochMs - kSnowflakeEpochMs) : 0LL;
+	constexpr int64_t kMaxEpochSec = INT64_MAX / 1000LL;
+	constexpr int64_t kMaxRelMs = (INT64_MAX >> 22) - (1LL << 20);
+	const int64_t clampedSec =
+	  std::clamp<int64_t>(playedEpochSec, 0LL, kMaxEpochSec);
+	const int64_t epochMs = clampedSec * 1000LL;
+	const int64_t relMs = epochMs > kSnowflakeEpochMs
+							? std::min(epochMs - kSnowflakeEpochMs, kMaxRelMs)
+							: 0LL;
 	const int64_t baseId = relMs << 22;
 	int64_t id = baseId;
 	if (id <= m_lastPlayId) {
@@ -428,6 +446,16 @@ ProfileStore::OpenConnectionsAndSchema(const std::string& resolvedDbPath)
 	if (dbPath.has_parent_path()) {
 		std::error_code ec;
 		fs::create_directories(dbPath.parent_path(), ec);
+	}
+	{
+		std::error_code ec;
+		if (fs::exists(dbPath, ec) && !ec) {
+			const auto sz = fs::file_size(dbPath, ec);
+			if (!ec && sz > 0 && sz < 100) {
+				throw SQLite::Exception("Truncated SQLite header",
+										SQLITE_NOTADB);
+			}
+		}
 	}
 	m_writerDb = std::make_unique<SQLite::Database>(
 	  resolvedDbPath,
@@ -826,7 +854,8 @@ ProfileStore::RecomputeRatePb(const std::string& chartKey,
 	  "FROM play_evaluations e "
 	  "JOIN plays p ON p.play_id = e.play_id "
 	  "WHERE p.chart_key = ?1 AND p.rate_permille = ?2 AND e.ruleset_id = ?3 "
-	  "ORDER BY (CASE WHEN e.grade != 'Grade_Failed' THEN 1 ELSE 0 END) DESC, "
+	  "ORDER BY (CASE WHEN e.grade != 'Grade_Failed' AND e.lamp != 'fail' "
+	  "   THEN 1 ELSE 0 END) DESC, "
 	  " e.ssr_norm_percent DESC, e.accuracy DESC, p.played_epoch DESC, "
 	  " p.play_id DESC "
 	  "LIMIT 1;");
@@ -920,6 +949,21 @@ ProfileStore::ApplyUpsertPlay(const PlayUpsertRecord& record, bool recomputePb)
 		}
 	}
 
+	std::string prevChartKey;
+	int prevRatePermille = 0;
+	bool hadPrevPlay = false;
+	if (recomputePb) {
+		SQLite::Statement prevStmt(
+		  *m_writerDb,
+		  "SELECT chart_key, rate_permille FROM plays WHERE score_key = ?1;");
+		prevStmt.bind(1, record.scoreKey);
+		if (prevStmt.executeStep()) {
+			prevChartKey = prevStmt.getColumn(0).getString();
+			prevRatePermille = prevStmt.getColumn(1).getInt();
+			hadPrevPlay = true;
+		}
+	}
+
 	const int64_t candidatePlayId = NextPlayId(playedEpoch);
 	SQLite::Statement stmt(
 	  *m_writerDb,
@@ -998,8 +1042,24 @@ ProfileStore::ApplyUpsertPlay(const PlayUpsertRecord& record, bool recomputePb)
 		ApplyUpsertRating(actualPlayId, rating);
 	}
 	if (recomputePb) {
+		const bool movedGroup =
+		  hadPrevPlay && (prevChartKey != record.chartKey ||
+						  prevRatePermille != record.ratePermille);
+		if (movedGroup) {
+			SQLite::Statement rsStmt(
+			  *m_writerDb,
+			  "SELECT DISTINCT ruleset_id FROM play_evaluations "
+			  "WHERE play_id = ?1;");
+			rsStmt.bind(1, actualPlayId);
+			while (rsStmt.executeStep()) {
+				touchedRulesets.insert(rsStmt.getColumn(0).getString());
+			}
+		}
 		for (const auto& rsId : touchedRulesets) {
 			RecomputeRatePb(record.chartKey, record.ratePermille, rsId);
+			if (movedGroup) {
+				RecomputeRatePb(prevChartKey, prevRatePermille, rsId);
+			}
 		}
 	}
 }
@@ -1019,8 +1079,17 @@ ProfileStore::ExecuteOp(const ProfileStoreWriteOp& op)
 		const bool wasEmpty = (existingCount == 0);
 
 		std::vector<size_t> order(imp->records.size());
-		for (size_t i = 0; i < order.size(); ++i) {
-			order[i] = i;
+		bool hasDuplicateScoreKeys = false;
+		{
+			std::unordered_set<std::string> seenKeys;
+			seenKeys.reserve(imp->records.size());
+			for (size_t i = 0; i < order.size(); ++i) {
+				order[i] = i;
+				const auto& sk = imp->records[i].scoreKey;
+				if (!sk.empty() && !seenKeys.insert(sk).second) {
+					hasDuplicateScoreKeys = true;
+				}
+			}
 		}
 		std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
 			const auto& ra = imp->records[a];
@@ -1030,6 +1099,8 @@ ProfileStore::ExecuteOp(const ProfileStoreWriteOp& op)
 			}
 			return ra.scoreKey < rb.scoreKey;
 		});
+
+		const bool useFastEmptyPb = wasEmpty && !hasDuplicateScoreKeys;
 
 		using PbKey = std::tuple<std::string, int, std::string>;
 		struct PbWinner
@@ -1044,7 +1115,7 @@ ProfileStore::ExecuteOp(const ProfileStoreWriteOp& op)
 		std::map<PbKey, PbWinner> bestByKey;
 		std::set<PbKey> touchedKeys;
 
-		if (wasEmpty) {
+		if (useFastEmptyPb) {
 			for (size_t oi = 0; oi < order.size(); ++oi) {
 				const auto& rec = imp->records[order[oi]];
 				if (rec.scoreKey.empty() || rec.chartKey.empty()) {
@@ -1055,7 +1126,8 @@ ProfileStore::ExecuteOp(const ProfileStoreWriteOp& op)
 					const PbKey key{ rec.chartKey,
 									 rec.ratePermille,
 									 ev.rulesetId };
-					const bool passed = (ev.grade != "Grade_Failed");
+					const bool passed =
+					  (ev.grade != "Grade_Failed" && ev.lamp != "fail");
 					const PbWinner cand{ oi,		  ei,
 										 passed,	  ev.ssrNormPercent,
 										 ev.accuracy, rec.playedEpoch };
@@ -1078,7 +1150,7 @@ ProfileStore::ExecuteOp(const ProfileStoreWriteOp& op)
 		}
 
 		for (size_t oi = 0; oi < order.size(); ++oi) {
-			if (wasEmpty) {
+			if (useFastEmptyPb) {
 				PlayUpsertRecord copy = imp->records[order[oi]];
 				for (size_t ei = 0; ei < copy.evaluations.size(); ++ei) {
 					const PbKey key{ copy.chartKey,
@@ -1099,7 +1171,7 @@ ProfileStore::ExecuteOp(const ProfileStoreWriteOp& op)
 				}
 			}
 		}
-		if (!wasEmpty) {
+		if (!useFastEmptyPb) {
 			for (const auto& [ck, ratePm, rsId] : touchedKeys) {
 				RecomputeRatePb(ck, ratePm, rsId);
 			}
@@ -1477,7 +1549,7 @@ ProfileStore::QueryRecentPBs(int limit,
 		  "FROM play_evaluations e "
 		  "JOIN plays p ON p.play_id = e.play_id "
 		  "WHERE e.ruleset_id = ?1 AND e.is_rate_pb = 1 "
-		  "  AND e.grade != 'Grade_Failed' "
+		  "  AND e.grade != 'Grade_Failed' AND e.lamp != 'fail' "
 		  "  AND (?2 = '' OR p.steps_type = ?2) "
 		  "ORDER BY p.played_epoch DESC, p.play_id DESC "
 		  "LIMIT ?3;");
@@ -1535,43 +1607,49 @@ ProfileStore::QueryJumpBackInCandidates(int limit, const std::string& stepsType)
 	try {
 		SQLite::Statement recentStmt(
 		  *m_readerDb,
-		  "SELECT p.chart_key, "
+		  "WITH recent AS ("
+		  "  SELECT chart_key, COUNT(*) AS play_count, "
+		  "         MAX(played_epoch) AS last_played_epoch "
+		  "  FROM plays "
+		  "  WHERE (?1 = '' OR steps_type = ?1) "
+		  "  GROUP BY chart_key "
+		  "  ORDER BY last_played_epoch DESC "
+		  "  LIMIT ?2"
+		  ") "
+		  "SELECT r.chart_key, "
 		  " (SELECT p2.steps_type FROM plays p2 "
-		  "  WHERE p2.chart_key = p.chart_key "
+		  "  WHERE p2.chart_key = r.chart_key "
 		  "    AND (?1 = '' OR p2.steps_type = ?1) "
 		  "  ORDER BY p2.played_epoch DESC, p2.play_id DESC LIMIT 1) AS st, "
-		  " COUNT(*) AS play_count, "
-		  " MAX(p.played_epoch) AS last_played_epoch, "
+		  " r.play_count, "
+		  " r.last_played_epoch, "
 		  " (SELECT p2.played_at FROM plays p2 "
-		  "  WHERE p2.chart_key = p.chart_key "
+		  "  WHERE p2.chart_key = r.chart_key "
 		  "    AND (?1 = '' OR p2.steps_type = ?1) "
 		  "  ORDER BY p2.played_epoch DESC, p2.play_id DESC LIMIT 1) "
 		  "   AS last_played_at, "
 		  " COALESCE((SELECT MAX(CASE WHEN e.grade != 'Grade_Failed' "
-		  "     THEN e.accuracy ELSE 0.0 END) "
+		  "     AND e.lamp != 'fail' THEN e.accuracy ELSE 0.0 END) "
 		  "   FROM plays p3 JOIN play_evaluations e "
 		  "     ON e.play_id = p3.play_id AND e.ruleset_id = 'wife3:j4' "
-		  "   WHERE p3.chart_key = p.chart_key), 0.0) AS best_score, "
+		  "   WHERE p3.chart_key = r.chart_key), 0.0) AS best_score, "
 		  " COALESCE((SELECT e.grade "
 		  "   FROM plays p3 JOIN play_evaluations e "
 		  "     ON e.play_id = p3.play_id AND e.ruleset_id = 'wife3:j4' "
-		  "   WHERE p3.chart_key = p.chart_key "
+		  "   WHERE p3.chart_key = r.chart_key "
 		  "   ORDER BY e.grade_rank ASC, e.accuracy DESC LIMIT 1), "
 		  "   'Grade_Invalid') AS best_grade, "
 		  " COALESCE((SELECT e.lamp "
 		  "   FROM plays p3 JOIN play_evaluations e "
 		  "     ON e.play_id = p3.play_id AND e.ruleset_id = 'wife3:j4' "
-		  "   WHERE p3.chart_key = p.chart_key "
+		  "   WHERE p3.chart_key = r.chart_key "
 		  "   ORDER BY CASE e.lamp WHEN 'pfc' THEN 5 WHEN 'fc' THEN 4 "
 		  "     WHEN 'sdcb' THEN 3 WHEN 'clear' THEN 2 WHEN 'fail' THEN 1 "
 		  "     ELSE 0 END DESC LIMIT 1), 'none') AS best_lamp, "
 		  " COALESCE((SELECT f.is_favorite FROM profile_chart_flags f "
-		  "   WHERE f.chart_key = p.chart_key), 0) AS is_favorite "
-		  "FROM plays p "
-		  "WHERE (?1 = '' OR p.steps_type = ?1) "
-		  "GROUP BY p.chart_key "
-		  "ORDER BY last_played_epoch DESC "
-		  "LIMIT ?2;");
+		  "   WHERE f.chart_key = r.chart_key), 0) AS is_favorite "
+		  "FROM recent r "
+		  "ORDER BY r.last_played_epoch DESC;");
 		recentStmt.bind(1, normSt);
 		recentStmt.bind(2, fetchLimit);
 		while (recentStmt.executeStep()) {
@@ -1591,22 +1669,65 @@ ProfileStore::QueryJumpBackInCandidates(int limit, const std::string& stepsType)
 
 		SQLite::Statement favStmt(
 		  *m_readerDb,
-		  "SELECT f.chart_key "
-		  "FROM profile_chart_flags f "
-		  "WHERE f.is_favorite = 1 "
-		  "ORDER BY f.updated_epoch DESC, f.chart_key ASC "
-		  "LIMIT ?1;");
+		  "WITH favs AS ("
+		  "  SELECT chart_key, updated_epoch "
+		  "  FROM profile_chart_flags "
+		  "  WHERE is_favorite = 1 "
+		  "  ORDER BY updated_epoch DESC, chart_key ASC "
+		  "  LIMIT ?1"
+		  ") "
+		  "SELECT f.chart_key, "
+		  " COALESCE((SELECT p2.steps_type FROM plays p2 "
+		  "   WHERE p2.chart_key = f.chart_key "
+		  "   ORDER BY p2.played_epoch DESC, p2.play_id DESC LIMIT 1), "
+		  "   'unknown') AS st, "
+		  " (SELECT COUNT(*) FROM plays p2 "
+		  "   WHERE p2.chart_key = f.chart_key) AS play_count, "
+		  " COALESCE((SELECT MAX(p2.played_epoch) FROM plays p2 "
+		  "   WHERE p2.chart_key = f.chart_key), 0) AS last_played_epoch, "
+		  " COALESCE((SELECT p2.played_at FROM plays p2 "
+		  "   WHERE p2.chart_key = f.chart_key "
+		  "   ORDER BY p2.played_epoch DESC, p2.play_id DESC LIMIT 1), '') "
+		  "   AS last_played_at, "
+		  " COALESCE((SELECT MAX(CASE WHEN e.grade != 'Grade_Failed' "
+		  "     AND e.lamp != 'fail' THEN e.accuracy ELSE 0.0 END) "
+		  "   FROM plays p3 JOIN play_evaluations e "
+		  "     ON e.play_id = p3.play_id AND e.ruleset_id = 'wife3:j4' "
+		  "   WHERE p3.chart_key = f.chart_key), 0.0) AS best_score, "
+		  " COALESCE((SELECT e.grade "
+		  "   FROM plays p3 JOIN play_evaluations e "
+		  "     ON e.play_id = p3.play_id AND e.ruleset_id = 'wife3:j4' "
+		  "   WHERE p3.chart_key = f.chart_key "
+		  "   ORDER BY e.grade_rank ASC, e.accuracy DESC LIMIT 1), "
+		  "   'Grade_Invalid') AS best_grade, "
+		  " COALESCE((SELECT e.lamp "
+		  "   FROM plays p3 JOIN play_evaluations e "
+		  "     ON e.play_id = p3.play_id AND e.ruleset_id = 'wife3:j4' "
+		  "   WHERE p3.chart_key = f.chart_key "
+		  "   ORDER BY CASE e.lamp WHEN 'pfc' THEN 5 WHEN 'fc' THEN 4 "
+		  "     WHEN 'sdcb' THEN 3 WHEN 'clear' THEN 2 WHEN 'fail' THEN 1 "
+		  "     ELSE 0 END DESC LIMIT 1), 'none') AS best_lamp "
+		  "FROM favs f "
+		  "ORDER BY f.updated_epoch DESC, f.chart_key ASC;");
 		favStmt.bind(1, fetchLimit);
 		while (favStmt.executeStep()) {
 			const std::string ck = favStmt.getColumn(0).getString();
 			if (seenChartKeys.find(ck) != seenChartKeys.end()) {
 				continue;
 			}
+			const std::string st = favStmt.getColumn(1).getString();
+			if (!normSt.empty() && st != "unknown" && st != normSt) {
+				continue;
+			}
 			JumpBackInCandidate c;
 			c.chartKey = ck;
-			c.stepsType = "unknown";
-			c.bestGrade = "Grade_Invalid";
-			c.lamp = "none";
+			c.stepsType = st;
+			c.playCount = favStmt.getColumn(2).getInt();
+			c.lastPlayedEpoch = favStmt.getColumn(3).getInt64();
+			c.lastPlayedAt = favStmt.getColumn(4).getString();
+			c.bestScore = favStmt.getColumn(5).getDouble();
+			c.bestGrade = favStmt.getColumn(6).getString();
+			c.lamp = favStmt.getColumn(7).getString();
 			c.isFavorite = true;
 			seenChartKeys.insert(ck);
 			results.push_back(std::move(c));
