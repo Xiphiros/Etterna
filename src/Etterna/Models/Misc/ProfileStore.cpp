@@ -1,5 +1,7 @@
 #include "ProfileStore.h"
 
+#include "Etterna/Models/Training/BenchmarkKeySet.h"
+
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <sqlite3.h>
 
@@ -183,6 +185,27 @@ CREATE INDEX IF NOT EXISTS idx_ratings_family_overall
 CREATE INDEX IF NOT EXISTS idx_flags_favorite
     ON profile_chart_flags(updated_epoch DESC) WHERE is_favorite = 1;
 )SQL";
+
+// Lists the benchmark chart keys in a table local to this connection, for the
+// queries that leave benchmark charts out. A TEMP table lives outside the
+// profile database file, so no stored row or schema changes. It must exist
+// before query_only is switched on, because that pragma rejects every write
+// transaction, the temp database included.
+void
+FillBenchmarkKeyTable(SQLite::Database& db)
+{
+	db.exec("CREATE TEMP TABLE IF NOT EXISTS benchmark_keys ("
+			"chart_key TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;");
+	SQLite::Transaction tx(db);
+	SQLite::Statement insertStmt(
+	  db, "INSERT OR IGNORE INTO temp.benchmark_keys(chart_key) VALUES(?1);");
+	for (const auto& key : Benchmark::BenchmarkKeys()) {
+		insertStmt.bind(1, key);
+		insertStmt.exec();
+		insertStmt.reset();
+	}
+	tx.commit();
+}
 
 } // namespace
 
@@ -383,9 +406,17 @@ void
 ProfileStore::ConfigureReaderPragmas()
 {
 	m_readerDb->exec("PRAGMA busy_timeout=5000;");
-	m_readerDb->exec("PRAGMA query_only=ON;");
+	// Changing temp_store drops existing temp tables, so it precedes the fill;
+	// query_only follows it.
 	m_readerDb->exec("PRAGMA temp_store=MEMORY;");
 	m_readerDb->exec("PRAGMA cache_size=-8192;");
+	try {
+		FillBenchmarkKeyTable(*m_readerDb);
+	} catch (const std::exception& e) {
+		LogWarn("Failed to list benchmark charts for profile db queries: " +
+				std::string(e.what()));
+	}
+	m_readerDb->exec("PRAGMA query_only=ON;");
 }
 
 void
@@ -1551,6 +1582,11 @@ ProfileStore::QueryRecentPBs(int limit,
 		  "WHERE e.ruleset_id = ?1 AND e.is_rate_pb = 1 "
 		  "  AND e.grade != 'Grade_Failed' AND e.lamp != 'fail' "
 		  "  AND (?2 = '' OR p.steps_type = ?2) "
+		  // Benchmark charts are practice drills whose ratings are not
+		  // comparable with songs. The filter sits in the WHERE clause so
+		  // LIMIT counts only the rows that are returned.
+		  "  AND p.chart_key NOT IN (SELECT chart_key FROM "
+		  "temp.benchmark_keys) "
 		  "ORDER BY p.played_epoch DESC, p.play_id DESC "
 		  "LIMIT ?3;");
 		stmt.bind(1, effectiveRs);
@@ -1612,6 +1648,11 @@ ProfileStore::QueryJumpBackInCandidates(int limit, const std::string& stepsType)
 		  "         MAX(played_epoch) AS last_played_epoch "
 		  "  FROM plays "
 		  "  WHERE (?1 = '' OR steps_type = ?1) "
+		  // Benchmark charts are practice drills whose ratings are not
+		  // comparable with songs. The filter precedes GROUP BY and LIMIT
+		  // so the limit counts only the charts that are returned.
+		  "    AND chart_key NOT IN (SELECT chart_key FROM "
+		  "temp.benchmark_keys) "
 		  "  GROUP BY chart_key "
 		  "  ORDER BY last_played_epoch DESC "
 		  "  LIMIT ?2"
@@ -1673,6 +1714,9 @@ ProfileStore::QueryJumpBackInCandidates(int limit, const std::string& stepsType)
 		  "  SELECT chart_key, updated_epoch "
 		  "  FROM profile_chart_flags "
 		  "  WHERE is_favorite = 1 "
+		  // Same rule as above: filter before LIMIT.
+		  "    AND chart_key NOT IN (SELECT chart_key FROM "
+		  "temp.benchmark_keys) "
 		  "  ORDER BY updated_epoch DESC, chart_key ASC "
 		  "  LIMIT ?1"
 		  ") "
