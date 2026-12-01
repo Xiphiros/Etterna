@@ -60,6 +60,7 @@
 #include "Etterna/Singletons/MessageManager.h"
 #include "Etterna/Singletons/NetworkSyncManager.h"
 #include "Etterna/Singletons/StatsManager.h"
+#include "Etterna/Singletons/TrainingManager.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -294,6 +295,7 @@ ShutdownGame()
 		SOUNDMAN->Shutdown();
 
 	SAFE_DELETE(SCREENMAN);
+	SAFE_DELETE(TRAININGMAN);
 	SAFE_DELETE(STATSMAN);
 	SAFE_DELETE(MESSAGEMAN);
 	SAFE_DELETE(NSMAN);
@@ -1247,6 +1249,7 @@ sm_main(int argc, char* argv[])
 	STATSMAN = new StatsManager;
 
 	FILTERMAN = new FilterManager;
+	TRAININGMAN = new TrainingManager;
 
 	/* If the user has tried to quit during the loading, do it before creating
 	 * the main window. This prevents going to full screen just to quit. */
