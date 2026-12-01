@@ -1,0 +1,139 @@
+#ifndef TRAINING_MODEL_H
+#define TRAINING_MODEL_H
+
+#include "TrainingTypes.h"
+
+#include <array>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/* The rules that turn a player's attempts on the benchmark charts into each
+ * hand's working tempo per pillar and one overall rating.
+ *
+ * A hand moves up one step when it plays a clean pass on two distinct days at
+ * its working tempo, or one very clean play. It moves down on a clearly bad
+ * play or on two tension failures in a row. One hand never works more than one
+ * step above the other.
+ *
+ * Every threshold is a named constant below, and the tempo-to-rating mapping
+ * and the rank table are data, so tuning them is an edit of one table.
+ *
+ * This unit includes only the C++ standard library. The evaluation is a pure
+ * function of its input: no global state, no locale, no clock. */
+namespace Training {
+
+/** A play counts toward the ratchet only when at least this fraction of the
+ * chart was played. */
+constexpr double minCompletionRatio = 0.75;
+/** A clean pass needs the overall score and both halves at or above this. */
+constexpr double cleanPassWifeMin = 97.0;
+/** One play with the overall score and both halves at or above this advances
+ * the hand at once. */
+constexpr double fastTrackWifeMin = 98.5;
+/** A finger spread gap above this fails a play only when one of the two
+ * fingers also exceeds cleanSpreadSdCeilingMs. */
+constexpr double maxCleanSpreadGapMs = 3.0;
+constexpr double cleanSpreadSdCeilingMs = 16.0;
+/** A clean pass has a combo-break share below this percent. */
+constexpr double maxCleanCbShare = 1.5;
+/** A play below the first, or either half below the second, demotes. */
+constexpr double demoteOverallWifeMin = 95.5;
+constexpr double demoteHalfWifeMin = 95.0;
+/** At least this many order swaps demote. */
+constexpr int demoteOrderSwapsMin = 2;
+/** A combo-break share above this percent demotes. */
+constexpr double demoteMaxCbShare = 3.0;
+constexpr int passDaysToAdvance = 2;
+/** This many tension or spread-gap failures in a row demote. */
+constexpr int softFailStreakLimit = 2;
+
+/** One point of the tempo-to-rating mapping. Between two points the rating is
+ * linear in the tempo; outside the first and last point it is flat. Points are
+ * in ascending tempo order. */
+struct RatingAnchor
+{
+	int bpm = 0;
+	double rating = 0.0;
+};
+
+constexpr std::array<RatingAnchor, 2> ratingAnchors = { {
+  { minBpm, 100.0 },
+  { maxBpm, 1200.0 },
+} };
+
+/** A rank starts at minRating and lasts until the next rank's minRating. Ranks
+ * are in ascending order and the first is the floor. */
+struct RankTier
+{
+	std::string_view name;
+	double minRating = 0.0;
+};
+
+constexpr std::array<RankTier, 10> rankTiers = { {
+  { "Iron", 100.0 },
+  { "Bronze", 200.0 },
+  { "Silver", 300.0 },
+  { "Gold", 450.0 },
+  { "Platinum", 600.0 },
+  { "Diamond", 750.0 },
+  { "Jade", 900.0 },
+  { "Master", 1025.0 },
+  { "Grandmaster", 1125.0 },
+  { "Celestial", 1200.0 },
+} };
+
+/** Where a rating sits among the ranks. */
+struct RankPosition
+{
+	int index = 0;
+	/** Equal to index at the top rank. */
+	int nextIndex = 0;
+	double nextRating = 0.0;
+	/** Fraction of the way from this rank to the next, 0 to 1; 1 at the top. */
+	double progress = 0.0;
+};
+
+/** Maps a tempo onto the rating scale through ratingAnchors, clamping to the
+ * first and last anchor. NaN stays NaN. */
+double
+bpmToRating(double bpm);
+
+/** The rank a rating falls in; a rating below the first rank is in the first.
+ * A NaN rating is in the first rank with a NaN progress. */
+RankPosition
+rankForRating(double rating);
+
+/** The overall rating over the pillar summaries: the harmonic mean of their
+ * working tempos, and of their peak tempos, mapped through bpmToRating(). An
+ * empty list gives the floor rating at the lowest tempo. */
+RatingSummary
+computeRatingSummary(const std::vector<PillarSummary>& pillars);
+
+/** Orders attempts by dateTime, then scoreKey, then hand, all as byte-wise
+ * text. Attempts equal on all three keep their input order. */
+void
+sortAttemptsChronologically(std::vector<ScoreAttempt>& attempts);
+
+struct EvaluationResult
+{
+	/** One summary per id in pillarIds, in that order. */
+	std::vector<PillarSummary> pillars;
+	RatingSummary rating;
+	/** Per pillar id, the attempts of that pillar in evaluation order with
+	 * qualifiesPass, triggersDemote and verdict filled in. Every id in
+	 * pillarIds is present, possibly with an empty list. Attempts of other
+	 * pillars are dropped. */
+	std::map<std::string, std::vector<ScoreAttempt>> attemptsByPillar;
+};
+
+/** Replays the attempts of each pillar in time order through the rules.
+ * The result depends only on the attempts, never on their order in the input
+ * beyond the tie rule of sortAttemptsChronologically(). */
+EvaluationResult
+evaluateAll(const std::vector<ScoreAttempt>& attempts);
+
+} // namespace Training
+
+#endif
