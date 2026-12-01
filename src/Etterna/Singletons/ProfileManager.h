@@ -120,7 +120,8 @@ class ProfileManager
 	static auto BuildEvaluationFromRulesetResult(
 	  const RulesetEngine::EvaluationResult& res,
 	  const RulesetEngine::RulesetSpec& spec,
-	  const std::string& fallbackSource = "input_data") -> PlayEvaluationRecord;
+	  const std::string& fallbackSource = "input_data",
+	  bool stageFailed = false) -> PlayEvaluationRecord;
 	static auto BuildPlayUpsertRecord(const HighScore& hs,
 									  const Steps* steps,
 									  bool hasInputData,
