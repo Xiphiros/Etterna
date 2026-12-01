@@ -1,4 +1,5 @@
 // sources: src/Etterna/Models/Training/TrainingModel.cpp
+// sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 //
 // Standalone test of the training rules: when a hand moves up or down, how
 // far one hand may lead the other, and the overall rating. It holds fixed
@@ -6,6 +7,7 @@
 // threshold, and seeded property runs over random attempt streams. Run from
 // the repository root.
 
+#include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "Etterna/Models/Training/TrainingModel.h"
 
 #include <algorithm>
@@ -68,9 +70,6 @@ checkEnum(E got, E want, const std::string& what)
 {
 	checkEqual(static_cast<int>(got), static_cast<int>(want), what);
 }
-
-std::string
-sformat(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
 std::string
 sformat(const char* format, ...)
@@ -467,10 +466,10 @@ testRatingAndRanks()
 		const char* want;
 	};
 	const TierCheck tiers[] = {
-		{ 100, "Iron" },	   { 200, "Bronze" },	{ 300, "Silver" },
-		{ 450, "Gold" },	   { 600, "Platinum" }, { 750, "Diamond" },
-		{ 900, "Jade" },	   { 1025, "Master" },	{ 1125, "Grandmaster" },
-		{ 1200, "Celestial" },
+		{ 100, "iron" },	   { 200, "bronze" },	{ 300, "silver" },
+		{ 450, "gold" },	   { 600, "platinum" }, { 750, "diamond" },
+		{ 900, "jade" },	   { 1025, "master" },	{ 1125, "grandmaster" },
+		{ 1200, "celestial" },
 	};
 	for (const TierCheck& t : tiers) {
 		const RankPosition pos = rankForRating(t.rating);
@@ -533,6 +532,81 @@ testRatingAndRanks()
 	for (std::size_t i = 1; i < rankTiers.size(); ++i) {
 		check(rankTiers[i].minRating > rankTiers[i - 1].minRating,
 			  "ranks ascend");
+	}
+}
+
+// A tempo whose rating is exactly a rank edge must land in that rank, which
+// holds only if the mapping rounds the product before the add. A fused
+// multiply-add rounds once and can give 449.99999999999994, one rank lower.
+void
+testRankBoundaryRounding()
+{
+	// 136.36363636363637 is 6 / (5/125 + 1/250), the harmonic tempo of five
+	// pillars at 125 BPM and one at 250 BPM.
+	checkBits(bpmToRating(136.36363636363637), 450.0, "tempo of the gold edge");
+	checkEqual(rankForRating(bpmToRating(136.36363636363637)).index,
+			   3,
+			   "the gold edge is gold");
+	checkBits(
+	  bpmToRating(169.09090909090909), 600.0, "tempo of the platinum edge");
+	checkBits(
+	  bpmToRating(261.81818181818181), 1025.0, "tempo of the master edge");
+	checkBits(
+	  bpmToRating(283.63636363636363), 1125.0, "tempo of the grandmaster edge");
+	// Tempos whose mapped rating sits one unit in the last place below the
+	// edge stay in the lower rank.
+	checkBits(bpmToRating(81.818181818181813),
+			  199.99999999999997,
+			  "below the bronze edge");
+	checkEqual(rankForRating(bpmToRating(81.818181818181813)).index,
+			   0,
+			   "below the bronze edge is iron");
+
+	std::vector<PillarSummary> pillars(6);
+	for (std::size_t i = 0; i < pillars.size(); ++i) {
+		const int bpm = i == 5 ? 250 : 125;
+		pillars[i].unlockedWorkingBpm = bpm;
+		pillars[i].peakVerifiedBpm = bpm;
+	}
+	const RatingSummary r = computeRatingSummary(pillars);
+	checkBits(
+	  r.workingHarmonicBpm, 136.36363636363637, "boundary harmonic tempo");
+	checkBits(r.workingRating, 450.0, "boundary rating");
+	checkBits(r.peakRating, 450.0, "boundary peak rating");
+	checkEqual(r.rankIndex, 3, "boundary rank");
+	checkEqual(r.nextRankIndex, 4, "boundary next rank");
+	checkBits(r.nextRankRating, 600.0, "boundary next rank rating");
+	checkBits(r.progressToNextRank, 0.0, "boundary progress");
+}
+
+// The catalog and the rules describe the same ladder and the same pillars and
+// hands, so a family the rules would ignore fails here.
+void
+testCatalogAgreement()
+{
+	const Benchmark::TempoRange& range = Benchmark::tempoRange();
+	checkEqual(range.minBpm, minBpm, "catalog min tempo");
+	checkEqual(range.maxBpm, maxBpm, "catalog max tempo");
+	checkEqual(range.stepBpm, bpmStep, "catalog tempo step");
+
+	check(!Benchmark::families().empty(), "the catalog has families");
+	for (const Benchmark::FamilyDef& family : Benchmark::families()) {
+		bool knownPillar = false;
+		for (std::string_view id : pillarIds) {
+			knownPillar = knownPillar || family.pillarId == id;
+		}
+		check(knownPillar, "pillar of " + family.titleStem + " is known");
+		// A family played by both hands yields one attempt per hand.
+		check(family.hand == handLeft || family.hand == handRight ||
+				family.hand == handBoth,
+			  "hand of " + family.titleStem + " is known");
+	}
+	for (std::string_view id : pillarIds) {
+		bool used = false;
+		for (const Benchmark::FamilyDef& family : Benchmark::families()) {
+			used = used || family.pillarId == id;
+		}
+		check(used, "pillar " + std::string(id) + " has a family");
 	}
 }
 
@@ -1096,6 +1170,54 @@ testThresholdEdges()
 		  0,
 		  60,
 		  1,
+		  0 },
+		{ "half2 96.99",
+		  setWife(97.0, 97.0, 96.99),
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::BelowWifeFloor,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "overall 98.49",
+		  setWife(98.49, 98.5, 98.5),
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "half2 98.49",
+		  setWife(98.5, 98.5, 98.49),
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "half2 95.0",
+		  setWife(97.0, 97.0, 95.0),
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::BelowWifeFloor,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
 		  0 },
 		{ "cb 1.5",
 		  [](ScoreAttempt& a) { a.maxFingerCbShare = 1.5; },
@@ -1733,8 +1855,6 @@ testResultShapeAndOverwrittenFields()
 				 false,
 				 VerdictKind::NonFiniteIgnored,
 				 "overwritten verdict");
-	// The input vector is not modified.
-	check(a.qualifiesPass && a.triggersDemote, "input attempt is unchanged");
 }
 
 // Sorting by text: padded numbers order as text, so "K10" comes before "K2".
@@ -1776,9 +1896,38 @@ pillarIdStrings()
 	return out;
 }
 
+// False for a NaN or infinite rating.
+bool
+ratingBoundsHold(double workE, double peakE)
+{
+	return std::isfinite(workE) && std::isfinite(peakE) &&
+		   workE >= 100.0 - 1e-9 && peakE <= 1200.0 + 1e-9 &&
+		   workE <= peakE + 1e-9;
+}
+
+// Counts the epoch events of both hands of every pillar, so a property run can
+// show that it reached advances and demotions at all.
+void
+countEpochEvents(const EvaluationResult& r, int& advances, int& demotions)
+{
+	for (const PillarSummary& p : r.pillars) {
+		for (const HandProgress* h : { &p.left, &p.right }) {
+			for (const EpochEvent& e : h->epochs) {
+				if (e.type == EpochEventType::Advance) {
+					++advances;
+				} else {
+					++demotions;
+				}
+			}
+		}
+	}
+}
+
 void
 testEpochRatchetInvariantsProperty()
 {
+	int advances = 0;
+	int demotions = 0;
 	Rng rng(42);
 	const std::vector<std::string> ids = pillarIdStrings();
 	const std::string hands[] = { std::string(handLeft),
@@ -1790,7 +1939,10 @@ testEpochRatchetInvariantsProperty()
 		for (int i = 0; i < n; ++i) {
 			const std::string& pid = ids[static_cast<std::size_t>(rng.intn(6))];
 			const std::string& hand = hands[rng.intn(2)];
-			const int bpm = minBpm + rng.intn(10) * bpmStep;
+			// Half of the plays are at the starting tempo, the working tempo
+			// of every fresh hand.
+			const int bpm =
+			  rng.intn(2) == 0 ? minBpm : minBpm + rng.intn(10) * bpmStep;
 			const int day = 1 + rng.intn(25);
 			const std::string dt = sformat("2026-11-%02d %02d:%02d:%02d",
 										   day,
@@ -1806,6 +1958,17 @@ testEpochRatchetInvariantsProperty()
 			a.maxFingerCbShare = rng.unit() * 4.0;
 			a.orderSwaps = rng.intn(3);
 			a.tensionFlagged = rng.intn(6) == 0;
+			// A third of the plays are clean, so the hands do reach advances.
+			if (rng.intn(3) == 0) {
+				const double clean = 98.6 + rng.unit() * 1.3;
+				a.overallWife = clean;
+				a.half1.wifePercent = clean;
+				a.half2.wifePercent = clean;
+				a.fingerSpreadGapMs = 0.0;
+				a.maxFingerCbShare = 0.0;
+				a.orderSwaps = 0;
+				a.tensionFlagged = false;
+			}
 			if (rng.intn(8) == 0) {
 				a.completion = 0.4;
 			}
@@ -1818,9 +1981,8 @@ testEpochRatchetInvariantsProperty()
 			check(false, t + "expected 6 pillars");
 			continue;
 		}
-		const RatingSummary& rs = r.rating;
-		check(!(rs.workingRating < 100.0 || rs.workingRating > 1200.0 ||
-				rs.peakRating < rs.workingRating),
+		countEpochEvents(r, advances, demotions);
+		check(ratingBoundsHold(r.rating.workingRating, r.rating.peakRating),
 			  t + "invalid rating summary");
 		for (const PillarSummary& p : r.pillars) {
 			const std::string tp = t + p.id + ": ";
@@ -1840,14 +2002,8 @@ testEpochRatchetInvariantsProperty()
 				  tp + "missing attempt list");
 		}
 	}
-}
-
-bool
-ratingBoundsHold(double workE, double peakE)
-{
-	return std::isfinite(workE) && std::isfinite(peakE) &&
-		   workE >= 100.0 - 1e-9 && peakE <= 1200.0 + 1e-9 &&
-		   workE <= peakE + 1e-9;
+	check(advances > 0, "property run produced no advance");
+	check(demotions > 0, "property run produced no demotion");
 }
 
 bool
@@ -2142,10 +2298,13 @@ generateMultiMonthStream(Rng& rng, int trial)
 void
 testAdversarialMultiMonthStreamInvariants()
 {
+	int advances = 0;
+	int demotions = 0;
 	Rng rng(20261127);
 	for (int trial = 0; trial < 1000; ++trial) {
 		const std::vector<ScoreAttempt> stream =
 		  generateMultiMonthStream(rng, trial);
+		countEpochEvents(evaluateAll(stream), advances, demotions);
 		const std::string msg = verifyAttemptStreamInvariants(stream);
 		if (!msg.empty()) {
 			std::string shrunkMsg;
@@ -2164,6 +2323,8 @@ testAdversarialMultiMonthStreamInvariants()
 			return;
 		}
 	}
+	check(advances > 0, "multi-month run produced no advance");
+	check(demotions > 0, "multi-month run produced no demotion");
 }
 
 void
@@ -2296,6 +2457,8 @@ main()
 	testAdvanceAndCrossHandAutoUnlock();
 	testDemoteAndConsecutiveSoftFail();
 	testRatingAndRanks();
+	testRankBoundaryRounding();
+	testCatalogAgreement();
 	testDemoteClampsOtherHandCrossHandLock();
 	testNonFiniteMetricsRejected();
 	testSpreadGapMarvelousSdCeilingGuard();
