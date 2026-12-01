@@ -584,6 +584,18 @@ evaluatePillar(std::string_view pillarId, std::vector<ScoreAttempt> attempts)
 	return { std::move(summary), std::move(attempts) };
 }
 
+// The pillar summaries that count toward the overall rating. Every pillar
+// counts, so a pillar the player never played stands at the lowest tempo and
+// holds the rating down. This is the one place that decides which pillars
+// count: a rule that skips unplayed pillars, or counts a fixed subset, changes
+// only this function.
+auto
+pillarsForRating(const std::vector<PillarSummary>& pillars)
+  -> std::vector<PillarSummary>
+{
+	return pillars;
+}
+
 } // namespace
 
 auto
@@ -724,7 +736,7 @@ evaluateAll(std::vector<ScoreAttempt> attempts) -> EvaluationResult
 		result.pillars.push_back(std::move(summary));
 		result.attemptsByPillar[std::string(id)] = std::move(annotated);
 	}
-	result.rating = computeRatingSummary(result.pillars);
+	result.rating = computeRatingSummary(pillarsForRating(result.pillars));
 	return result;
 }
 
