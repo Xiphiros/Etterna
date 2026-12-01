@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <utility>
 
@@ -29,6 +30,14 @@ EnginePoints(float offsetSeconds, float timingScale) -> float
 	return wife3(offsetSeconds, timingScale);
 }
 
+/** A float of the score XML as the profile loader reads it back: its
+ * StringToFloat turns the text of a NaN or an infinity into 0. */
+auto
+SavedXmlSixDecimals(float value) -> double
+{
+	return std::isfinite(value) ? Training::savedSixDecimals(value) : 0.0;
+}
+
 } // namespace
 
 namespace Training {
@@ -40,11 +49,15 @@ playFactsFromScore(const HighScore& score, float groupRate) -> PlayFacts
 	facts.scoreKey = score.GetScoreKey();
 	facts.chartKey = score.GetChartKey();
 	facts.dateTime = score.GetDateTime().GetString();
-	facts.wifeScore = savedSixDecimals(score.GetWifeScore());
+	facts.wifeScore = SavedXmlSixDecimals(score.GetWifeScore());
 	facts.groupRate = savedThreeDecimals(groupRate);
+	// After a restart the score's rate is its group's, which is always finite;
+	// a non-finite rate in memory takes the same value.
 	const auto ownRate = score.GetMusicRate();
-	facts.rate = ownRate > 0.F ? savedSixDecimals(ownRate) : facts.groupRate;
-	facts.judgeScale = savedSixDecimals(score.GetJudgeScale());
+	facts.rate = std::isfinite(ownRate) && ownRate > 0.F
+				   ? savedSixDecimals(ownRate)
+				   : facts.groupRate;
+	facts.judgeScale = SavedXmlSixDecimals(score.GetJudgeScale());
 	facts.valid = score.GetEtternaValid();
 	// CreateEttNode writes the grade of the wife score, not the stored grade.
 	facts.grade = GradeToString(score.GetWifeGrade());
@@ -298,7 +311,8 @@ TrainingProgress::AddFinalizedScore(HighScore& score) -> bool
 		return false;
 	}
 	const auto& scoreKey = score.GetScoreKey();
-	if (scoreKey.empty() ||
+	// lround of a non-finite rate has no defined result.
+	if (scoreKey.empty() || !std::isfinite(score.GetMusicRate()) ||
 		Benchmark::findChart(m_Catalog, score.GetChartKey()) == nullptr) {
 		return false;
 	}
@@ -306,9 +320,23 @@ TrainingProgress::AddFinalizedScore(HighScore& score) -> bool
 	const auto rateKey = ScoresForChart::RateToKey(score.GetMusicRate());
 
 	if (m_bRebuilding) {
-		if (m_Seen.insert(scoreKey).second) {
-			m_Queue.push_back(
-			  QueuedScore{ score.GetChartKey(), rateKey, scoreKey });
+		// Measured from the score itself, so a score the score manager has not
+		// filed yet is not lost; the rebuild's Publish includes it. An entry
+		// already queued for the key is dropped so the score is measured once.
+		auto handled = m_Seen.insert(scoreKey).second;
+		const auto queued = std::find_if(m_Queue.begin(),
+										 m_Queue.end(),
+										 [&scoreKey](const QueuedScore& entry) {
+											 return entry.scoreKey == scoreKey;
+										 });
+		if (queued != m_Queue.end()) {
+			m_Queue.erase(queued);
+			handled = true;
+		}
+		if (handled) {
+			++m_ScoresDone;
+			Store(scoreKey,
+				  MeasureScore(score, ScoresForChart::KeyToRate(rateKey)));
 		}
 		return true;
 	}
