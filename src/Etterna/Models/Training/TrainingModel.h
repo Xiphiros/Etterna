@@ -157,6 +157,8 @@ struct EvaluationResult
 {
 	/** One summary per id in pillarIds, in that order. */
 	std::vector<PillarSummary> pillars;
+	/** The overall rating over every pillar summary, a pillar without attempts
+	 * included at the lowest tempo. */
 	RatingSummary rating;
 	/** Per pillar id, the attempts of that pillar in evaluation order with
 	 * qualifiesPass, triggersDemote and verdict filled in. Every id in
