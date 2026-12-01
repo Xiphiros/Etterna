@@ -43,6 +43,7 @@ class FilterManager
 	// Chart's skillset's MSD is the highest of all the MSDS of that
 	// skillset for all charts for that song.
 	StepsType FilterStepsType = StepsType_Invalid;
+	StepsType KeyModeFilter = StepsType_Invalid;
 
 	[[nodiscard]] auto AnyActiveNumericFilter() const -> bool;
 	[[nodiscard]] auto AnyActiveFilter() const -> bool;
