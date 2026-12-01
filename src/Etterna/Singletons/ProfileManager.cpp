@@ -779,7 +779,8 @@ auto
 ProfileManager::BuildEvaluationFromRulesetResult(
   const RulesetEngine::EvaluationResult& res,
   const RulesetEngine::RulesetSpec& spec,
-  const std::string& fallbackSource) -> PlayEvaluationRecord
+  const std::string& fallbackSource,
+  bool stageFailed) -> PlayEvaluationRecord
 {
 	PlayEvaluationRecord ev;
 	ev.rulesetId = FormatRulesetId(spec);
@@ -801,14 +802,15 @@ ProfileManager::BuildEvaluationFromRulesetResult(
 	ev.minesHit = res.mines_hit;
 	ev.meanMs = res.mean_ms;
 	ev.sdMs = res.sd_ms;
-	ev.lamp = ProfileStore::ComputeLamp(ev.grade,
-										ev.tW1,
-										ev.tW2,
-										ev.tW3,
-										ev.tW4,
-										ev.tW5,
-										ev.tMiss,
-										ev.comboBreaks);
+	ev.lamp = stageFailed ? "fail"
+						  : ProfileStore::ComputeLamp(ev.grade,
+													  ev.tW1,
+													  ev.tW2,
+													  ev.tW3,
+													  ev.tW4,
+													  ev.tW5,
+													  ev.tMiss,
+													  ev.comboBreaks);
 	return ev;
 }
 
