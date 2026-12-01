@@ -45,6 +45,11 @@ class ScreenSelectMusic : public ScreenWithMenuElements
 	bool SelectCurrent(PlayerNumber pn,
 					   GameplayMode mode = GameplayMode_Normal);
 
+	/** Starts normal gameplay on a song and steps that are not on the wheel.
+	 * Returns false, and changes nothing, unless the screen is waiting for a
+	 * song and a human, score-saving, normal-mode play is possible. */
+	bool StartPrivateChart(Song* pSong, Steps* pSteps);
+
 	// ScreenWithMenuElements override: never play music here; we do it ourself.
 	void StartPlayingMusic() override {}
 
