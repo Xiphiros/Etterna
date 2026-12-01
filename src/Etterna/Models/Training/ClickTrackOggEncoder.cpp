@@ -44,10 +44,10 @@ class Encoder
 	}
 
 	// False when any library call fails.
-	bool Run(const std::vector<std::int16_t>& samples,
+	auto run(const std::vector<std::int16_t>& samples,
 			 int sampleRate,
 			 float quality,
-			 std::vector<std::uint8_t>& out)
+			 std::vector<std::uint8_t>& out) -> bool
 	{
 		vorbis_info_init(&vi);
 		infoReady = true;
@@ -66,7 +66,7 @@ class Encoder
 			return false;
 		streamReady = true;
 
-		if (!WriteHeaders(out))
+		if (!writeHeaders(out))
 			return false;
 
 		for (std::size_t pos = 0; pos < samples.size(); pos += kChunkFrames) {
@@ -79,7 +79,7 @@ class Encoder
 				  static_cast<float>(samples[pos + i]) * kInt16ToUnit;
 			if (vorbis_analysis_wrote(&vd, static_cast<int>(n)) != 0)
 				return false;
-			if (!DrainBlocks(out))
+			if (!drainBlocks(out))
 				return false;
 		}
 
@@ -87,14 +87,14 @@ class Encoder
 		// end-of-stream page, which fixes the exact length, are never written.
 		if (vorbis_analysis_wrote(&vd, 0) != 0)
 			return false;
-		return DrainBlocks(out) && sawEndOfStream;
+		return drainBlocks(out) && sawEndOfStream;
 	}
 
   private:
 	// Flushing after the three header packets ends the header pages, so the
 	// first audio packet begins a fresh page, as the Vorbis I specification
 	// requires (Appendix A, "Embedding Vorbis into an Ogg stream").
-	bool WriteHeaders(std::vector<std::uint8_t>& out)
+	auto writeHeaders(std::vector<std::uint8_t>& out) -> bool
 	{
 		ogg_packet ident;
 		ogg_packet comment;
@@ -107,12 +107,12 @@ class Encoder
 			return false;
 		ogg_page og;
 		while (ogg_stream_flush(&os, &og) != 0)
-			AppendPage(og, out);
+			appendPage(og, out);
 		return true;
 	}
 
 	// Moves every block the analysis can complete into packets and pages.
-	bool DrainBlocks(std::vector<std::uint8_t>& out)
+	auto drainBlocks(std::vector<std::uint8_t>& out) -> bool
 	{
 		for (;;) {
 			const int blocks = vorbis_analysis_blockout(&vd, &vb);
@@ -135,12 +135,12 @@ class Encoder
 					return false;
 				ogg_page og;
 				while (ogg_stream_pageout(&os, &og) != 0)
-					AppendPage(og, out);
+					appendPage(og, out);
 			}
 		}
 	}
 
-	void AppendPage(const ogg_page& og, std::vector<std::uint8_t>& out)
+	auto appendPage(const ogg_page& og, std::vector<std::uint8_t>& out) -> void
 	{
 		const auto* header = static_cast<const std::uint8_t*>(og.header);
 		const auto* body = static_cast<const std::uint8_t*>(og.body);
@@ -165,10 +165,10 @@ class Encoder
 
 } // namespace
 
-std::vector<std::uint8_t>
-EncodeOggVorbis(const std::vector<std::int16_t>& samples,
+auto
+encodeOggVorbis(const std::vector<std::int16_t>& samples,
 				int sampleRate,
-				float quality)
+				float quality) -> std::vector<std::uint8_t>
 {
 	// libvorbis clamps an out-of-range quality instead of refusing it, which
 	// would hide a caller bug behind a different bitrate.
@@ -179,7 +179,7 @@ EncodeOggVorbis(const std::vector<std::int16_t>& samples,
 	std::vector<std::uint8_t> out;
 	try {
 		Encoder encoder;
-		if (!encoder.Run(samples, sampleRate, quality, out))
+		if (!encoder.run(samples, sampleRate, quality, out))
 			return {};
 	} catch (...) {
 		return {};
