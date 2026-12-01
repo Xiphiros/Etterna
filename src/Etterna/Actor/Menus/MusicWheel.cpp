@@ -251,7 +251,12 @@ MusicWheel::ReloadSongList(bool searching, const std::string& findme)
 	// re-open the section to refresh song counts, etc.
 	SetOpenSection(m_sExpandedSectionName);
 	// navigate to the song nearest to what was previously selected
-	m_iSelection = songIdxToPreserve;
+	m_iSelection =
+	  m_CurWheelItemData.empty()
+		? 0
+		: std::clamp(songIdxToPreserve,
+					 0,
+					 static_cast<int>(m_CurWheelItemData.size()) - 1);
 	RebuildWheelItems();
 	// refresh the song preview
 	SCREENMAN->PostMessageToTopScreen(SM_SongChanged, 0);
