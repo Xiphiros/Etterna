@@ -225,6 +225,7 @@ list(APPEND TRAINING_HPP
 	"Training/ClickTrackOggEncoder.h"
 	"Training/ClickTrackSynth.h"
 	"Training/PrivateChartRoot.h"
+	"Training/SavedNumberText.h"
 	"Training/TrainingAttemptEvaluator.h"
 	"Training/TrainingModel.h"
 	"Training/TrainingTypes.h")
