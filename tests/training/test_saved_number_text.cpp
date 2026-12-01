@@ -60,8 +60,8 @@ sameDouble(double got, double want) -> bool
 	return std::memcmp(&got, &want, sizeof got) == 0;
 }
 
-// The float a restart holds: the profile loader parses the saved text with
-// strtof.
+// The float a restart holds for a finite value: both loaders parse the saved
+// text with strtof (StringToFloat, std::stof).
 auto
 floatAfterRestart(float value, Format format) -> float
 {
