@@ -318,10 +318,13 @@ TrainingManager::EnsureChartInstalled(const std::string& chartKey) -> bool
 	const std::string folder = Benchmark::chartFolderName(*chart);
 	const std::string dir = Benchmark::kPrivateChartRoot + folder + "/";
 
-	// The folder can exist while its chart is not loaded: the song cache is off
-	// or its row was dropped.
+	// The folder can exist while its chart is not loaded: the song cache is
+	// off, or its row was dropped or failed the folder check at start. It is
+	// used only when both files are present and not empty: a load accepts an
+	// empty music file, and the chart would then be registered, cached as it
+	// is and refused by StartChart at every start of the game.
 	if (FILEMAN->IsADirectory(WithoutTrailingSlash(dir)) &&
-		LoadChartFolder(folder, chartKey)) {
+		ChartFolderHasFiles(dir) && LoadChartFolder(folder, chartKey)) {
 		return true;
 	}
 
