@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <utility>
 
 namespace Benchmark {
 
@@ -44,8 +45,8 @@ clampedBars(int bars) -> int
 auto
 families() -> const std::vector<FamilyDef>&
 {
-	// Sections of two charts that are played together share a half number;
-	// scoring compares half 1 with half 2.
+	// Sections that make up one half of a chart share a half number; scoring
+	// compares half 1 with half 2.
 	static const std::vector<FamilyDef> table = {
 		{ "trill",
 		  "left",
@@ -220,8 +221,12 @@ computeChartKey(const std::vector<std::string>& rows,
 				int bpm,
 				const Sha1HexFn& sha1Hex) -> std::string
 {
-	// The engine reads the tempo as a float and adds an offset before
-	// truncating; the same arithmetic keeps keys equal for every tempo.
+	if (!sha1Hex) {
+		return {};
+	}
+	// The engine reads the tempo back as a float bps * 60, which can fall just
+	// below a whole tempo; its offset absorbs that, so a whole bpm gives the
+	// same integer.
 	const auto bpmText =
 	  std::to_string(static_cast<int>(static_cast<float>(bpm) + 0.374643F));
 
@@ -255,8 +260,10 @@ buildChart(const FamilyDef& family,
 	chart.hand = family.hand;
 	chart.title = chartTitle(family, bpm);
 	chart.bpm = bpm;
-	chart.chartKey = computeChartKey(layout->rows, bpm, sha1Hex);
-	chart.totalNotes = static_cast<int>(layout->notes.size());
+	if (layout) {
+		chart.chartKey = computeChartKey(layout->rows, bpm, sha1Hex);
+		chart.totalNotes = static_cast<int>(layout->notes.size());
+	}
 	chart.layout = layout;
 	return chart;
 }
@@ -274,6 +281,42 @@ buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>
 		}
 	}
 	return charts;
+}
+
+auto
+indexCatalog(std::vector<Chart> charts) -> CatalogIndex
+{
+	CatalogIndex index;
+	index.charts = std::move(charts);
+	index.byKey.reserve(index.charts.size());
+	for (std::size_t i = 0; i < index.charts.size(); ++i) {
+		index.byKey.emplace(index.charts[i].chartKey, i);
+	}
+	return index;
+}
+
+auto
+findChart(const CatalogIndex& index, const std::string& chartKey)
+  -> const Chart*
+{
+	const auto found = index.byKey.find(chartKey);
+	if (found == index.byKey.end() || found->second >= index.charts.size()) {
+		return nullptr;
+	}
+	return &index.charts[found->second];
+}
+
+auto
+chartFolderName(const std::string& pillarId, const std::string& hand, int bpm)
+  -> std::string
+{
+	return pillarId + "-" + hand + "-" + zeroPadded(bpm, 3);
+}
+
+auto
+chartFolderName(const Chart& chart) -> std::string
+{
+	return chartFolderName(chart.pillarId, chart.hand, chart.bpm);
 }
 
 } // namespace Benchmark
