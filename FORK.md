@@ -16,6 +16,7 @@ below. The changes are not offered to the upstream project.
 - Local SQLite profile history database with one-time automatic import from existing profile saves, keeping original XML profiles and input replays intact.
 - Fast profile history queries for themes, including daily activity calendars with streaks, recent personal bests by ruleset and keymode, recent and favorite song recommendations, and cached per-song and per-pack completion summaries.
 - Automatic corruption quarantine for malformed profile databases that preserves a timestamped backup and rebuilds cleanly from existing profile data without touching healthy files on busy locks.
+- Live in-place keymode switching (`4K`, `6K`, `7K`, `8K`) with full music-wheel carousel isolation so songs and difficulties stay confined to the active keymode without returning to the title screen.
 
 ### Changed
 
