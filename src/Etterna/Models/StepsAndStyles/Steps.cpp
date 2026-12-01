@@ -1157,6 +1157,10 @@ Steps::HasSignificantTimingChanges() const -> bool
 auto
 Steps::IsPlayableForCurrentGame() const -> bool
 {
+	if (FILTERMAN != nullptr && FILTERMAN->KeyModeFilter != StepsType_Invalid &&
+		m_StepsType != FILTERMAN->KeyModeFilter) {
+		return false;
+	}
 	std::vector<StepsType> types;
 	GAMEMAN->GetStepsTypesForGame(GAMESTATE->m_pCurGame, types);
 	return find(types.begin(), types.end(), m_StepsType) != types.end();
