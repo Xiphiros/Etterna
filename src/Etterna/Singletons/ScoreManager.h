@@ -166,6 +166,7 @@ class ScoreManager
 		HighScore* h = pscores[profileID][hs.GetChartKey()].AddScore(hs);
 		RegisterScoreThisSession(h);
 		RegisterScoreInProfile(h, profileID);
+		InvalidatePackSummaryCache();
 		return hs.GetTopScore();
 	}
 
@@ -332,7 +333,54 @@ class ScoreManager
 	  const RulesetEngine::RulesetSpec& spec,
 	  Steps* steps = nullptr) const -> RulesetEngine::EvaluationResult;
 
+	struct PackSummaryEntry
+	{
+		std::string pack;
+		int songCount = 0;
+		int playedCount = 0;
+		int clearedCount = 0;
+		int fcCount = 0;
+		double averageSr = 0.0;
+	};
+
+	void InvalidatePackSummaryCache() const { m_packSummaryCache.clear(); }
+
+	auto PushDailyActivityToLua(lua_State* L,
+								int weeks,
+								const std::string& stepsType,
+								const std::string& profileID) const -> int;
+	auto PushRecentPBsToLua(lua_State* L,
+							int limit,
+							const std::string& stepsType,
+							const std::string& rulesetId,
+							const std::string& profileID) const -> int;
+	auto PushJumpBackInSongsToLua(lua_State* L,
+								  int limit,
+								  const std::string& stepsType,
+								  const std::string& profileID) const -> int;
+	auto PushWheelSongSummaryToLua(lua_State* L,
+								   const Song* song,
+								   const std::string& stepsType,
+								   float rate,
+								   const std::string& profileID) const -> int;
+	auto PushPackSummaryToLua(lua_State* L,
+							  const std::string& packName,
+							  const std::string& stepsType,
+							  const std::string& profileID) const -> int;
+	auto PushAllPackSummariesToLua(lua_State* L,
+								   const std::string& stepsType,
+								   const std::string& profileID) const -> int;
+
   private:
+	auto GetOrBuildPackSummaries(const std::string& profileID,
+								 const std::string& normStepsType) const
+	  -> const std::unordered_map<std::string, PackSummaryEntry>&;
+
+	mutable std::unordered_map<
+	  std::string,
+	  std::unordered_map<std::string, PackSummaryEntry>>
+	  m_packSummaryCache;
+
 	std::unordered_map<std::string,
 					   std::unordered_map<std::string, ScoresForChart>>
 	  pscores; // Profile scores
