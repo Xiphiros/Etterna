@@ -1684,6 +1684,11 @@ Song::GetChartsOfCurrentGameMode() const
 
 	std::vector<Steps*> steps;
 	for (auto type : types) {
+		if (FILTERMAN != nullptr &&
+			FILTERMAN->KeyModeFilter != StepsType_Invalid &&
+			type != FILTERMAN->KeyModeFilter) {
+			continue;
+		}
 		auto tmp = GetStepsByStepsType(type);
 
 		auto comp = [](const Steps* a, const Steps* b) {
@@ -1790,6 +1795,10 @@ bool
 Song::ChartMatchesFilter(Steps* chart, float rate) const
 {
 	if (chart == nullptr) {
+		return false;
+	}
+	if (FILTERMAN->KeyModeFilter != StepsType_Invalid &&
+		chart->m_StepsType != FILTERMAN->KeyModeFilter) {
 		return false;
 	}
 	if (FILTERMAN->FilterStepsType != StepsType_Invalid &&
