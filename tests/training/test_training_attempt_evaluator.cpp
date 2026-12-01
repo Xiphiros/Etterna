@@ -7,13 +7,22 @@
 // result spelled out, generated plays whose expected numbers were produced by a
 // separate implementation of the same rules, which saved plays count, and a
 // seeded property run over replays padded with presses that must change
-// nothing. Every scenario runs once with the engine's own points function and
-// once with the port. Run from the repository root.
+// nothing. Every scenario runs once with the engine's own points function
+// (only with libstdc++, where it equals the port exactly; see
+// testPointsFunctions) and once with the port. Run from the repository root.
 
+// The engine's RageUtil.h ends a diagnostic block with "#pragma GCC pop", which
+// GCC does not know, so the include needs -Wunknown-pragmas off under
+// -Werror. That header also pushes a diagnostic state that the unknown pragma
+// never pops, so on GCC the include is followed by two pops: one for the
+// engine's push and one for the push below.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunknown-pragmas"
 #include "RageUtil/Utils/RageUtil.h"
 #pragma GCC diagnostic pop
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "Etterna/Models/Training/TrainingAttemptEvaluator.h"
@@ -384,14 +393,25 @@ testPointsFunctions()
 		previousEngine = enginePoints(offset, 1.F);
 	}
 
-	// The engine's function and the port agree to the last bit on a dense grid
-	// that includes both signs and the three breakpoints.
+	// The engine's function and the port agree on a dense grid that includes
+	// both signs and the three breakpoints. The engine calls an unqualified exp
+	// on a float (RageUtil.h:116): libstdc++ runs it in double, as the port
+	// does, while libc++ and MSVC run it in float. The agreement is therefore
+	// exact with libstdc++ and within one float unit in the last place
+	// elsewhere.
+	const auto samePoints = [](float a, float b) {
+#ifdef __GLIBCXX__
+		return std::memcmp(&a, &b, sizeof a) == 0;
+#else
+		return a == b || std::nextafter(a, b) == b;
+#endif
+	};
 	int disagreements = 0;
 	for (int k = -40000; k <= 40000; ++k) {
 		const auto offset = static_cast<float>(k) * 1e-5F;
 		const auto a = enginePoints(offset, 1.F);
 		const auto b = portPoints(offset, 1.F);
-		if (std::memcmp(&a, &b, sizeof a) != 0) {
+		if (!samePoints(a, b)) {
 			if (++disagreements <= 3) {
 				std::printf(
 				  "FAIL: points differ at %.9g s: engine %.9g port %.9g\n",
@@ -407,7 +427,7 @@ testPointsFunctions()
 			value = std::nextafter(value, 1.F);
 			const auto a = enginePoints(value, 1.F);
 			const auto b = portPoints(value, 1.F);
-			if (std::memcmp(&a, &b, sizeof a) != 0) {
+			if (!samePoints(a, b)) {
 				++disagreements;
 			}
 		}
@@ -416,7 +436,7 @@ testPointsFunctions()
 			value = std::nextafter(value, -1.F);
 			const auto a = enginePoints(value, 1.F);
 			const auto b = portPoints(value, 1.F);
-			if (std::memcmp(&a, &b, sizeof a) != 0) {
+			if (!samePoints(a, b)) {
 				++disagreements;
 			}
 		}
@@ -439,8 +459,8 @@ struct CountedCase
 void
 testCountedPlays()
 {
-	// Expected verdicts come from the saved-score reader's own decisions on
-	// these exact values, including the edges of both tolerances.
+	// Cases sit on both sides of each tolerance, including 0.995, whose
+	// distance from 1 in double precision is just over 0.005.
 	const CountedCase cases[] = {
 		{ 1.0, 1.0, 1.0, 0.98, "k", true },
 		{ 1.0, 1.0, 0.0, 0.98, "k", true },
@@ -726,6 +746,32 @@ testHandWithoutNotes(const PointsFn& points, const std::string& label)
 	const auto over = evaluateHandAttempt(
 	  facts("S_none", 0.9, "Failed", 9), chart, "right", replay, points);
 	checkBits(over.completion, 1.0, label + " completion is capped at 1");
+}
+
+// A default chart has no layout. The attempt carries the saved accuracy and
+// the completion, and no replay is measured.
+void
+testChartWithoutLayout(const PointsFn& points, const std::string& label)
+{
+	const Benchmark::Chart chart;
+	check(chart.layout == nullptr, label + " default chart has no layout");
+	Replay replay;
+	replay.events = { press(0, 1.0, 0, 0.001) };
+	for (const auto* hand : { "left", "right" }) {
+		const auto a = evaluateHandAttempt(
+		  facts("S_nolayout", 0.9, "Tier03", 0), chart, hand, replay, points);
+		check(!a.hasReplay, label + " no layout: no replay");
+		checkNear(a.overallWife, 90.0, 1e-9, label + " no layout: accuracy");
+		checkEqual(a.half1.totalNotes, 0, label + " no layout: half 1 notes");
+		checkEqual(a.half2.totalNotes, 0, label + " no layout: half 2 notes");
+		checkBits(a.completion, 1.0, label + " no layout: completion");
+	}
+	checkEqual(
+	  evaluatePlay(
+		facts("S_nolayout", 0.9, "Tier03", 0), chart, std::nullopt, points)
+		.size(),
+	  std::size_t{ 1 },
+	  label + " no layout: one attempt");
 }
 
 // ---- Generated plays --------------------------------------------------------
@@ -1100,11 +1146,13 @@ testCatalogChart(const PointsFn& points, const std::string& label)
 		}
 	}
 	const auto withMisses = evaluatePlay(unknown, chart, listed, points);
+	checkEqual(withMisses.size(), std::size_t{ 1 }, label + " listed count");
 	if (!withMisses.empty()) {
 		checkBits(
 		  withMisses[0].completion, 1.0, label + " listed misses are judged");
 	}
 	const auto unlisted = evaluatePlay(unknown, chart, firstHalf, points);
+	checkEqual(unlisted.size(), std::size_t{ 1 }, label + " unlisted count");
 	if (!unlisted.empty()) {
 		checkBits(unlisted[0].completion,
 				  0.5,
@@ -1247,7 +1295,9 @@ main()
 	testHands();
 
 	const std::pair<const char*, PointsFn> functions[] = {
+#ifdef __GLIBCXX__
 		{ "[engine points]", enginePoints },
+#endif
 		{ "[port points]", portPoints },
 	};
 	for (const auto& [label, points] : functions) {
@@ -1256,6 +1306,7 @@ main()
 		testNonFiniteOffsetAndNoReplay(points, label);
 		testOrderSwapRule(points, label);
 		testHandWithoutNotes(points, label);
+		testChartWithoutLayout(points, label);
 		testGeneratedCases(points, label);
 		testCatalogChart(points, label);
 		testPaddingChangesNothing(points, label);
