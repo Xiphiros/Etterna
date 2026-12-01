@@ -51,56 +51,78 @@ constexpr double rateTolerance = 0.005;
 constexpr double judgeScaleTolerance = 0.005;
 
 /** What the save file holds about one play. Text is used as given; the caller
- * passes it without surrounding white space. */
+ * passes it without surrounding white space.
+ *
+ * Numbers are the values the save files hold as text, read as double. The
+ * engine keeps them as float, also after a profile load, and writes them with
+ * printf "%f" (six decimals), so the caller formats each float that way and
+ * parses the text as a double; a float passed directly measures differently.
+ * Columns are 0-based, 0 to 3; columns 0 and 1 are the left hand. */
 struct PlayFacts
 {
 	std::string scoreKey;
 	std::string chartKey;
-	/** "YYYY-MM-DD HH:MM:SS". */
+	/** "YYYY-MM-DD HH:MM:SS", as the save file's DateTime. */
 	std::string dateTime;
-	/** The saved accuracy as a fraction of 1 (0.975 for 97.5 percent). */
+	/** The WifeScore the save file holds, a fraction of 1 (0.975 for 97.5
+	 * percent). */
 	double wifeScore = 0.0;
-	/** The rate the save file filed the play under. */
+	/** The rate of the group the play is filed under: the Rate attribute of
+	 * its ScoresAt node, three decimals. */
 	double groupRate = 1.0;
-	/** The play's own rate: the saved rate when it is above 0, else
+	/** The play's own rate: the Rate the score holds when it is above 0, else
 	 * groupRate. */
 	double rate = 1.0;
-	/** 0 when the save recorded none. */
+	/** The JudgeScale the score holds; 0 when the save recorded none. */
 	double judgeScale = 1.0;
+	/** Whether the engine marked the score valid (EtternaValid). */
 	bool valid = true;
-	/** Grade text; a play graded "Failed" (any letter case) that has neither
+	/** The Grade text as the save file holds it, such as "Tier04" or
+	 * "Failed". A play graded "Failed" (any letter case) that has neither
 	 * judged taps nor a replay counts as not played. */
 	std::string grade;
-	/** Number of judged taps over the whole chart, 0 when unknown. */
+	/** The sum of the W1 to W5 and Miss counts of TapNoteScores, over the whole
+	 * chart; mines, checkpoints and holds are not counted. 0 when unknown. */
 	int judgedTaps = 0;
 	/** Set by the player or a later measurement; nothing sets it yet. */
 	bool tensionFlagged = false;
 };
 
-/** One recorded key event of a replay. */
+/** One recorded key event of a replay, as an InputDataEvent. Numbers follow
+ * the rule of PlayFacts: the engine writes them with std::to_string, six
+ * decimals, so the caller passes the double parsed from that text. */
 struct ReplayEvent
 {
-	/** 0 to 3. */
+	/** InputDataEvent::column, 0 to 3. */
 	int column = 0;
-	/** A press claims a note; a release claims nothing. */
+	/** InputDataEvent::is_press. A press claims a note; a release claims
+	 * nothing. */
 	bool isPress = true;
-	/** Position in the song when the key went down or up. */
+	/** InputDataEvent::songPositionSeconds, in seconds. */
 	double musicSeconds = 0.0;
-	/** The chart note row the event was matched to. */
+	/** InputDataEvent::nearestTapNoterow, in engine note rows (192 per
+	 * measure). */
 	int noteRow = 0;
-	/** Offset from that note, in seconds. */
+	/** InputDataEvent::offsetFromNearest, in seconds, with the engine's
+	 * sign. */
 	double offsetSeconds = 0.0;
 };
 
-/** A note the replay lists as missed. */
+/** A note the replay lists as missed: a MissReplayResult, track and row. */
 struct ReplayMiss
 {
+	/** MissReplayResult::track, 0 to 3. */
 	int column = 0;
+	/** MissReplayResult::row, in engine note rows. */
 	int noteRow = 0;
 };
 
-/** A recorded replay. Events keep the order they were recorded in. A replay
- * with no events is still a replay: every note then counts as missed. */
+/** The input data of one play: its InputDataEvent list and its
+ * MissReplayResult list. Events keep the order they were recorded in. A replay
+ * with no events is still a replay: every note then counts as missed.
+ *
+ * A play without input data, or with only an older replay format that has no
+ * song positions, is passed as std::nullopt, not as an empty Replay. */
 struct Replay
 {
 	std::vector<ReplayEvent> events;
@@ -110,13 +132,13 @@ struct Replay
 /** Whether a play counts for progress: its group rate and its rate within
  * rateTolerance of 1.0, its judge scale 0 or within judgeScaleTolerance of
  * 1.0, a finite saved accuracy, and a score key. */
-bool
-isCountedPlay(const PlayFacts& facts);
+auto
+isCountedPlay(const PlayFacts& facts) -> bool;
 
 /** The hands a chart is measured for: left then right for a chart for both
  * hands, right for a right-hand chart, otherwise left. */
-std::vector<std::string_view>
-handsForChart(std::string_view chartHand);
+auto
+handsForChart(std::string_view chartHand) -> std::vector<std::string_view>;
 
 /** Measures one hand of one play. Any hand other than handRight measures the
  * left columns; the attempt keeps the name it was given. Does not check
@@ -127,7 +149,8 @@ handsForChart(std::string_view chartHand);
  * and presses with a column outside 0 to 3 or a non-finite time or offset are
  * ignored, as are presses that match no note of the hand. A note nothing
  * claims is a miss. Hits score pointsFn(offset, 1); a miss scores
- * wife3MissPoints.
+ * wife3MissPoints. A chart without a layout has no notes, so its attempt
+ * carries the saved accuracy and the completion only.
  *
  * Deviations are population deviations over the hits of a column. A column
  * with no hits has mean and deviation 0. fingerSpreadGapMs is the absolute
@@ -141,20 +164,20 @@ handsForChart(std::string_view chartHand);
  * and listed misses), else 1, or 0 for a "Failed" grade.
  *
  * pointsFn must not be empty. */
-ScoreAttempt
+auto
 evaluateHandAttempt(const PlayFacts& facts,
 					const Benchmark::Chart& chart,
 					std::string_view hand,
 					const std::optional<Replay>& replay,
-					const PointsFn& pointsFn);
+					const PointsFn& pointsFn) -> ScoreAttempt;
 
 /** Measures every hand of a counted play, in handsForChart() order. A play
  * that isCountedPlay() rejects gives no attempts. */
-std::vector<ScoreAttempt>
+auto
 evaluatePlay(const PlayFacts& facts,
 			 const Benchmark::Chart& chart,
 			 const std::optional<Replay>& replay,
-			 const PointsFn& pointsFn);
+			 const PointsFn& pointsFn) -> std::vector<ScoreAttempt>;
 
 } // namespace Training
 
