@@ -102,15 +102,20 @@ class TrainingProgress
 	 * chart, now and from the score itself. While a rebuild runs the
 	 * measurement is kept for the rebuild's publication, and a queued entry for
 	 * the same score is dropped; otherwise the result is refreshed at once. A
-	 * score key already measured counts once. Returns true when the score was
-	 * accepted, false when no profile is bound (logged), or the score has no
-	 * key or a non-finite rate, or is not on a catalog chart.
+	 * score key already measured counts once. A score whose wife score is not
+	 * above ScoreManager::minpercent, NaN included, is not measured, because
+	 * the save leaves it out. Returns true when the score was accepted, false
+	 * when no profile is bound (logged), or the score has no key or a
+	 * non-finite rate, or is not on a catalog chart.
 	 *
-	 * The score must be the object the score manager stores, not a temporary
-	 * copy: a copy shares the replay pointer without holding a count on it.
-	 * Replay data already in memory is measured as it is, so a caller that
-	 * wants the measurement of the saved file calls this after the replay file
-	 * is written and before anything rewrites the events in memory. */
+	 * The score's replay pointer must be valid for the call. A HighScore copied
+	 * after its replay handle was taken shares the pointer without a count of
+	 * its own; the score the score manager stores is such a copy of the
+	 * finished play (ScoreManager::AddScore), so its pointer is valid only
+	 * while the count the finished play took is held. Replay data already in
+	 * memory is measured as it is, so a caller that wants the measurement of
+	 * the saved file calls this after the replay file is written and before
+	 * anything rewrites the events in memory. */
 	auto AddFinalizedScore(HighScore& score) -> bool;
 
 	/** Forgets everything, including the bound profile, for when the profile is
