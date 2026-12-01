@@ -34,8 +34,8 @@ using ClickTable = std::vector<std::int16_t>;
 // Cosine burst under an exponential decay with a time constant of a quarter
 // of the click length. Index 0 is the cosine's crest, so the loudest sample of
 // a click lands on the sample the click is placed at.
-ClickTable
-BuildClickTable(const ClickSpec& spec)
+auto
+buildClickTable(const ClickSpec& spec) -> ClickTable
 {
 	const auto count = static_cast<std::size_t>(spec.lengthSec * kSampleRate);
 	const double decay = spec.lengthSec / 4.0;
@@ -51,10 +51,10 @@ BuildClickTable(const ClickSpec& spec)
 
 // Adds the click into the track at start, clipping symmetrically so that two
 // stacked clicks never wrap around. A click that runs past the end is cut.
-void
-MixClick(std::vector<std::int16_t>& samples,
+auto
+mixClick(std::vector<std::int16_t>& samples,
 		 std::size_t start,
-		 const ClickTable& table)
+		 const ClickTable& table) -> void
 {
 	if (start >= samples.size())
 		return;
@@ -75,15 +75,14 @@ MixClick(std::vector<std::int16_t>& samples,
 struct Plan
 {
 	bool valid = false;
-	std::size_t bars = 0;
-	double beatSec = 0.0;
 	double rowSec = 0.0;
 	double seconds = 0.0;
 	std::size_t totalSamples = 0;
+	std::size_t gridRows = 0;
 };
 
-Plan
-MakePlan(const Input& input)
+auto
+makePlan(const Input& input) -> Plan
 {
 	Plan plan;
 	if (!std::isfinite(input.bpm) || input.bpm <= 0.0)
@@ -93,9 +92,18 @@ MakePlan(const Input& input)
 		return plan;
 
 	const auto rowsPerBar = static_cast<std::size_t>(input.rowsPerBar);
-	const auto beatsPerBar =
-	  static_cast<std::size_t>(input.rowsPerBar / input.rowsPerBeat);
+	const auto rowsPerBeat = static_cast<std::size_t>(input.rowsPerBeat);
+	const auto beatsPerBar = rowsPerBar / rowsPerBeat;
+	const auto tailBeats = static_cast<std::size_t>(input.tailBeats);
 	const std::size_t bars = (input.rows.size() + rowsPerBar - 1) / rowsPerBar;
+	// Both loops visit grid rows, and the metronome visits the tail rows too.
+	// A huge tempo keeps the sample count small while the row count grows
+	// without limit. The two divisions come first so that the sum below stays
+	// far from overflow.
+	if (bars > kMaxSamples / rowsPerBar ||
+		tailBeats > kMaxSamples / rowsPerBeat ||
+		bars * rowsPerBar + tailBeats * rowsPerBeat > kMaxSamples)
+		return plan;
 	const double beats =
 	  static_cast<double>(bars * beatsPerBar) + input.tailBeats;
 	const double beatSec = 60.0 / input.bpm;
@@ -105,25 +113,24 @@ MakePlan(const Input& input)
 		return plan;
 
 	plan.valid = true;
-	plan.bars = bars;
-	plan.beatSec = beatSec;
 	plan.rowSec = beatSec / input.rowsPerBeat;
 	plan.seconds = seconds;
 	plan.totalSamples = static_cast<std::size_t>(exactSamples);
+	plan.gridRows = (bars * beatsPerBar + tailBeats) * rowsPerBeat;
 	return plan;
 }
 
-// Where a row's click starts. Rounding to the nearest sample keeps the error
-// per row under half a sample instead of letting it build up over a chart.
-std::size_t
-RowStart(std::size_t row, double rowSec)
+// Each start comes from the row index, not a running sum, so the error stays
+// under half a sample anywhere in a chart.
+auto
+rowStart(std::size_t row, double rowSec) -> std::size_t
 {
 	return static_cast<std::size_t>(
 	  std::round(static_cast<double>(row) * rowSec * kSampleRate));
 }
 
-std::uint8_t
-ColumnMask(const std::string& line)
+auto
+columnMask(const std::string& line) -> std::uint8_t
 {
 	std::uint8_t mask = 0;
 	for (int c = 0; c < kColumns && c < static_cast<int>(line.size()); ++c) {
@@ -133,79 +140,82 @@ ColumnMask(const std::string& line)
 	return mask;
 }
 
-void
-SynthesizePattern(const Input& input,
+auto
+synthesizePattern(const Input& input,
 				  const Plan& plan,
-				  std::vector<std::int16_t>& samples)
+				  std::vector<std::int16_t>& samples) -> void
 {
-	const ClickTable pulseBar = BuildClickTable(kClickPulseBar);
-	const ClickTable pulseBeat = BuildClickTable(kClickPulseBeat);
-	const ClickTable note = BuildClickTable(kClickNote);
-	const ClickTable accent = BuildClickTable(kClickAccent);
+	const ClickTable pulseBar = buildClickTable(kClickPulseBar);
+	const ClickTable pulseBeat = buildClickTable(kClickPulseBeat);
+	const ClickTable note = buildClickTable(kClickNote);
+	const ClickTable accent = buildClickTable(kClickAccent);
 
 	std::uint8_t prevMask = 0;
 	for (std::size_t row = 0; row < input.rows.size(); ++row) {
-		const std::size_t start = RowStart(row, plan.rowSec);
+		const std::size_t start = rowStart(row, plan.rowSec);
 		if (row % static_cast<std::size_t>(input.rowsPerBar) == 0)
-			MixClick(samples, start, pulseBar);
+			mixClick(samples, start, pulseBar);
 		else if (row % static_cast<std::size_t>(input.rowsPerBeat) == 0)
-			MixClick(samples, start, pulseBeat);
+			mixClick(samples, start, pulseBeat);
 
-		const std::uint8_t mask = ColumnMask(input.rows[row]);
+		const std::uint8_t mask = columnMask(input.rows[row]);
 		if (mask != 0) {
 			// A chord or a repeated column is a harder hit than a single
 			// new column, so it is heard differently.
 			if (std::popcount(mask) >= 2 || (mask & prevMask) != 0)
-				MixClick(samples, start, accent);
+				mixClick(samples, start, accent);
 			else
-				MixClick(samples, start, note);
+				mixClick(samples, start, note);
 		}
 		prevMask = mask;
 	}
 }
 
-void
-SynthesizeMetronome(const Input& input,
+auto
+synthesizeMetronome(const Input& input,
 					const Plan& plan,
-					std::vector<std::int16_t>& samples)
+					std::vector<std::int16_t>& samples) -> void
 {
-	const ClickTable bar = BuildClickTable(kClickBar);
-	const ClickTable beat = BuildClickTable(kClickBeat);
-	const ClickTable eighth = BuildClickTable(kClick8th);
-	const ClickTable sixteenth = BuildClickTable(kClick16th);
+	const ClickTable bar = buildClickTable(kClickBar);
+	const ClickTable beat = buildClickTable(kClickBeat);
+	const ClickTable eighth = buildClickTable(kClick8th);
+	const ClickTable sixteenth = buildClickTable(kClick16th);
 
 	// The grid runs through the tail as well, so the metronome keeps ticking
 	// after the last row of the chart.
-	const auto totalRows = static_cast<std::size_t>(plan.seconds / plan.rowSec);
-	for (std::size_t row = 0; row < totalRows; ++row) {
-		const std::size_t start = RowStart(row, plan.rowSec);
-		if (row % static_cast<std::size_t>(input.rowsPerBar) == 0)
-			MixClick(samples, start, bar);
-		else if (row % static_cast<std::size_t>(input.rowsPerBeat) == 0)
-			MixClick(samples, start, beat);
-		else if (row % 2 == 0)
-			MixClick(samples, start, eighth);
+	const auto rowsPerBar = static_cast<std::size_t>(input.rowsPerBar);
+	const auto rowsPerBeat = static_cast<std::size_t>(input.rowsPerBeat);
+	for (std::size_t row = 0; row < plan.gridRows; ++row) {
+		const std::size_t start = rowStart(row, plan.rowSec);
+		const std::size_t inBeat = row % rowsPerBeat;
+		if (row % rowsPerBar == 0)
+			mixClick(samples, start, bar);
+		else if (inBeat == 0)
+			mixClick(samples, start, beat);
+		// Half way through a beat; an odd rowsPerBeat has no such row.
+		else if (2 * inBeat % rowsPerBeat == 0)
+			mixClick(samples, start, eighth);
 		else
-			MixClick(samples, start, sixteenth);
+			mixClick(samples, start, sixteenth);
 	}
 }
 
-void
-PutU16(std::vector<std::uint8_t>& out, std::uint16_t value)
+auto
+putU16(std::vector<std::uint8_t>& out, std::uint16_t value) -> void
 {
 	out.push_back(static_cast<std::uint8_t>(value & 0xff));
 	out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xff));
 }
 
-void
-PutU32(std::vector<std::uint8_t>& out, std::uint32_t value)
+auto
+putU32(std::vector<std::uint8_t>& out, std::uint32_t value) -> void
 {
-	PutU16(out, static_cast<std::uint16_t>(value & 0xffff));
-	PutU16(out, static_cast<std::uint16_t>((value >> 16) & 0xffff));
+	putU16(out, static_cast<std::uint16_t>(value & 0xffff));
+	putU16(out, static_cast<std::uint16_t>((value >> 16) & 0xffff));
 }
 
-void
-PutTag(std::vector<std::uint8_t>& out, const char (&tag)[5])
+auto
+putTag(std::vector<std::uint8_t>& out, const char (&tag)[5]) -> void
 {
 	for (int i = 0; i < 4; ++i)
 		out.push_back(static_cast<std::uint8_t>(tag[i]));
@@ -213,43 +223,52 @@ PutTag(std::vector<std::uint8_t>& out, const char (&tag)[5])
 
 } // namespace
 
-bool
-IsValid(const Input& input)
+auto
+isValid(const Input& input) -> bool
 {
-	return MakePlan(input).valid;
+	return makePlan(input).valid;
 }
 
-double
-DurationSeconds(const Input& input)
+auto
+durationSeconds(const Input& input) -> double
 {
-	const Plan plan = MakePlan(input);
+	const Plan plan = makePlan(input);
 	return plan.valid ? plan.seconds : 0.0;
 }
 
-std::size_t
-SampleCount(const Input& input)
+auto
+sampleCount(const Input& input) -> std::size_t
 {
-	const Plan plan = MakePlan(input);
+	const Plan plan = makePlan(input);
 	return plan.valid ? plan.totalSamples : 0;
 }
 
-std::vector<std::int16_t>
-Synthesize(const Input& input)
+auto
+synthesize(const Input& input, std::vector<std::int16_t>& out) -> void
 {
-	const Plan plan = MakePlan(input);
-	if (!plan.valid)
-		return {};
+	const Plan plan = makePlan(input);
+	if (!plan.valid) {
+		out.clear();
+		return;
+	}
 
-	std::vector<std::int16_t> samples(plan.totalSamples, 0);
+	out.assign(plan.totalSamples, 0);
 	if (input.mode == Mode::Metronome)
-		SynthesizeMetronome(input, plan, samples);
+		synthesizeMetronome(input, plan, out);
 	else
-		SynthesizePattern(input, plan, samples);
+		synthesizePattern(input, plan, out);
+}
+
+auto
+synthesize(const Input& input) -> std::vector<std::int16_t>
+{
+	std::vector<std::int16_t> samples;
+	synthesize(input, samples);
 	return samples;
 }
 
-std::vector<std::uint8_t>
-EncodeWav(const std::vector<std::int16_t>& samples)
+auto
+encodeWav(const std::vector<std::int16_t>& samples) -> std::vector<std::uint8_t>
 {
 	constexpr std::size_t kBytesPerSample = 2;
 	constexpr std::size_t kHeaderAfterSizeField = kWavHeaderBytes - 8;
@@ -263,21 +282,21 @@ EncodeWav(const std::vector<std::int16_t>& samples)
 	std::vector<std::uint8_t> out;
 	out.reserve(kWavHeaderBytes + samples.size() * kBytesPerSample);
 
-	PutTag(out, "RIFF");
-	PutU32(out, static_cast<std::uint32_t>(kHeaderAfterSizeField) + dataSize);
-	PutTag(out, "WAVE");
-	PutTag(out, "fmt ");
-	PutU32(out, 16);			  // size of the fmt chunk
-	PutU16(out, 1);				  // PCM
-	PutU16(out, 1);				  // mono
-	PutU32(out, kSampleRate);	  // sample rate
-	PutU32(out, kSampleRate * 2); // bytes per second
-	PutU16(out, 2);				  // bytes per frame
-	PutU16(out, 16);			  // bits per sample
-	PutTag(out, "data");
-	PutU32(out, dataSize);
+	putTag(out, "RIFF");
+	putU32(out, static_cast<std::uint32_t>(kHeaderAfterSizeField) + dataSize);
+	putTag(out, "WAVE");
+	putTag(out, "fmt ");
+	putU32(out, 16);			  // size of the fmt chunk
+	putU16(out, 1);				  // PCM
+	putU16(out, 1);				  // mono
+	putU32(out, kSampleRate);	  // sample rate
+	putU32(out, kSampleRate * 2); // bytes per second
+	putU16(out, 2);				  // bytes per frame
+	putU16(out, 16);			  // bits per sample
+	putTag(out, "data");
+	putU32(out, dataSize);
 	for (const std::int16_t s : samples)
-		PutU16(out, static_cast<std::uint16_t>(s));
+		putU16(out, static_cast<std::uint16_t>(s));
 	return out;
 }
 
