@@ -1742,26 +1742,6 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 	  (PROFILEMAN != nullptr && rulesetId != "wife3:j4")
 		? PROFILEMAN->GetActiveProfileStore()
 		: nullptr;
-	if (activeStore != nullptr && !hs->GetScoreKey().empty()) {
-		if (const auto cached = activeStore->QueryCachedEvaluation(
-			  hs->GetScoreKey(), rulesetId)) {
-			result.valid = true;
-			result.source = cached->source;
-			result.has_timed_ln =
-			  (cached->source == "input_data" || cached->source == "live");
-			result.accuracy = cached->accuracy * 100.0;
-			result.grade = cached->grade;
-			result.counts = { cached->tW1, cached->tW2, cached->tW3,
-							  cached->tW4, cached->tW5, cached->tMiss };
-			result.hold_drops = cached->hLetGo;
-			result.mines_hit = cached->minesHit;
-			result.max_combo = cached->maxCombo;
-			result.combo_breaks = cached->comboBreaks;
-			result.mean_ms = cached->meanMs.value_or(0.0);
-			result.sd_ms = cached->sdMs.value_or(0.0);
-			return result;
-		}
-	}
 
 	Replay* replay = hs->GetReplay();
 	if (replay != nullptr) {
@@ -1826,7 +1806,10 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 					activeStore->EnqueueUpsertEvaluation(
 					  hs->GetScoreKey(),
 					  ProfileManager::BuildEvaluationFromRulesetResult(
-						result, spec, "input_data"));
+						result,
+						spec,
+						"input_data",
+						hs->GetWifeGrade() == Grade_Failed));
 				}
 				unloadIfNeeded();
 				return result;
@@ -1864,8 +1847,32 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 				activeStore->EnqueueUpsertEvaluation(
 				  hs->GetScoreKey(),
 				  ProfileManager::BuildEvaluationFromRulesetResult(
-					result, spec, "tap_offsets"));
+					result,
+					spec,
+					"tap_offsets",
+					hs->GetWifeGrade() == Grade_Failed));
 			}
+		}
+	}
+
+	if (!result.valid && activeStore != nullptr && !hs->GetScoreKey().empty() &&
+		(!spec.auto_od || chartOd >= 0.0)) {
+		if (const auto cached = activeStore->QueryCachedEvaluation(
+			  hs->GetScoreKey(), rulesetId)) {
+			result.valid = true;
+			result.source = cached->source;
+			result.has_timed_ln =
+			  (cached->source == "input_data" || cached->source == "live");
+			result.accuracy = cached->accuracy * 100.0;
+			result.grade = cached->grade;
+			result.counts = { cached->tW1, cached->tW2, cached->tW3,
+							  cached->tW4, cached->tW5, cached->tMiss };
+			result.hold_drops = cached->hLetGo;
+			result.mines_hit = cached->minesHit;
+			result.max_combo = cached->maxCombo;
+			result.combo_breaks = cached->comboBreaks;
+			result.mean_ms = cached->meanMs.value_or(0.0);
+			result.sd_ms = cached->sdMs.value_or(0.0);
 		}
 	}
 
