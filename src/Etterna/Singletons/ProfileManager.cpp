@@ -9,8 +9,14 @@
 #include "RageUtil/Utils/RageUtil.h"
 #include "SongManager.h"
 #include "DownloadManager.h"
+#include "GameManager.h"
+#include "ScoreManager.h"
+#include "Etterna/Models/HighScore/ReplayConstantsAndTypes.h"
+#include "Etterna/Models/StepsAndStyles/Steps.h"
 
 #include <algorithm>
+#include <cmath>
+#include <ctime>
 
 ProfileManager* PROFILEMAN =
   nullptr; // global and accessible from anywhere in our program
@@ -47,6 +53,25 @@ static std::string
 LocalProfileDirToID(const std::string& sDir)
 {
 	return Basename(sDir);
+}
+
+static std::string
+NormalizeProfileDirKey(const std::string& profileIDOrDir)
+{
+	if (profileIDOrDir.empty()) {
+		return "";
+	}
+	if (profileIDOrDir.find('/') == std::string::npos) {
+		return LocalProfileIDToDir(profileIDOrDir);
+	}
+	std::string dir = profileIDOrDir;
+	if (dir.front() != '/') {
+		dir.insert(dir.begin(), '/');
+	}
+	if (dir.back() != '/') {
+		dir.push_back('/');
+	}
+	return dir;
 }
 
 struct DirAndProfile
@@ -86,8 +111,13 @@ ProfileManager::ProfileManager()
 
 ProfileManager::~ProfileManager()
 {
+	CloseAllProfileStores();
+	UnloadAllLocalProfiles();
+	SAFE_DELETE(dummy);
 	// Unregister with Lua.
-	LUA->UnsetGlobal("PROFILEMAN");
+	if (LUA != nullptr) {
+		LUA->UnsetGlobal("PROFILEMAN");
+	}
 }
 
 void
@@ -161,11 +191,13 @@ ProfileManager::LoadProfile(PlayerNumber pn, const std::string& sProfileDir)
 
 	if (primaryLr == ProfileLoadResult_Success) {
 		SetProfileLoadFailed(sProfileDir, false);
+		OpenOrInitProfileStore(sProfileDir, GetProfile(pn));
 	} else {
 		const std::string statsDir = sProfileDir + m_stats_prefix;
 		if (FILEMAN->IsAFile(statsDir + "Etterna.xml") ||
 			FILEMAN->IsAFile(statsDir + "Etterna.xml.gz")) {
 			SetProfileLoadFailed(sProfileDir, true);
+			CloseProfileStore(sProfileDir);
 		}
 	}
 
@@ -190,6 +222,11 @@ ProfileManager::LoadLocalProfileFromMachine(PlayerNumber pn)
 	if (GetLocalProfile(sProfileID) == nullptr) {
 		m_sProfileDir = "";
 		return false;
+	}
+
+	if (!IsProfileLoadFailed(m_sProfileDir) &&
+		GetProfileStore(m_sProfileDir) == nullptr) {
+		OpenOrInitProfileStore(m_sProfileDir, GetProfile(pn));
 	}
 
 	GetProfile(pn)->LoadCustomFunction(m_sProfileDir);
@@ -233,6 +270,7 @@ ProfileManager::SaveProfile(PlayerNumber pn) const
 	}
 
 	bool b = GetProfile(pn)->SaveAllToDir(m_sProfileDir);
+	FlushProfileStore(m_sProfileDir);
 
 	return b;
 }
@@ -250,6 +288,7 @@ ProfileManager::SaveLocalProfile(const std::string& sProfileID)
 		return false;
 	}
 	bool b = pProfile->SaveAllToDir(sDir);
+	FlushProfileStore(sDir);
 	return b;
 }
 
@@ -262,10 +301,14 @@ ProfileManager::UnloadProfile(PlayerNumber pn)
 		// songs.
 		return;
 	}
+	CloseProfileStore(m_sProfileDir);
 	m_sProfileDir = "";
 	m_bLastLoadWasTamperedOrCorrupt = false;
 	m_bLastLoadWasFromLastGood = false;
 	m_bNeedToBackUpLastLoad = false;
+	if (SCOREMAN != nullptr) {
+		SCOREMAN->InvalidatePackSummaryCache();
+	}
 }
 
 const Profile*
@@ -286,8 +329,12 @@ ProfileManager::GetPlayerName(PlayerNumber pn) const
 void
 ProfileManager::UnloadAllLocalProfiles()
 {
+	CloseAllProfileStores();
 	g_vLocalProfile.clear();
 	m_setLoadFailedProfileDirs.clear();
+	if (SCOREMAN != nullptr) {
+		SCOREMAN->InvalidatePackSummaryCache();
+	}
 }
 
 void
@@ -318,6 +365,7 @@ ProfileManager::RefreshLocalProfilesFromDisk(LoadingWindow* ld)
 		  FILEMAN->IsAFile(statsDir + "Etterna.xml.gz");
 		if (lr != ProfileLoadResult_Success && hasProfileFile) {
 			SetProfileLoadFailed(p.sDir, true);
+			CloseProfileStore(p.sDir);
 			Locator::getLogger()->error(
 			  "Profile '{}' failed to load (result {}); saving is disabled to "
 			  "protect the existing file on disk",
@@ -325,7 +373,11 @@ ProfileManager::RefreshLocalProfilesFromDisk(LoadingWindow* ld)
 			  static_cast<int>(lr));
 		} else if (lr == ProfileLoadResult_Success) {
 			SetProfileLoadFailed(p.sDir, false);
+			OpenOrInitProfileStore(p.sDir, &p.profile);
 		}
+	}
+	if (SCOREMAN != nullptr) {
+		SCOREMAN->InvalidatePackSummaryCache();
 	}
 }
 
@@ -399,6 +451,7 @@ ProfileManager::CreateLocalProfile(const std::string& sName,
 	}
 
 	AddLocalProfileByID(pProfile, profile_id);
+	OpenOrInitProfileStore(sProfileDir, GetLocalProfile(profile_id));
 
 	sProfileIDOut = profile_id;
 	return true;
@@ -631,11 +684,363 @@ ProfileManager::GetNumLocalProfiles() const
 void
 ProfileManager::SetStatsPrefix(std::string const& prefix)
 {
+	CloseAllProfileStores();
 	m_stats_prefix = prefix;
 	for (size_t i = 0; i < g_vLocalProfile.size(); ++i) {
 		g_vLocalProfile[i].profile.HandleStatsPrefixChange(
 		  g_vLocalProfile[i].sDir);
+		if (!IsProfileLoadFailed(g_vLocalProfile[i].sDir)) {
+			OpenOrInitProfileStore(g_vLocalProfile[i].sDir,
+								   &g_vLocalProfile[i].profile);
+		}
 	}
+	if (SCOREMAN != nullptr) {
+		SCOREMAN->InvalidatePackSummaryCache();
+	}
+}
+
+auto
+ProfileManager::FormatRulesetId(const RulesetEngine::RulesetSpec& spec)
+  -> std::string
+{
+	switch (spec.family) {
+		case RulesetEngine::Family::Wife3:
+			return "wife3:j" + std::to_string(spec.judge);
+		case RulesetEngine::Family::OsuManiaV1:
+			if (spec.auto_od) {
+				return "osu_v1:auto";
+			}
+			return "osu_v1:od" + std::to_string(static_cast<int>(
+								   std::lround(spec.od * 100.0)));
+		case RulesetEngine::Family::OsuManiaLazer:
+			if (spec.auto_od) {
+				return "osu_lazer:auto";
+			}
+			return "osu_lazer:od" + std::to_string(static_cast<int>(
+									  std::lround(spec.od * 100.0)));
+		case RulesetEngine::Family::EtternaSC:
+			return "sc:j" + std::to_string(spec.judge);
+		case RulesetEngine::Family::Quaver:
+			return "quaver";
+	}
+	return "wife3:j4";
+}
+
+auto
+ProfileManager::BuildRatingsForHighScore(const HighScore& hs,
+										 const Steps* steps)
+  -> std::vector<PlayRatingRecord>
+{
+	std::vector<PlayRatingRecord> out;
+	if (steps == nullptr && SONGMAN != nullptr) {
+		steps = SONGMAN->GetStepsByChartkey(hs.GetChartKey());
+	}
+	if (hs.GetSkillsetSSR(Skill_Overall) > 0.f) {
+		PlayRatingRecord r;
+		r.calcFamily = "minacalc";
+		r.calcVersion = hs.GetSSRCalcVersion();
+		r.rulesetId = "wife3:j4";
+		r.overall = static_cast<double>(hs.GetSkillsetSSR(Skill_Overall));
+		for (int ss = Skill_Stream; ss < NUM_Skillset && (ss - 1) < 8; ++ss) {
+			r.skillsets[static_cast<size_t>(ss - 1)] =
+			  static_cast<double>(hs.GetSkillsetSSR(static_cast<Skillset>(ss)));
+		}
+		out.push_back(std::move(r));
+	}
+	if (hs.HasMultiKeySSRs() &&
+		hs.GetMultiKeySkillsetSSR(Skill_Overall) > 0.f) {
+		PlayRatingRecord r;
+		if (steps != nullptr) {
+			if (steps->m_StepsType == StepsType_kb7_single) {
+				r.calcFamily = "proj7k";
+			} else if (steps->m_StepsType == StepsType_dance_solo ||
+					   steps->m_StepsType == StepsType_dance_double) {
+				r.calcFamily = "prism";
+			} else {
+				r.calcFamily = "multikey";
+			}
+		} else {
+			r.calcFamily = "multikey";
+		}
+		r.calcVersion = hs.GetMultiKeyCalcVersion();
+		r.rulesetId = "wife3:j4";
+		r.overall =
+		  static_cast<double>(hs.GetMultiKeySkillsetSSR(Skill_Overall));
+		for (int ss = Skill_Stream; ss < NUM_Skillset && (ss - 1) < 8; ++ss) {
+			r.skillsets[static_cast<size_t>(ss - 1)] = static_cast<double>(
+			  hs.GetMultiKeySkillsetSSR(static_cast<Skillset>(ss)));
+		}
+		out.push_back(std::move(r));
+	}
+	return out;
+}
+
+auto
+ProfileManager::BuildEvaluationFromRulesetResult(
+  const RulesetEngine::EvaluationResult& res,
+  const RulesetEngine::RulesetSpec& spec,
+  const std::string& fallbackSource) -> PlayEvaluationRecord
+{
+	PlayEvaluationRecord ev;
+	ev.rulesetId = FormatRulesetId(spec);
+	ev.rulesetVersion = ProfileStore::kDefaultRulesetVersion;
+	ev.source = res.source.empty() ? fallbackSource : res.source;
+	ev.accuracy = res.accuracy / 100.0;
+	ev.ssrNormPercent = ev.accuracy;
+	ev.grade = res.grade;
+	ev.gradeRank = 99;
+	ev.maxCombo = res.max_combo;
+	ev.comboBreaks = res.combo_breaks;
+	ev.tW1 = res.counts[0];
+	ev.tW2 = res.counts[1];
+	ev.tW3 = res.counts[2];
+	ev.tW4 = res.counts[3];
+	ev.tW5 = res.counts[4];
+	ev.tMiss = res.counts[5];
+	ev.hLetGo = res.hold_drops;
+	ev.minesHit = res.mines_hit;
+	ev.meanMs = res.mean_ms;
+	ev.sdMs = res.sd_ms;
+	ev.lamp = ProfileStore::ComputeLamp(ev.grade,
+										ev.tW1,
+										ev.tW2,
+										ev.tW3,
+										ev.tW4,
+										ev.tW5,
+										ev.tMiss,
+										ev.comboBreaks);
+	return ev;
+}
+
+auto
+ProfileManager::BuildPlayUpsertRecord(const HighScore& hs,
+									  const Steps* steps,
+									  bool hasInputData,
+									  int64_t globalOffsetUs,
+									  const std::string& originRulesetId,
+									  const std::string& evalSource)
+  -> PlayUpsertRecord
+{
+	PlayUpsertRecord rec;
+	rec.scoreKey = hs.GetScoreKey();
+	rec.chartKey = hs.GetChartKey();
+	if (steps == nullptr && SONGMAN != nullptr) {
+		steps = SONGMAN->GetStepsByChartkey(rec.chartKey);
+	}
+	if (steps != nullptr && GAMEMAN != nullptr) {
+		rec.stepsType = GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).szName;
+	} else {
+		rec.stepsType = "unknown";
+	}
+	rec.ratePermille = static_cast<int>(
+	  std::lround(static_cast<double>(hs.GetMusicRate()) * 1000.0));
+	rec.playedAt = hs.GetDateTime().GetString();
+	ProfileStore::ParseLocalDateTime(
+	  rec.playedAt, rec.playedDate, rec.playedEpoch);
+	rec.playedSeconds = static_cast<double>(hs.GetPlayedSeconds());
+
+	const int w1 = hs.GetTapNoteScore(TNS_W1);
+	const int w2 = hs.GetTapNoteScore(TNS_W2);
+	const int w3 = hs.GetTapNoteScore(TNS_W3);
+	const int w4 = hs.GetTapNoteScore(TNS_W4);
+	const int w5 = hs.GetTapNoteScore(TNS_W5);
+	const int miss = hs.GetTapNoteScore(TNS_Miss);
+	const int hHeld = hs.GetHoldNoteScore(HNS_Held);
+	const int hLetGo = hs.GetHoldNoteScore(HNS_LetGo);
+	const int hMissed = hs.GetHoldNoteScore(HNS_Missed);
+	const int minesHit = hs.GetTapNoteScore(TNS_HitMine);
+	rec.totalNotes = w1 + w2 + w3 + w4 + w5 + miss + hHeld + hLetGo + hMissed;
+
+	rec.songOffsetUs = static_cast<int64_t>(
+	  std::llround(static_cast<double>(hs.GetSongOffset()) * 1e6));
+	rec.globalOffsetUs = globalOffsetUs;
+	if (steps != nullptr && steps->GetOsuOD() >= 0.0f) {
+		rec.chartOdCenti = static_cast<int>(
+		  std::lround(static_cast<double>(steps->GetOsuOD()) * 100.0));
+	} else {
+		rec.chartOdCenti = -100;
+	}
+	rec.originRulesetId =
+	  originRulesetId.empty() ? "wife3:j4" : originRulesetId;
+	rec.judgeScale = static_cast<double>(hs.GetJudgeScale());
+	rec.mods = hs.GetModifiers();
+	rec.stageSeed = hs.GetStageSeed();
+	rec.noChordCohesion = !hs.GetChordCohesion();
+	rec.etternaValid = hs.GetEtternaValid();
+	rec.usedDs = hs.GetDSFlag();
+	rec.hasInputData = hasInputData;
+	rec.wifeVersion = hs.GetWifeVersion();
+	rec.machineGuid = hs.GetMachineGuid();
+
+	PlayEvaluationRecord w3Eval;
+	w3Eval.rulesetId = "wife3:j4";
+	w3Eval.rulesetVersion = ProfileStore::kDefaultRulesetVersion;
+	w3Eval.source = evalSource;
+	w3Eval.accuracy = static_cast<double>(hs.GetWifeScore());
+	w3Eval.ssrNormPercent = static_cast<double>(hs.GetSSRNormPercent());
+	const Grade g = hs.GetWifeGrade();
+	w3Eval.grade = "Grade_" + GradeToString(g);
+	w3Eval.gradeRank = static_cast<int>(g);
+	w3Eval.maxCombo = static_cast<int>(hs.GetMaxCombo());
+	w3Eval.comboBreaks = w4 + w5 + miss;
+	w3Eval.tW1 = w1;
+	w3Eval.tW2 = w2;
+	w3Eval.tW3 = w3;
+	w3Eval.tW4 = w4;
+	w3Eval.tW5 = w5;
+	w3Eval.tMiss = miss;
+	w3Eval.hHeld = hHeld;
+	w3Eval.hLetGo = hLetGo;
+	w3Eval.hMissed = hMissed;
+	w3Eval.minesHit = minesHit;
+	w3Eval.lamp = ProfileStore::ComputeLamp(
+	  w3Eval.grade, w1, w2, w3, w4, w5, miss, w3Eval.comboBreaks);
+	rec.evaluations.push_back(std::move(w3Eval));
+
+	rec.ratings = BuildRatingsForHighScore(hs, steps);
+	return rec;
+}
+
+auto
+ProfileManager::GetProfileStore(const std::string& profileIDOrDir)
+  -> ProfileStore*
+{
+	const std::string key = NormalizeProfileDirKey(profileIDOrDir);
+	if (key.empty()) {
+		return nullptr;
+	}
+	auto it = m_mapProfileStores.find(key);
+	if (it != m_mapProfileStores.end() && it->second != nullptr &&
+		it->second->IsOpen()) {
+		return it->second.get();
+	}
+	return nullptr;
+}
+
+auto
+ProfileManager::GetActiveProfileStore(PlayerNumber /*pn*/) -> ProfileStore*
+{
+	return GetProfileStore(m_sProfileDir);
+}
+
+void
+ProfileManager::FlushProfileStore(const std::string& sProfileDir) const
+{
+	const std::string key = NormalizeProfileDirKey(sProfileDir);
+	auto it = m_mapProfileStores.find(key);
+	if (it != m_mapProfileStores.end() && it->second != nullptr &&
+		it->second->IsOpen()) {
+		it->second->Flush();
+	}
+}
+
+void
+ProfileManager::CloseProfileStore(const std::string& sProfileDir)
+{
+	const std::string key = NormalizeProfileDirKey(sProfileDir);
+	auto it = m_mapProfileStores.find(key);
+	if (it != m_mapProfileStores.end()) {
+		if (it->second != nullptr) {
+			it->second->Close();
+		}
+		m_mapProfileStores.erase(it);
+	}
+}
+
+void
+ProfileManager::CloseAllProfileStores()
+{
+	for (auto& kv : m_mapProfileStores) {
+		if (kv.second != nullptr) {
+			kv.second->Close();
+		}
+	}
+	m_mapProfileStores.clear();
+}
+
+auto
+ProfileManager::OpenOrInitProfileStore(const std::string& sProfileDir,
+									   const Profile* pProfile) -> ProfileStore*
+{
+	const std::string key = NormalizeProfileDirKey(sProfileDir);
+	if (key.empty() || FILEMAN == nullptr) {
+		return nullptr;
+	}
+	if (IsProfileLoadFailed(sProfileDir) || IsProfileLoadFailed(key)) {
+		Locator::getLogger()->warn(
+		  "Skipping ProfileStore open/import for '{}' because XML load failed",
+		  key);
+		CloseProfileStore(key);
+		return nullptr;
+	}
+
+	CloseProfileStore(key);
+
+	const std::string virtualPath = key + m_stats_prefix + "profile-fork.db";
+	const std::string resolvedPath = FILEMAN->ResolvePath(virtualPath);
+	auto store = std::make_unique<ProfileStore>();
+	const bool opened = store->Open(resolvedPath, [](const std::string& msg) {
+		Locator::getLogger()->warn("[ProfileStore] {}", msg);
+	});
+	if (!opened) {
+		return nullptr;
+	}
+
+	if (!store->IsXmlImportCompleted() && pProfile != nullptr &&
+		SCOREMAN != nullptr) {
+		const auto& scores =
+		  SCOREMAN->GetAllProfileScores(pProfile->m_sProfileID);
+		std::vector<PlayUpsertRecord> records;
+		records.reserve(scores.size());
+		for (const auto* hs : scores) {
+			if (hs == nullptr || hs->GetScoreKey().empty() ||
+				hs->GetChartKey().empty()) {
+				continue;
+			}
+			const bool hasInput =
+			  FILEMAN->IsAFile(INPUT_DATA_DIR + hs->GetScoreKey());
+			records.push_back(BuildPlayUpsertRecord(
+			  *hs, nullptr, hasInput, 0, "wife3:j4", "xml"));
+		}
+
+		const auto nowEpoch = static_cast<int64_t>(std::time(nullptr));
+		std::unordered_map<std::string, ChartFlagRecord> flagMap;
+		for (const auto& ck : pProfile->FavoritedCharts) {
+			auto& f = flagMap[ck];
+			f.chartKey = ck;
+			f.isFavorite = true;
+			f.updatedEpoch = nowEpoch;
+		}
+		for (const auto& ck : pProfile->PermaMirrorCharts) {
+			auto& f = flagMap[ck];
+			f.chartKey = ck;
+			f.isPermaMirror = true;
+			f.updatedEpoch = nowEpoch;
+		}
+		std::vector<ChartFlagRecord> flags;
+		flags.reserve(flagMap.size());
+		for (auto& kv : flagMap) {
+			flags.push_back(std::move(kv.second));
+		}
+		store->ImportBatchSync(std::move(records), std::move(flags), true);
+	} else if (SONGMAN != nullptr && GAMEMAN != nullptr) {
+		const auto unknownKeys = store->QueryUnknownStepsTypeChartKeys();
+		std::vector<std::pair<std::string, std::string>> updates;
+		updates.reserve(unknownKeys.size());
+		for (const auto& ck : unknownKeys) {
+			if (const auto* steps = SONGMAN->GetStepsByChartkey(ck)) {
+				updates.emplace_back(
+				  ck, GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).szName);
+			}
+		}
+		if (!updates.empty()) {
+			store->EnqueueBackfillStepsTypes(std::move(updates));
+		}
+	}
+
+	ProfileStore* rawPtr = store.get();
+	m_mapProfileStores[key] = std::move(store);
+	return rawPtr;
 }
 
 // lua start
