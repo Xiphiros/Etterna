@@ -13,16 +13,10 @@
 #include "Etterna/Models/Training/ClickTrackOggEncoder.h"
 #include "Etterna/Models/Training/ClickTrackSynth.h"
 
-// The bundled vorbisfile.h defines static ov_callbacks tables that this test
-// does not use; -Werror would reject them.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-variable"
-#endif
+// The test supplies its own callbacks, so the header's static tables are left
+// out; unused, they would fail the build under -Werror.
+#define OV_EXCLUDE_STATIC_CALLBACKS
 #include <vorbis/vorbisfile.h>
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -352,6 +346,154 @@ checkPeakPlacement(const std::string& label,
 	check(checked > 0, label + ": peak check had clicks to look at");
 }
 
+// One Ogg page as far as the layout checks need it.
+struct PageInfo
+{
+	bool continued = false;
+	int completedPackets = 0;
+	bool lastPacketComplete = false;
+};
+
+// Reads the page headers of a file (RFC 3533 section 6). False when the bytes
+// do not form a whole number of well-formed pages.
+auto
+walkPages(const Bytes& bytes, std::vector<PageInfo>& pages) -> bool
+{
+	std::size_t pos = 0;
+	while (pos < bytes.size()) {
+		if (bytes.size() - pos < 27 || std::memcmp(&bytes[pos], "OggS", 4) != 0)
+			return false;
+		const std::size_t segments = bytes[pos + 26];
+		if (bytes.size() - pos < 27 + segments)
+			return false;
+		PageInfo page;
+		page.continued = (bytes[pos + 5] & 0x01) != 0;
+		std::size_t bodyBytes = 0;
+		for (std::size_t i = 0; i < segments; ++i) {
+			const std::uint8_t lace = bytes[pos + 27 + i];
+			bodyBytes += lace;
+			page.lastPacketComplete = lace < 255;
+			if (lace < 255)
+				++page.completedPackets;
+		}
+		pos += 27 + segments + bodyBytes;
+		if (pos > bytes.size())
+			return false;
+		pages.push_back(page);
+	}
+	return !pages.empty();
+}
+
+// The identification header is alone on the first page, and the setup header
+// ends its page, so the first audio packet starts a fresh page (Vorbis I,
+// Appendix A). The round trip alone would still pass if the headers shared
+// pages with audio, because the decoder accepts that.
+auto
+checkPageLayout(const std::string& label, const Bytes& bytes) -> void
+{
+	std::vector<PageInfo> pages;
+	check(walkPages(bytes, pages), label + ": pages are well formed");
+	if (pages.empty())
+		return;
+	checkEq(pages[0].completedPackets,
+			1,
+			label + ": first page holds the identification header only");
+	check(!pages[0].continued, label + ": first page is not a continuation");
+
+	int completed = 0;
+	std::size_t setupPage = pages.size();
+	for (std::size_t i = 0; i < pages.size(); ++i) {
+		completed += pages[i].completedPackets;
+		if (completed >= 3) {
+			setupPage = i;
+			break;
+		}
+	}
+	check(setupPage < pages.size(), label + ": three header packets found");
+	if (setupPage >= pages.size())
+		return;
+	checkEq(completed, 3, label + ": no audio packet ends on a header page");
+	check(pages[setupPage].lastPacketComplete,
+		  label + ": setup header ends its page");
+	if (setupPage + 1 < pages.size())
+		check(!pages[setupPage + 1].continued,
+			  label + ": audio starts on a fresh page");
+}
+
+// Decodes count samples starting at sample start, through a seek. Empty when
+// the seek or the read fails.
+auto
+decodeWindow(const Bytes& bytes, long long start, std::size_t count) -> Samples
+{
+	Samples result;
+	MemoryFile file{ bytes.data(), bytes.size(), 0 };
+	ov_callbacks callbacks{ memRead, memSeek, nullptr, memTell };
+	OggVorbis_File vf;
+	if (ov_open_callbacks(&file, &vf, nullptr, 0, callbacks) != 0)
+		return result;
+	if (ov_seekable(&vf) != 0 && ov_pcm_seek(&vf, start) == 0) {
+		std::vector<char> buffer(8192);
+		while (result.size() < count) {
+			int bitstream = 0;
+			const long got = ov_read(&vf,
+									 buffer.data(),
+									 static_cast<int>(buffer.size()),
+									 0,
+									 2,
+									 1,
+									 &bitstream);
+			if (got <= 0)
+				break;
+			for (long i = 0; i + 1 < got && result.size() < count; i += 2) {
+				std::int16_t value = 0;
+				std::memcpy(&value, buffer.data() + i, 2);
+				result.push_back(value);
+			}
+		}
+	}
+	ov_clear(&vf);
+	return result;
+}
+
+// A seek to the middle of the track must land on the sample asked for: the
+// decoded window matches the input at the same position.
+auto
+checkSeek(const std::string& label,
+		  const ClickTrackSynth::Input& input,
+		  const Samples& samples,
+		  const Bytes& bytes) -> void
+{
+	const double samplesPerRow =
+	  60.0 / input.bpm / input.rowsPerBeat * ClickTrackSynth::kSampleRate;
+	std::size_t row = input.rows.size() / 2;
+	while (row < input.rows.size() && input.rows[row] == "0000")
+		++row;
+	check(row < input.rows.size(), label + ": seek target has a click");
+	if (row >= input.rows.size())
+		return;
+	const auto start = static_cast<std::size_t>(row * samplesPerRow);
+	constexpr std::size_t kWindow = 4096;
+	check(start + kWindow <= samples.size(), label + ": seek window fits");
+	if (start + kWindow > samples.size())
+		return;
+	const Samples got =
+	  decodeWindow(bytes, static_cast<long long>(start), kWindow);
+	checkEq(got.size(), kWindow, label + ": seek read returned the window");
+	if (got.size() != kWindow)
+		return;
+	const Samples want(samples.begin() + static_cast<std::ptrdiff_t>(start),
+					   samples.begin() +
+						 static_cast<std::ptrdiff_t>(start + kWindow));
+	const Similarity sim = compare(want, got);
+	std::printf("[INFO] %s: seek window correlation %.5f, relative rms error "
+				"%.4f\n",
+				label.c_str(),
+				sim.correlation,
+				sim.relativeRms);
+	check(sim.correlation >= 0.99, label + ": seek window correlation");
+	check(sim.relativeRms <= 0.15, label + ": seek window rms error");
+}
+
 auto
 testShortTrack() -> void
 {
@@ -365,6 +507,8 @@ testShortTrack() -> void
 	checkRoundTrip("short", samples, bytes, 0.99, 0.15);
 	const Decoded d = decode(bytes);
 	checkPeakPlacement("short", input, samples, d.samples);
+	checkPageLayout("short", bytes);
+	checkSeek("short", input, samples, bytes);
 	std::printf(
 	  "[INFO] short: %.1f s, %zu bytes, %.1f kbit/s\n",
 	  static_cast<double>(samples.size()) / ClickTrackSynth::kSampleRate,
@@ -393,6 +537,8 @@ testLongTrack() -> void
 	checkRoundTrip("long", samples, bytes, 0.99, 0.15);
 	const Decoded d = decode(bytes);
 	checkPeakPlacement("long", input, samples, d.samples);
+	checkPageLayout("long", bytes);
+	checkSeek("long", input, samples, bytes);
 
 	const double bytesPerSecond = static_cast<double>(bytes.size()) / seconds;
 	std::printf("[INFO] long: %.1f s, %zu bytes, %.0f bytes/s, %.1f kbit/s, "
@@ -438,6 +584,7 @@ testDeterminism() -> void
 		  "determinism: a different quality gives different bytes");
 
 	// The serial number sits at bytes 14..17 of the first page.
+	check(first.size() >= 18, "determinism: page header present");
 	if (first.size() >= 18) {
 		std::uint32_t serial = 0;
 		for (int i = 3; i >= 0; --i)
@@ -478,6 +625,7 @@ testEmptyInput() -> void
 	check(!bytes.empty(), "empty: a valid file, not an empty vector");
 	check(bytes.size() >= 4 && std::memcmp(bytes.data(), "OggS", 4) == 0,
 		  "empty: file starts with OggS");
+	checkPageLayout("empty", bytes);
 	const Decoded d = decode(bytes);
 	check(d.ok, "empty: decodes without error");
 	checkEq(d.channels, 1, "empty: mono");
@@ -492,6 +640,7 @@ testSilence() -> void
 	const Samples silence(30000, 0);
 	const Bytes bytes = encode(silence, ClickTrackOggEncoder::kDefaultQuality);
 	const Decoded d = decode(bytes);
+	check(d.ok, "silence: decodes");
 	checkEq(d.samples.size(), silence.size(), "silence: exact decoded length");
 	bool allZero = true;
 	for (const std::int16_t v : d.samples)
@@ -509,6 +658,11 @@ testErrors() -> void
 	};
 	check(encodeAt(0, good).empty(), "error: sample rate 0");
 	check(encodeAt(-1, good).empty(), "error: negative sample rate");
+	check(encodeAt(1, good).empty(), "error: sample rate 1");
+	check(encodeAt(ClickTrackOggEncoder::kMinSampleRate - 1, good).empty(),
+		  "error: sample rate below the minimum");
+	check(!encodeAt(ClickTrackOggEncoder::kMinSampleRate, good).empty(),
+		  "error: lowest sample rate is accepted");
 	check(encodeAt(std::numeric_limits<int>::min(), good).empty(),
 		  "error: most negative sample rate");
 	check(encodeAt(22050, 5.0F).empty(), "error: quality 5");
@@ -535,6 +689,7 @@ testConcurrentUse() -> void
 	const Samples samples = ClickTrackSynth::synthesize(input);
 	const Bytes reference =
 	  encode(samples, ClickTrackOggEncoder::kDefaultQuality);
+	check(!reference.empty(), "concurrent: reference has bytes");
 	constexpr int kThreads = 4;
 	std::vector<Bytes> results(kThreads);
 	std::vector<std::thread> threads;
