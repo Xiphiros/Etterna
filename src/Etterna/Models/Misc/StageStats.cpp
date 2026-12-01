@@ -16,7 +16,7 @@
 #include "Core/Services/Locator.hpp"
 #include "GamePreferences.h"
 #include "Etterna/Singletons/ReplayManager.h"
-#include "Etterna/Singletons/TrainingManager.h"
+#include "Etterna/Singletons/SongManager.h"
 #include "Etterna/Singletons/GameManager.h"
 #include "Etterna/Models/NoteData/NoteDataUtil.h"
 
@@ -744,8 +744,10 @@ StageStats::FinalizeScores()
 			// autoplay
 			Locator::getLogger()->info("Autoplay detected - saved nothing");
 		}
-		profile->m_lastSong.FromSong(GAMESTATE->m_pCurSong);
-		TRAININGMAN->RestoreProfileLastSong(*profile);
+		// A private song is not on the wheel, so it is never the last song.
+		if (!SONGMAN->IsPrivateSong(GAMESTATE->m_pCurSong)) {
+			profile->m_lastSong.FromSong(GAMESTATE->m_pCurSong);
+		}
 		return;
 	}
 
@@ -754,8 +756,9 @@ StageStats::FinalizeScores()
 		Locator::getLogger()->info("Practice detected - saved nothing");
 		SCOREMAN->camefromreplay = true;
 		SCOREMAN->tempscoreforonlinereplayviewing = &hs;
-		profile->m_lastSong.FromSong(GAMESTATE->m_pCurSong);
-		TRAININGMAN->RestoreProfileLastSong(*profile);
+		if (!SONGMAN->IsPrivateSong(GAMESTATE->m_pCurSong)) {
+			profile->m_lastSong.FromSong(GAMESTATE->m_pCurSong);
+		}
 		return;
 	}
 
@@ -834,8 +837,9 @@ StageStats::FinalizeScores()
 	  GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate,
 	  hs);
 	mostrecentscorekey = hs.GetScoreKey();
-	profile->m_lastSong.FromSong(GAMESTATE->m_pCurSong);
-	TRAININGMAN->RestoreProfileLastSong(*profile);
+	if (!SONGMAN->IsPrivateSong(GAMESTATE->m_pCurSong)) {
+		profile->m_lastSong.FromSong(GAMESTATE->m_pCurSong);
+	}
 
 	// save for real
 	if (m_bLivePlay) {
