@@ -1,0 +1,295 @@
+#ifndef TRAINING_TYPES_H
+#define TRAINING_TYPES_H
+
+#include <array>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/* Plain data shared by the training units: what one play of a benchmark chart
+ * measured, the tempo state each hand holds per pillar, and the summaries
+ * built from them.
+ *
+ * Text a player reads is never stored here. A reason is an enum plus the
+ * numbers it quotes, so the screen code chooses the wording and the language.
+ *
+ * This unit includes only the C++ standard library. */
+namespace Training {
+
+/** The tempo ladder of the benchmark charts, in beats per minute. A hand's
+ * working tempo is always on this ladder. */
+constexpr int minBpm = 60;
+constexpr int maxBpm = 300;
+constexpr int bpmStep = 5;
+
+/** Hand names as they appear in attempts and progress. An attempt whose hand
+ * is not handRight is evaluated as the left hand. */
+constexpr std::string_view handLeft = "left";
+constexpr std::string_view handRight = "right";
+constexpr std::string_view handBoth = "both";
+
+/** Pillar ids in display order. An attempt of any other pillar is ignored. */
+constexpr std::string_view pillarTrill = "trill";
+constexpr std::string_view pillarTriples = "triples";
+constexpr std::string_view pillarDouble = "double";
+constexpr std::string_view pillarParadiddle = "paradiddle";
+constexpr std::string_view pillarBracket = "bracket";
+constexpr std::string_view pillarHandoff = "handoff";
+constexpr std::array<std::string_view, 6> pillarIds = {
+	pillarTrill,	  pillarTriples, pillarDouble,
+	pillarParadiddle, pillarBracket, pillarHandoff,
+};
+
+/** Accuracy of one half of a chart (half 1 or half 2). */
+struct HalfMetric
+{
+	int half = 0;
+	int totalNotes = 0;
+	int hits = 0;
+	/** Wife3 percent, 0 to 100. */
+	double wifePercent = 0.0;
+};
+
+/** Timing of one chart column. Left-hand charts use columns 0 and 1, right-hand
+ * charts columns 2 and 3. */
+struct ColumnMetric
+{
+	int col = 0;
+	int hits = 0;
+	int misses = 0;
+	double meanMs = 0.0;
+	/** Standard deviation of the hit offsets; meaningful only when hits > 0. */
+	double sdMs = 0.0;
+	/** Hits later or earlier than the combo-break window. */
+	int cbCount = 0;
+	/** Percent of the column's notes that broke the combo. */
+	double cbShare = 0.0;
+};
+
+/** Why a play does not count as a clean pass. CleanPass means it does. The
+ * checks run in the order of this list and the first failing one is reported.
+ */
+enum class PassCheck
+{
+	CleanPass,
+	NonFiniteMetrics,
+	FailedGrade,
+	InvalidatedScore,
+	IncompletePlay,
+	TensionFlagged,
+	BelowWifeFloor,
+	SpreadGapExceeded,
+	CbShareExceeded,
+	OrderSwapsDetected,
+};
+
+/** What moved a hand's working tempo: the first three move it up, the rest
+ * move it down. */
+enum class EpochCause
+{
+	FastTrack,
+	TwoPassDays,
+	/** The other hand advanced and released this hand's cap. */
+	OtherHandAdvanced,
+	OverallWifeLow,
+	Half1WifeLow,
+	Half2WifeLow,
+	OrderSwaps,
+	CbShareHigh,
+	SoftFailStreak,
+	/** The other hand demoted and this hand was pulled down to stay within one
+	 * step of it. */
+	OtherHandDemoted,
+};
+
+enum class EpochEventType
+{
+	Advance,
+	Demote,
+};
+
+/** One change of a hand's working tempo. */
+struct EpochEvent
+{
+	int epochIndex = 0;
+	std::string startedAt;
+	int fromBpm = 0;
+	int toBpm = 0;
+	EpochEventType type = EpochEventType::Advance;
+	std::string scoreKey;
+	EpochCause cause = EpochCause::FastTrack;
+	/** The other hand that caused an OtherHandAdvanced or OtherHandDemoted
+	 * event and the working tempo it moved to; empty and 0 otherwise. */
+	std::string causeHand;
+	int causeBpm = 0;
+};
+
+/** The outcome of one attempt, as the kind plus the numbers its message
+ * quotes. Fields not named for a kind keep their defaults. */
+enum class VerdictKind
+{
+	/** Not evaluated. */
+	None,
+	/** A metric was NaN or infinite; the attempt changed nothing. */
+	NonFiniteIgnored,
+	/** Played at a tempo other than the hand's working tempo; changed nothing.
+	 * Uses passCheck and workingBpm. */
+	OffWorkingBpm,
+	/** Completion below the minimum; changed nothing. */
+	IncompleteIgnored,
+	/** The hand moved down. Uses cause. */
+	Demoted,
+	/** A tension or spread-gap failure that did not yet demote. Uses
+	 * passCheck. */
+	SoftFailWarning,
+	/** Played at the working tempo without passing. Uses passCheck. */
+	NotPassed,
+	/** A clean pass that did not yet advance. Uses passDays and workingBpm. */
+	CleanPassProgress,
+	/** A clean pass at the top of the ladder. */
+	CleanPassAtMaxBpm,
+	/** The hand moved up. Uses cause and workingBpm (the new tempo). */
+	Advanced,
+	/** A clean pass that earned an advance the other hand holds back. Uses
+	 * workingBpm, otherHand and otherHandBpm. */
+	CappedByOtherHand,
+};
+
+struct AttemptVerdict
+{
+	VerdictKind kind = VerdictKind::None;
+	PassCheck passCheck = PassCheck::CleanPass;
+	EpochCause cause = EpochCause::FastTrack;
+	int workingBpm = 0;
+	int passDays = 0;
+	std::string otherHand;
+	int otherHandBpm = 0;
+};
+
+/** One play of a benchmark chart, measured for the hand its chart trains.
+ * The caller fills the measured fields; evaluateAll() fills qualifiesPass,
+ * triggersDemote and verdict. */
+struct ScoreAttempt
+{
+	std::string scoreKey;
+	std::string chartKey;
+	std::string pillarId;
+	std::string familyName;
+	std::string hand;
+	int bpm = 0;
+	/** "YYYY-MM-DD HH:MM:SS". Attempts are ordered by this text, and its first
+	 * ten characters are the day. */
+	std::string dateTime;
+	double overallWife = 0.0;
+	double xmlWife = 0.0;
+	double rate = 1.0;
+	double judgeScale = 1.0;
+	/** An invalid score never counts as a clean pass. */
+	bool etternaValid = false;
+	std::string grade;
+	/** Fraction of the chart played, 0 to 1. */
+	double completion = 0.0;
+	/** The per-column and finger fields below are measured only when true. */
+	bool hasReplay = false;
+	HalfMetric half1;
+	HalfMetric half2;
+	std::array<ColumnMetric, 4> columns{};
+	/** Largest difference of the mean offsets between the two fingers of the
+	 * hand, in milliseconds. */
+	double fingerSpreadGapMs = 0.0;
+	/** Largest combo-break share of the hand's fingers, in percent. */
+	double maxFingerCbShare = 0.0;
+	int orderSwaps = 0;
+	/** Set by the player or a later measurement; nothing sets it yet. */
+	bool tensionFlagged = false;
+
+	bool qualifiesPass = false;
+	bool triggersDemote = false;
+	AttemptVerdict verdict;
+};
+
+/** What the progress panel says is needed next. */
+enum class NextGateKind
+{
+	/** Pass days or one very clean play at the working tempo. */
+	PassDays,
+	/** Waiting for the other hand to reach this hand's working tempo. */
+	LockedByOtherHand,
+	/** At the top of the ladder. */
+	Mastered,
+};
+
+/** Tempo state of one hand on one pillar. */
+struct HandProgress
+{
+	std::string hand;
+	int workingBpm = minBpm;
+	/** The hand earned its next step but may not take it before the other hand
+	 * catches up. */
+	bool cappedByOtherHand = false;
+	int peakVerifiedBpm = minBpm;
+	/** Counts demotions; advances do not change it. */
+	int currentEpoch = 0;
+	/** The dateTime of the attempt that began the current epoch; empty before
+	 * the first demotion. */
+	std::string epochStartedAt;
+	/** Distinct days with a clean pass at the working tempo, oldest first. */
+	std::vector<std::string> passDaysAtWorking;
+	/** Fraction of the gate to the next step, 0 to 1. */
+	double progressToNext = 0.0;
+	NextGateKind nextGate = NextGateKind::PassDays;
+	double latestHalf1Wife = 0.0;
+	double latestHalf2Wife = 0.0;
+	double latestSpreadGapMs = 0.0;
+	std::vector<EpochEvent> epochs;
+};
+
+/** Which hand holds a pillar back, if either. */
+enum class GatingKind
+{
+	LeftCapped,
+	RightCapped,
+	LeftPacing,
+	RightPacing,
+	BothMastered,
+	Balanced,
+};
+
+/** Both hands of one pillar and the numbers derived from them. */
+struct PillarSummary
+{
+	std::string id;
+	HandProgress left;
+	HandProgress right;
+	/** The slower hand's working tempo. */
+	int unlockedWorkingBpm = minBpm;
+	/** The lower of the two hands' highest tempos reached. */
+	int peakVerifiedBpm = minBpm;
+	double workingRating = 0.0;
+	double peakRating = 0.0;
+	/** Index into rankTiers of the rank the working rating falls in. */
+	int rankIndex = 0;
+	GatingKind gating = GatingKind::Balanced;
+	int totalAttempts = 0;
+};
+
+/** The single overall number over all pillars, and the rank it falls in. */
+struct RatingSummary
+{
+	double workingRating = 0.0;
+	double peakRating = 0.0;
+	/** Harmonic mean of the pillars' working and peak tempos. */
+	double workingHarmonicBpm = 0.0;
+	double peakHarmonicBpm = 0.0;
+	/** Indexes into rankTiers. At the top rank, nextRankIndex equals
+	 * rankIndex. */
+	int rankIndex = 0;
+	int nextRankIndex = 0;
+	double nextRankRating = 0.0;
+	/** Fraction of the way from this rank to the next, 0 to 1. */
+	double progressToNextRank = 0.0;
+};
+
+} // namespace Training
+
+#endif
