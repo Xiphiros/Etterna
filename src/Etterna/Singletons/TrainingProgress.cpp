@@ -211,6 +211,12 @@ TrainingProgress::MeasureScore(HighScore& score, float groupRate) const
 	if (chart == nullptr) {
 		return {};
 	}
+	// The save writes a score only when its wife score is above the minimum
+	// percent (ScoresAtRate::CreateNode, the same float comparison), so any
+	// other score, a NaN one included, is gone after a restart.
+	if (SCOREMAN == nullptr || !(score.GetWifeScore() > SCOREMAN->minpercent)) {
+		return {};
+	}
 	try {
 		const auto facts = Training::playFactsFromScore(score, groupRate);
 		// A play the evaluator rejects needs no replay, so its data is never
