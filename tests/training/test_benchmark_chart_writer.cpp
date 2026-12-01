@@ -1,0 +1,272 @@
+// sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
+// sources: src/Etterna/Models/Training/BenchmarkChartWriter.cpp
+//
+// Standalone test of the benchmark chart writer: the header text, and the note
+// rows of all 539 charts against tests/training/benchmark_keys.tsv. Run from
+// the repository root.
+
+#include "Etterna/Models/Training/BenchmarkChartWriter.h"
+#include "sha1_for_tests.h"
+
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+void
+check(bool ok, const std::string& what)
+{
+	if (!ok) {
+		++failures;
+		std::printf("FAIL: %s\n", what.c_str());
+	}
+}
+
+template<typename A, typename B>
+void
+checkEqual(const A& got, const B& want, const std::string& what)
+{
+	if (!(got == want)) {
+		++failures;
+		std::ostringstream out;
+		out << "FAIL: " << what << ": got [" << got << "] want [" << want
+			<< "]";
+		std::printf("%s\n", out.str().c_str());
+	}
+}
+
+using Key = std::tuple<std::string, std::string, int>;
+
+struct FixtureRow
+{
+	std::string notesSha1;
+	int noteLines = 0;
+};
+
+auto
+loadFixture() -> std::map<Key, FixtureRow>
+{
+	std::map<Key, FixtureRow> rows;
+	std::ifstream in("tests/training/benchmark_keys.tsv");
+	std::string line;
+	while (std::getline(in, line)) {
+		if (line.empty() || line[0] == '#') {
+			continue;
+		}
+		std::vector<std::string> fields;
+		std::istringstream stream(line);
+		std::string field;
+		while (std::getline(stream, field, '\t')) {
+			fields.push_back(field);
+		}
+		if (fields.size() != 6) {
+			check(false, "fixture row has 6 fields: " + line);
+			continue;
+		}
+		FixtureRow row;
+		row.notesSha1 = fields[4];
+		row.noteLines = std::stoi(fields[5]);
+		rows[Key(fields[0], fields[1], std::stoi(fields[2]))] = row;
+	}
+	return rows;
+}
+
+auto
+splitLines(const std::string& text) -> std::vector<std::string>
+{
+	std::vector<std::string> lines;
+	std::string current;
+	for (const auto c : text) {
+		if (c == '\n') {
+			lines.push_back(current);
+			current.clear();
+		} else {
+			current += c;
+		}
+	}
+	if (!current.empty()) {
+		lines.push_back(current);
+	}
+	return lines;
+}
+
+auto
+trimmed(const std::string& text) -> std::string
+{
+	const auto first = text.find_first_not_of(" \t\r");
+	if (first == std::string::npos) {
+		return "";
+	}
+	const auto last = text.find_last_not_of(" \t\r");
+	return text.substr(first, last - first + 1);
+}
+
+/* The note rows of a chart file as the fixture defines them: every line after
+ * the five header lines that follow "#NOTES:", up to but not including the
+ * closing ";", each trimmed, joined with "\n" and ending in "\n". */
+auto
+noteRowsText(const std::string& sm, int& lineCount) -> std::string
+{
+	const auto lines = splitLines(sm);
+	size_t start = lines.size();
+	for (size_t i = 0; i < lines.size(); ++i) {
+		if (trimmed(lines[i]) == "#NOTES:") {
+			start = i + 1 + 5;
+			break;
+		}
+	}
+	std::string text;
+	lineCount = 0;
+	for (auto i = start; i < lines.size(); ++i) {
+		const auto line = trimmed(lines[i]);
+		if (line == ";") {
+			return text;
+		}
+		text += line;
+		text += '\n';
+		++lineCount;
+	}
+	check(false, "chart text has a closing semicolon");
+	return text;
+}
+
+void
+testHeader()
+{
+	Benchmark::ChartFileOptions options;
+	options.artist = "Artist";
+	options.credit = "Credit";
+	options.musicFile = "click.ogg";
+	options.description = "Desc";
+	const std::vector<std::string> rows = { "0000", "1000", "0100" };
+	const auto text =
+	  Benchmark::writeChartFile("Left Trill 065 BPM", 65, rows, options);
+	const std::string want = "#TITLE:Left Trill 065 BPM;\n"
+							 "#SUBTITLE:;\n"
+							 "#ARTIST:Artist;\n"
+							 "#CREDIT:Credit;\n"
+							 "#MUSIC:click.ogg;\n"
+							 "#OFFSET:0.000000;\n"
+							 "#SAMPLESTART:0.000;\n"
+							 "#SAMPLELENGTH:10.000;\n"
+							 "#SELECTABLE:YES;\n"
+							 "#BPMS:0.000=65.000;\n"
+							 "#STOPS:;\n"
+							 "\n"
+							 "#NOTES:\n"
+							 "     dance-single:\n"
+							 "     Desc:\n"
+							 "     Challenge:\n"
+							 "     1:\n"
+							 "     0.000,0.000,0.000,0.000,0.000:\n"
+							 "0000\n"
+							 "1000\n"
+							 "0100\n"
+							 ";\n";
+	checkEqual(text, want, "complete chart text");
+
+	options.difficulty = "Hard";
+	options.meter = 12;
+	const auto other = Benchmark::writeChartFile("T", 300, rows, options);
+	check(other.find("     Hard:\n     12:\n") != std::string::npos,
+		  "difficulty and meter are parameters");
+	check(other.find("#BPMS:0.000=300.000;\n") != std::string::npos,
+		  "tempo is written with three decimals");
+
+	Benchmark::ChartFileOptions rough;
+	rough.artist = "a;b\nc";
+	rough.description = "x:y;z";
+	const auto escaped = Benchmark::writeChartFile("t;t", 60, rows, rough);
+	check(escaped.find("#TITLE:t t;\n") != std::string::npos,
+		  "semicolon in a title is replaced");
+	check(escaped.find("#ARTIST:a b c;\n") != std::string::npos,
+		  "line break in an artist is replaced");
+	check(escaped.find("     x y z:\n") != std::string::npos,
+		  "colon and semicolon in a description are replaced");
+}
+
+void
+testNoteRows()
+{
+	std::vector<std::string> rows;
+	for (auto i = 0; i < 33; ++i) {
+		rows.push_back(i % 2 == 0 ? "1000" : "0100");
+	}
+	const auto text = Benchmark::writeNoteRows(rows);
+	const auto lines = splitLines(text);
+	// 33 rows, two separators between three bars, closing semicolon.
+	checkEqual(lines.size(), size_t(33 + 2 + 1), "line count of three bars");
+	if (lines.size() == 36) {
+		checkEqual(lines[16], ",", "separator after the first bar");
+		checkEqual(lines[33], ",", "separator after the second bar");
+		checkEqual(lines[35], ";", "closing line");
+	}
+	checkEqual(Benchmark::writeNoteRows({}), ";\n", "no rows");
+
+	std::string oneBar;
+	for (auto i = 0; i < 16; ++i) {
+		oneBar += "0000\n";
+	}
+	checkEqual(Benchmark::writeNoteRows(std::vector<std::string>(16, "0000")),
+			   oneBar + ";\n",
+			   "one bar has no separator");
+}
+
+} // namespace
+
+int
+main()
+{
+	testHeader();
+	testNoteRows();
+
+	const auto fixture = loadFixture();
+	checkEqual(fixture.size(), size_t(539), "fixture row count");
+
+	Benchmark::ChartFileOptions options;
+	options.artist = "Artist";
+	options.credit = "Credit";
+	options.musicFile = "click.ogg";
+	options.description = "Desc";
+
+	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
+	checkEqual(catalog.size(), size_t(539), "catalog size");
+	for (const auto& chart : catalog) {
+		const auto sm = Benchmark::writeChartFile(chart, options);
+		check(sm == Benchmark::writeChartFile(chart, options),
+			  "deterministic output of " + chart.title);
+		check(sm.find("#TITLE:" + chart.title + ";\n") == 0,
+			  "title tag of " + chart.title);
+		check(sm.find("#BPMS:0.000=" + std::to_string(chart.bpm) + ".000;\n") !=
+				std::string::npos,
+			  "tempo tag of " + chart.title);
+
+		int lineCount = 0;
+		const auto notes = noteRowsText(sm, lineCount);
+		const auto found =
+		  fixture.find(Key(chart.pillarId, chart.hand, chart.bpm));
+		check(found != fixture.end(), "fixture row exists for " + chart.title);
+		if (found == fixture.end()) {
+			continue;
+		}
+		checkEqual(
+		  lineCount, found->second.noteLines, "note lines of " + chart.title);
+		checkEqual(sha1_for_tests::sha1Hex(notes),
+				   found->second.notesSha1,
+				   "notes sha1 of " + chart.title);
+	}
+
+	if (failures > 0) {
+		std::printf("%d check(s) failed\n", failures);
+		return 1;
+	}
+	std::printf("all checks passed\n");
+	return 0;
+}
