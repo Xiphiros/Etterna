@@ -21,6 +21,7 @@
 #include "Etterna/Models/Songs/SongCacheIndex.h"
 #include "SongManager.h"
 #include "Etterna/Models/Songs/SongUtil.h"
+#include "Etterna/Models/Training/BenchmarkKeySet.h"
 #include "Etterna/Models/Training/PrivateChartRoot.h"
 #include "Etterna/Globals/SpecialFiles.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
@@ -510,6 +511,21 @@ SongManager::FinalizeSong(Song* pNewSong, const std::string& dir)
 	}
 }
 
+static auto
+AllChartsAreBenchmark(const Song* song) -> bool
+{
+	if (song->GetAllSteps().empty()) {
+		return false;
+	}
+	for (const auto* steps : song->GetAllSteps()) {
+		if (steps == nullptr ||
+			!Benchmark::IsBenchmarkChart(steps->GetChartKey())) {
+			return false;
+		}
+	}
+	return true;
+}
+
 std::mutex songLoadingSONGMANMutex;
 void
 SongManager::InitSongsFromDisk(LoadingWindow* ld)
@@ -556,8 +572,13 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 				}
 				auto& pNewSong = pair->second;
 				const std::string& dir = pNewSong->GetSongDir();
+				// A private chart is played and scored under its key without
+				// the wheel's checks, so its folder is always compared with
+				// the cache row, trusted cache or not.
+				const auto verifyHash = !PREFSMAN->m_bBlindlyTrustCache.Get() ||
+										SongManager::IsPrivateSongDir(dir);
 				if (!FILEMAN->IsADirectory(dir.substr(0, dir.length() - 1)) ||
-					(!PREFSMAN->m_bBlindlyTrustCache.Get() &&
+					(verifyHash &&
 					 pair->first.second != GetHashForDirectory(dir))) {
 					if (PREFSMAN->m_bShrinkSongCache) {
 						SONGINDEX->DeleteSongFromDBByDir(dir);
@@ -569,7 +590,13 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 				{
 					std::lock_guard<std::mutex> lock(songLoadingSONGMANMutex);
 					if (SongManager::IsPrivateSongDir(dir)) {
-						if (!SONGMAN->AddPrivateSong(pNewSong)) {
+						// A folder left by an older catalog holds charts the
+						// current catalog does not know; it is not registered.
+						// The check runs under this lock, which also keeps
+						// the first use of the benchmark key set on one
+						// thread.
+						if (!AllChartsAreBenchmark(pNewSong) ||
+							!SONGMAN->AddPrivateSong(pNewSong)) {
 							delete pNewSong;
 						}
 						continue;
@@ -1144,6 +1171,11 @@ SongManager::ReconcileChartKeysForReloadedSong(
   Song* reloadedSong,
   const std::vector<std::string>& oldChartkeys)
 {
+	if (IsPrivateSong(reloadedSong)) {
+		RefreshPrivateSong(reloadedSong, oldChartkeys);
+		return;
+	}
+
 	m_bGroupsSorted = false;
 	std::set<std::string> ckToRepoint{};
 	for (const auto& ck : oldChartkeys) {
@@ -1277,17 +1309,57 @@ SongManager::GetPrivateStepsByChartkey(const std::string& ck) const -> Steps*
 }
 
 void
+SongManager::RefreshPrivateSong(Song* song,
+								const std::vector<std::string>& oldChartkeys)
+{
+	// The old Steps may be freed by now, so they are compared by address only.
+	std::unordered_set<std::string> freedKeys;
+	for (const auto& ck : oldChartkeys) {
+		const auto songIt = m_PrivateSongsByKey.find(ck);
+		const auto stepsIt = m_PrivateStepsByKey.find(ck);
+		if (songIt == m_PrivateSongsByKey.end() || songIt->second != song ||
+			stepsIt == m_PrivateStepsByKey.end()) {
+			continue;
+		}
+		const auto publicSteps = StepsByKey.find(ck);
+		if (publicSteps != StepsByKey.end() &&
+			publicSteps->second == stepsIt->second) {
+			StepsByKey.erase(publicSteps);
+			const auto publicSong = SongsByKey.find(ck);
+			if (publicSong != SongsByKey.end() && publicSong->second == song) {
+				SongsByKey.erase(publicSong);
+			}
+			freedKeys.insert(ck);
+		}
+		m_PrivateSongsByKey.erase(songIt);
+		m_PrivateStepsByKey.erase(stepsIt);
+	}
+	for (auto* step : song->GetAllSteps()) {
+		const auto& ck = step->GetChartKey();
+		if (m_PrivateStepsByKey.count(ck) == 0u) {
+			m_PrivateStepsByKey.emplace(ck, step);
+			m_PrivateSongsByKey.emplace(ck, song);
+		}
+	}
+	// An ordinary song that holds a freed key takes it; the private pair is
+	// offered only into what is left.
+	RepointChartKeys(freedKeys);
+	OfferPrivateChartsToPublicKeys();
+}
+
+void
 SongManager::OfferPrivateChartsToPublicKeys()
 {
 	for (const auto& entry : m_PrivateStepsByKey) {
 		const auto& ck = entry.first;
-		if (StepsByKey.count(ck) != 0u) {
+		// Offer the private pair only into a key that is free in both maps,
+		// so SongsByKey and StepsByKey never name different songs for one
+		// key.
+		if (StepsByKey.count(ck) != 0u || SongsByKey.count(ck) != 0u) {
 			continue;
 		}
 		StepsByKey.emplace(ck, entry.second);
-		if (SongsByKey.count(ck) == 0u) {
-			SongsByKey.emplace(ck, m_PrivateSongsByKey.at(ck));
-		}
+		SongsByKey.emplace(ck, m_PrivateSongsByKey.at(ck));
 	}
 }
 
