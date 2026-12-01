@@ -182,14 +182,28 @@ testHeader()
 
 	Benchmark::ChartFileOptions rough;
 	rough.artist = "a;b\nc";
-	rough.description = "x:y;z";
-	const auto escaped = Benchmark::writeChartFile("t;t", 60, rows, rough);
-	check(escaped.find("#TITLE:t t;\n") != std::string::npos,
-		  "semicolon in a title is replaced");
-	check(escaped.find("#ARTIST:a b c;\n") != std::string::npos,
-		  "line break in an artist is replaced");
-	check(escaped.find("     x y z:\n") != std::string::npos,
-		  "colon and semicolon in a description are replaced");
+	rough.credit = "x\\";
+	rough.description = "#d:e;f";
+	const auto escaped = Benchmark::writeChartFile("t:t;t", 60, rows, rough);
+	check(escaped.find("#TITLE:t\\:t\\;t;\n") != std::string::npos,
+		  "colon and semicolon in a title are escaped");
+	check(escaped.find("#ARTIST:a\\;b c;\n") != std::string::npos,
+		  "line break in an artist becomes a space");
+	check(escaped.find("#CREDIT:x\\\\;\n") != std::string::npos,
+		  "a trailing backslash keeps the closing semicolon");
+	check(escaped.find("     \\#d\\:e\\;f:\n") != std::string::npos,
+		  "hash, colon and semicolon in a description are escaped");
+}
+
+void
+testBadInput()
+{
+	Benchmark::ChartFileOptions options;
+	Benchmark::Chart empty;
+	const auto text = Benchmark::writeChartFile(empty, options);
+	check(text.find("#NOTES:\n") != std::string::npos && text.size() >= 2 &&
+			text.substr(text.size() - 2) == ";\n",
+		  "a chart without a layout writes a chart without rows");
 }
 
 void
@@ -226,6 +240,7 @@ main()
 {
 	testHeader();
 	testNoteRows();
+	testBadInput();
 
 	const auto fixture = loadFixture();
 	checkEqual(fixture.size(), size_t(539), "fixture row count");
