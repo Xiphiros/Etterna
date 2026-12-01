@@ -1,8 +1,8 @@
 // sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 //
 // Standalone test of the benchmark catalog: the loop parser, the layout, and
-// the chart keys against tests/training/benchmark_keys.tsv. Run from the
-// repository root.
+// the chart keys against tests/training/benchmark_keys.tsv and
+// tests/training/benchmark_keys_added.tsv. Run from the repository root.
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "sha1_for_tests.h"
@@ -52,11 +52,16 @@ struct FixtureRow
 	int noteLines = 0;
 };
 
+/* Reads one reference file into rows and returns how many chart rows it
+ * held. The first six pillars live in benchmark_keys.tsv, the pillars added
+ * later in benchmark_keys_added.tsv. */
 auto
-loadFixture() -> std::map<Key, FixtureRow>
+loadFixtureFile(const std::string& path, std::map<Key, FixtureRow>& rows)
+  -> size_t
 {
-	std::map<Key, FixtureRow> rows;
-	std::ifstream in("tests/training/benchmark_keys.tsv");
+	const auto before = rows.size();
+	std::ifstream in(path);
+	check(in.is_open(), "fixture opens: " + path);
 	std::string line;
 	while (std::getline(in, line)) {
 		if (line.empty() || line[0] == '#') {
@@ -78,7 +83,7 @@ loadFixture() -> std::map<Key, FixtureRow>
 		row.noteLines = std::stoi(fields[5]);
 		rows[Key(fields[0], fields[1], std::stoi(fields[2]))] = row;
 	}
-	return rows;
+	return rows.size() - before;
 }
 
 void
@@ -257,7 +262,7 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 {
 	const auto index = Benchmark::indexCatalog(catalog);
 	checkEqual(index.charts.size(), catalog.size(), "indexed chart count");
-	checkEqual(index.byKey.size(), size_t(539), "indexed key count");
+	checkEqual(index.byKey.size(), size_t(735), "indexed key count");
 
 	for (const auto& entry : fixture) {
 		const auto* chart = Benchmark::findChart(index, entry.second.chartKey);
@@ -287,7 +292,7 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 		  Benchmark::chartFolderName(chart.pillarId, chart.hand, chart.bpm),
 		  "folder name depends on pillar, hand and tempo");
 	}
-	checkEqual(folders.size(), size_t(539), "distinct folder names");
+	checkEqual(folders.size(), size_t(735), "distinct folder names");
 	checkEqual(Benchmark::chartFolderName("trill", "left", 65),
 			   "trill-left-065",
 			   "folder name shape");
@@ -303,6 +308,285 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 			   "folder name ignores the title");
 }
 
+auto
+splitRows(const std::string& text) -> std::vector<std::string>
+{
+	std::vector<std::string> rows;
+	std::istringstream stream(text);
+	std::string row;
+	while (stream >> row) {
+		rows.push_back(row);
+	}
+	return rows;
+}
+
+struct ExpectedSection
+{
+	std::string name;
+	int half;
+	/* The first two bars of the section, 32 rows, derived by hand from the
+	 * approved loop. Every loop of the section divides 32, so the rest of the
+	 * section repeats these rows. */
+	std::string firstTwoBars;
+};
+
+struct ExpectedFamily
+{
+	std::string pillarId;
+	std::string hand;
+	std::string titleStem;
+	int notes;
+	std::vector<ExpectedSection> sections;
+};
+
+// Written by hand from the approved loops, not from the catalog, so a changed
+// loop fails here even when its chart keys are re-pinned.
+auto
+expectedAddedFamilies() -> std::vector<ExpectedFamily>
+{
+	return {
+		// Anchors: 12131413 and 21232423.
+		{ "anchor",
+		  "left",
+		  "Left Anchors",
+		  512,
+		  { { "Key 1 repeats",
+			  1,
+			  "1000 0100 1000 0010 1000 0001 1000 0010 "
+			  "1000 0100 1000 0010 1000 0001 1000 0010 "
+			  "1000 0100 1000 0010 1000 0001 1000 0010 "
+			  "1000 0100 1000 0010 1000 0001 1000 0010" },
+			{ "Key 2 repeats",
+			  2,
+			  "0100 1000 0100 0010 0100 0001 0100 0010 "
+			  "0100 1000 0100 0010 0100 0001 0100 0010 "
+			  "0100 1000 0100 0010 0100 0001 0100 0010 "
+			  "0100 1000 0100 0010 0100 0001 0100 0010" } } },
+		// Anchors: 43424142 and 34313231.
+		{ "anchor",
+		  "right",
+		  "Right Anchors",
+		  512,
+		  { { "Key 4 repeats",
+			  1,
+			  "0001 0010 0001 0100 0001 1000 0001 0100 "
+			  "0001 0010 0001 0100 0001 1000 0001 0100 "
+			  "0001 0010 0001 0100 0001 1000 0001 0100 "
+			  "0001 0010 0001 0100 0001 1000 0001 0100" },
+			{ "Key 3 repeats",
+			  2,
+			  "0010 0001 0010 1000 0010 0100 0010 1000 "
+			  "0010 0001 0010 1000 0010 0100 0010 1000 "
+			  "0010 0001 0010 1000 0010 0100 0010 1000 "
+			  "0010 0001 0010 1000 0010 0100 0010 1000" } } },
+		// Jumptrills: [12][34], [13][24], [14][23], [34][12].
+		{ "jumptrill",
+		  "both",
+		  "Jumptrills",
+		  2048,
+		  { { "Hand against hand",
+			  1,
+			  "1100 0011 1100 0011 1100 0011 1100 0011 "
+			  "1100 0011 1100 0011 1100 0011 1100 0011 "
+			  "1100 0011 1100 0011 1100 0011 1100 0011 "
+			  "1100 0011 1100 0011 1100 0011 1100 0011" },
+			{ "Split",
+			  1,
+			  "1010 0101 1010 0101 1010 0101 1010 0101 "
+			  "1010 0101 1010 0101 1010 0101 1010 0101 "
+			  "1010 0101 1010 0101 1010 0101 1010 0101 "
+			  "1010 0101 1010 0101 1010 0101 1010 0101" },
+			{ "Outer against inner",
+			  2,
+			  "1001 0110 1001 0110 1001 0110 1001 0110 "
+			  "1001 0110 1001 0110 1001 0110 1001 0110 "
+			  "1001 0110 1001 0110 1001 0110 1001 0110 "
+			  "1001 0110 1001 0110 1001 0110 1001 0110" },
+			{ "Hand against hand, right hand first",
+			  2,
+			  "0011 1100 0011 1100 0011 1100 0011 1100 "
+			  "0011 1100 0011 1100 0011 1100 0011 1100 "
+			  "0011 1100 0011 1100 0011 1100 0011 1100 "
+			  "0011 1100 0011 1100 0011 1100 0011 1100" } } },
+		// Two-hand trills: 13, 24, 41, 32.
+		{ "twohandtrill",
+		  "both",
+		  "Two-Hand Trills",
+		  1024,
+		  { { "Keys 1 and 3",
+			  1,
+			  "1000 0010 1000 0010 1000 0010 1000 0010 "
+			  "1000 0010 1000 0010 1000 0010 1000 0010 "
+			  "1000 0010 1000 0010 1000 0010 1000 0010 "
+			  "1000 0010 1000 0010 1000 0010 1000 0010" },
+			{ "Keys 2 and 4",
+			  1,
+			  "0100 0001 0100 0001 0100 0001 0100 0001 "
+			  "0100 0001 0100 0001 0100 0001 0100 0001 "
+			  "0100 0001 0100 0001 0100 0001 0100 0001 "
+			  "0100 0001 0100 0001 0100 0001 0100 0001" },
+			{ "Keys 4 and 1",
+			  2,
+			  "0001 1000 0001 1000 0001 1000 0001 1000 "
+			  "0001 1000 0001 1000 0001 1000 0001 1000 "
+			  "0001 1000 0001 1000 0001 1000 0001 1000 "
+			  "0001 1000 0001 1000 0001 1000 0001 1000" },
+			{ "Keys 3 and 2",
+			  2,
+			  "0010 0100 0010 0100 0010 0100 0010 0100 "
+			  "0010 0100 0010 0100 0010 0100 0010 0100 "
+			  "0010 0100 0010 0100 0010 0100 0010 0100 "
+			  "0010 0100 0010 0100 0010 0100 0010 0100" } } },
+	};
+}
+
+void
+testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
+{
+	const auto expectedFamilies = expectedAddedFamilies();
+	for (const auto& expected : expectedFamilies) {
+		const auto label = expected.titleStem;
+		const Benchmark::FamilyDef* family = nullptr;
+		for (const auto& candidate : Benchmark::families()) {
+			if (candidate.pillarId == expected.pillarId &&
+				candidate.hand == expected.hand) {
+				family = &candidate;
+			}
+		}
+		check(family != nullptr, "family exists: " + label);
+		if (family == nullptr) {
+			continue;
+		}
+		checkEqual(
+		  family->titleStem, expected.titleStem, "title stem of " + label);
+		checkEqual(family->leadInBars, 1, "lead-in bars of " + label);
+		checkEqual(family->restBars, 0, "rest bars of " + label);
+		checkEqual(family->sections.size(),
+				   expected.sections.size(),
+				   "sections of " + label);
+
+		const auto layout = Benchmark::buildLayout(*family);
+		const auto sectionCount = expected.sections.size();
+		const auto totalRows = static_cast<size_t>(
+		  (1 + 16 * static_cast<int>(sectionCount)) * Benchmark::rowsPerBar);
+		checkEqual(layout.rows.size(), totalRows, "row count of " + label);
+		checkEqual(layout.sections.size(), sectionCount, "spans of " + label);
+		checkEqual(static_cast<int>(layout.notes.size()),
+				   expected.notes,
+				   "note count of " + label);
+		if (layout.sections.size() != sectionCount ||
+			layout.rows.size() != totalRows) {
+			continue;
+		}
+
+		// The lead-in bar is empty.
+		for (size_t r = 0; r < 16; ++r) {
+			checkEqual(layout.rows[r], "0000", "lead-in row in " + label);
+		}
+
+		int notesPerHalf[3] = {};
+		for (size_t s = 0; s < sectionCount; ++s) {
+			const auto& want = expected.sections[s];
+			const auto& span = layout.sections[s];
+			const auto where = label + " section " + want.name;
+			checkEqual(span.name, want.name, "name of " + where);
+			checkEqual(span.half, want.half, "half of " + where);
+			checkEqual(span.firstRow,
+					   16 + static_cast<int>(s) * 256,
+					   "first row of " + where);
+			checkEqual(span.rowCount, 256, "row count of " + where);
+
+			// No rest bar between sections: the next section starts on the row
+			// right after the last row of this one.
+			if (s + 1 < sectionCount) {
+				checkEqual(span.firstRow + span.rowCount,
+						   layout.sections[s + 1].firstRow,
+						   "no gap after " + where);
+			} else {
+				checkEqual(span.firstRow + span.rowCount,
+						   static_cast<int>(layout.rows.size()),
+						   "no rest bar after " + where);
+			}
+
+			const auto firstTwoBars = splitRows(want.firstTwoBars);
+			checkEqual(
+			  firstTwoBars.size(), size_t(32), "literal rows of " + where);
+			if (firstTwoBars.size() != 32) {
+				continue;
+			}
+			for (size_t n = 0; n < 256; ++n) {
+				const auto row =
+				  layout.rows[static_cast<size_t>(span.firstRow) + n];
+				const auto& literal = firstTwoBars[n % 32];
+				if (row != literal) {
+					checkEqual(row,
+							   literal,
+							   "row " + std::to_string(n) + " of " + where);
+					break;
+				}
+			}
+		}
+
+		// Notes: each tap row has exactly the columns of its row text, in the
+		// section's half, on the engine's row grid.
+		std::vector<std::string> fromNotes(layout.rows.size(), "0000");
+		for (const auto& note : layout.notes) {
+			const auto row = static_cast<size_t>(note.noteRow / 12);
+			check(note.noteRow % 12 == 0 && row < fromNotes.size(),
+				  "note row grid in " + label);
+			if (row >= fromNotes.size()) {
+				continue;
+			}
+			fromNotes[row][static_cast<size_t>(note.col)] = '1';
+			if (note.half >= 1 && note.half <= 2) {
+				++notesPerHalf[note.half];
+			}
+		}
+		check(fromNotes == layout.rows, "notes rebuild the rows of " + label);
+		checkEqual(notesPerHalf[1] + notesPerHalf[2],
+				   expected.notes,
+				   "notes in both halves of " + label);
+		checkEqual(
+		  notesPerHalf[1], expected.notes / 2, "notes in half 1 of " + label);
+		checkEqual(
+		  notesPerHalf[2], expected.notes / 2, "notes in half 2 of " + label);
+
+		// The catalog holds 49 charts of this family, folders named from
+		// pillar, hand and tempo.
+		int count = 0;
+		for (const auto& chart : catalog) {
+			if (chart.pillarId == expected.pillarId &&
+				chart.hand == expected.hand) {
+				++count;
+				checkEqual(
+				  chart.totalNotes, expected.notes, "chart notes of " + label);
+			}
+		}
+		checkEqual(count, 49, "charts of " + label);
+	}
+
+	for (const auto& chart : catalog) {
+		if (chart.pillarId == "anchor" && chart.hand == "left" &&
+			chart.bpm == 65) {
+			checkEqual(Benchmark::chartFolderName(chart),
+					   "anchor-left-065",
+					   "folder of the left anchors at 65");
+			checkEqual(
+			  chart.title, "Left Anchors 065 BPM", "title of the left anchors");
+		}
+		if (chart.pillarId == "twohandtrill" && chart.bpm == 300) {
+			checkEqual(Benchmark::chartFolderName(chart),
+					   "twohandtrill-both-300",
+					   "folder of the two-hand trills at 300");
+		}
+		if (chart.pillarId == "jumptrill" && chart.bpm == 60) {
+			checkEqual(Benchmark::chartFolderName(chart),
+					   "jumptrill-both-060",
+					   "folder of the jumptrills at 60");
+		}
+	}
+}
+
 } // namespace
 
 int
@@ -314,21 +598,30 @@ main()
 	testKeyPreimage();
 	testBadInput();
 
-	const auto fixture = loadFixture();
-	checkEqual(fixture.size(), size_t(539), "fixture row count");
+	std::map<Key, FixtureRow> fixture;
+	checkEqual(loadFixtureFile("tests/training/benchmark_keys.tsv", fixture),
+			   size_t(539),
+			   "rows of the first reference file");
+	checkEqual(
+	  loadFixtureFile("tests/training/benchmark_keys_added.tsv", fixture),
+	  size_t(196),
+	  "rows of the second reference file");
+	checkEqual(fixture.size(), size_t(735), "fixture row count");
 
 	const auto& families = Benchmark::families();
-	checkEqual(families.size(), size_t(11), "family count");
+	checkEqual(families.size(), size_t(15), "family count");
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(539), "catalog size");
+	checkEqual(catalog.size(), size_t(735), "catalog size");
 	testIndexAndFolders(catalog, fixture);
+	testAddedFamilies(catalog);
 
 	std::map<std::pair<std::string, std::string>, int> perFamily;
 	std::set<std::string> keys;
 	std::set<std::string> titles;
 	std::map<std::string, int> expectedNotes = {
-		{ "trill", 1024 },		{ "triples", 768 }, { "double", 1024 },
-		{ "paradiddle", 1024 }, { "bracket", 726 }, { "handoff", 1024 }
+		{ "trill", 1024 },		{ "triples", 768 },	   { "double", 1024 },
+		{ "paradiddle", 1024 }, { "bracket", 726 },	   { "handoff", 1024 },
+		{ "anchor", 512 },		{ "jumptrill", 2048 }, { "twohandtrill", 1024 }
 	};
 
 	for (const auto& chart : catalog) {
@@ -359,16 +652,17 @@ main()
 		}
 	}
 
-	checkEqual(perFamily.size(), size_t(11), "distinct pillar and hand pairs");
+	checkEqual(perFamily.size(), size_t(15), "distinct pillar and hand pairs");
 	for (const auto& entry : perFamily) {
 		checkEqual(entry.second,
 				   49,
 				   "tempos of " + entry.first.first + " " + entry.first.second);
 	}
-	checkEqual(keys.size(), size_t(539), "distinct keys");
+	checkEqual(keys.size(), size_t(735), "distinct keys");
 	if (!catalog.empty()) {
 		checkEqual(catalog.front().title, "Left Trill 060 BPM", "first title");
-		checkEqual(catalog.back().title, "Handoff Rolls 300 BPM", "last title");
+		checkEqual(
+		  catalog.back().title, "Two-Hand Trills 300 BPM", "last title");
 		checkEqual(catalog.front().bpm, 60, "first tempo");
 		checkEqual(catalog.back().bpm, 300, "last tempo");
 	}
@@ -438,8 +732,13 @@ main()
 		for (const auto& row : layout.rows) {
 			check(row.size() == 4, "row width in " + name);
 		}
-		// Hand columns: left uses 0-1, right 2-3, both uses all four.
+		// Hand columns: left uses 0-1, right 2-3, both uses all four. An anchor
+		// chart is named for the hand of its repeated key and plays the other
+		// keys too.
 		for (const auto& note : layout.notes) {
+			if (family.pillarId == "anchor") {
+				continue;
+			}
 			if (family.hand == "left") {
 				check(note.col <= 1, "left hand column in " + name);
 			} else if (family.hand == "right") {
