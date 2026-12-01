@@ -79,9 +79,10 @@ roundedToScale(float value, std::uint64_t scale) -> double
  * text "-0.000000" does.
  *
  * A non-finite value is returned unchanged as a double: NaN stays NaN and an
- * infinity keeps its sign, which is what reading printf's "nan" and "inf"
- * gives. The evaluator's finite checks reject such a value, as they do after a
- * restart. */
+ * infinity keeps its sign, which is what strtod and std::stof give for
+ * printf's "nan" and "inf". The profile loader's StringToFloat gives 0 for
+ * them instead, so a caller reading a number of the score XML maps a
+ * non-finite value to 0 first. */
 inline auto
 savedSixDecimals(float value) -> double
 {
