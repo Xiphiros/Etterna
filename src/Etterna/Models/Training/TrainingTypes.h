@@ -130,12 +130,14 @@ enum class VerdictKind
 {
 	/** Not evaluated. */
 	None,
-	/** A metric was NaN or infinite; the attempt changed nothing. */
+	/** A metric was NaN or infinite; the tempo, pass days and streak are
+	 * unchanged. */
 	NonFiniteIgnored,
-	/** Played at a tempo other than the hand's working tempo; changed nothing.
-	 * Uses passCheck and workingBpm. */
+	/** Played at a tempo other than the hand's working tempo; the tempo, pass
+	 * days and streak are unchanged. Uses passCheck and workingBpm. */
 	OffWorkingBpm,
-	/** Completion below the minimum; changed nothing. */
+	/** Completion below the minimum; the tempo, pass days and streak are
+	 * unchanged. */
 	IncompleteIgnored,
 	/** The hand moved down. Uses cause. */
 	Demoted,
@@ -166,9 +168,19 @@ struct AttemptVerdict
 	int otherHandBpm = 0;
 };
 
-/** One play of a benchmark chart, measured for the hand its chart trains.
- * The caller fills the measured fields; evaluateAll() fills qualifiesPass,
- * triggersDemote and verdict. */
+/** One play of a benchmark chart, measured for one hand. The caller fills the
+ * measured fields; evaluateAll() fills qualifiesPass, triggersDemote and
+ * verdict.
+ *
+ * Caller obligations:
+ * - A chart played by both hands yields one attempt per hand, under the same
+ *   scoreKey, with hand "left" and hand "right". The rules treat any hand that
+ *   is not "right" as the left hand, so an attempt with hand "both" would count
+ *   for the left hand only.
+ * - Each (scoreKey, hand) pair appears once. A duplicated attempt counts
+ *   twice, so one duplicated soft failure demotes on its own.
+ * - rate, judgeScale and xmlWife are carried through and never read by the
+ *   rules. */
 struct ScoreAttempt
 {
 	std::string scoreKey;
@@ -177,8 +189,9 @@ struct ScoreAttempt
 	std::string familyName;
 	std::string hand;
 	int bpm = 0;
-	/** "YYYY-MM-DD HH:MM:SS". Attempts are ordered by this text, and its first
-	 * ten characters are the day. */
+	/** "YYYY-MM-DD HH:MM:SS". Attempts are ordered by this text as stored; the
+	 * day is its first ten bytes after white space is trimmed from both ends.
+	 */
 	std::string dateTime;
 	double overallWife = 0.0;
 	double xmlWife = 0.0;
@@ -194,8 +207,8 @@ struct ScoreAttempt
 	HalfMetric half1;
 	HalfMetric half2;
 	std::array<ColumnMetric, 4> columns{};
-	/** Largest difference of the mean offsets between the two fingers of the
-	 * hand, in milliseconds. */
+	/** Difference between the timing deviations (standard deviations of the
+	 * offsets) of the hand's two fingers, in milliseconds. */
 	double fingerSpreadGapMs = 0.0;
 	/** Largest combo-break share of the hand's fingers, in percent. */
 	double maxFingerCbShare = 0.0;
