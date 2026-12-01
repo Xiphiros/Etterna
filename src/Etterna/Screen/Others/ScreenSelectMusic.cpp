@@ -204,6 +204,7 @@ ScreenSelectMusic::BeginScreen()
 	m_timerIdleComment.GetDeltaTime();
 
 	// Before the wheel reads the current song and steps.
+	m_bStartingPrivateChart = false;
 	TRAININGMAN->RestoreAfterPlay();
 
 	SONGMAN->MakeSongGroupsFromPlaylists();
@@ -1491,6 +1492,17 @@ ScreenSelectMusic::StartPrivateChart(Song* pSong, Steps* pSteps)
 		return false;
 	}
 
+	// Nothing may change the current song from here to the screen change.
+	// Locking the wheel is not enough: Update keeps scrolling a moving wheel,
+	// and each step queues SM_SongChanged, which makes the wheel's song the
+	// current song. So scrolling stops, queued changes are dropped, and
+	// AfterMusicChange and AfterStepsOrTrailChange do nothing until the screen
+	// is entered again.
+	m_bStartingPrivateChart = true;
+	m_MusicWheel.StopMoving();
+	m_MusicWheel.Lock();
+	ClearMessageQueue(SM_SongChanged);
+
 	// The wheel does not hold the song, so gameplay is told what to play
 	// directly. m_pPreferredSong stays what it was: it is the song the wheel
 	// returns to.
@@ -1503,10 +1515,6 @@ ScreenSelectMusic::StartPrivateChart(Song* pSong, Steps* pSteps)
 	MESSAGEMAN->Broadcast("RateChanged");
 	GAMESTATE->SetCompatibleStylesForPlayers();
 
-	// A queued SM_SongChanged would run AfterMusicChange, which replaces the
-	// current song with the wheel's.
-	m_MusicWheel.Lock();
-	ClearMessageQueue(SM_SongChanged);
 	m_SelectionState = SelectionState_Finalized;
 	m_bStepsChosen = true;
 
@@ -1525,6 +1533,9 @@ ScreenSelectMusic::MenuBack(const InputEventPlus& /* input */)
 void
 ScreenSelectMusic::AfterStepsOrTrailChange()
 {
+	if (m_bStartingPrivateChart) {
+		return;
+	}
 	// this used to be based on a list of given PlayerNumbers
 	const auto pn = PLAYER_1;
 	ASSERT(GAMESTATE->IsHumanPlayer(pn));
@@ -1588,6 +1599,9 @@ ScreenSelectMusic::SwitchToPreferredDifficulty()
 void
 ScreenSelectMusic::AfterMusicChange()
 {
+	if (m_bStartingPrivateChart) {
+		return;
+	}
 	auto* pSong = m_MusicWheel.GetSelectedSong();
 	GAMESTATE->m_pCurSong.Set(pSong);
 	if (pSong == nullptr) {
@@ -1839,6 +1853,10 @@ ScreenSelectMusic::DeleteCurrentSong()
 {
 	Song* songToDelete = GAMESTATE->m_pCurSong;
 
+	// A private song is a built-in chart; its folder is not the player's.
+	if (SONGMAN->IsPrivateSong(songToDelete)) {
+		return false;
+	}
 	if (songToDelete != nullptr && PREFSMAN->m_bAllowSongDeletion.Get()) {
 		m_pSongAwaitingDeletionConfirmation = songToDelete;
 
@@ -1857,6 +1875,9 @@ bool
 ScreenSelectMusic::ReloadCurrentSong()
 {
 	auto to_reload = GAMESTATE->m_pCurSong;
+	if (SONGMAN->IsPrivateSong(to_reload)) {
+		return false;
+	}
 	if (to_reload != nullptr) {
 		auto stepses = to_reload->GetAllSteps();
 		const auto hadGoal = to_reload->HasGoal();
@@ -1905,6 +1926,9 @@ bool
 ScreenSelectMusic::ReloadCurrentPack()
 {
 	auto to_reload = GAMESTATE->m_pCurSong;
+	if (SONGMAN->IsPrivateSong(to_reload)) {
+		return false;
+	}
 	if (to_reload != nullptr) {
 		SONGMAN->ForceReloadSongGroup(to_reload->m_sGroupName);
 
@@ -1922,6 +1946,9 @@ ScreenSelectMusic::ToggleCurrentFavorite()
 {
 	auto song = GAMESTATE->m_pCurSong;
 	auto step = GAMESTATE->m_pCurSteps;
+	if (SONGMAN->IsPrivateSong(song)) {
+		return false;
+	}
 	if (song != nullptr && step != nullptr) {
 		auto* pProfile = PROFILEMAN->GetProfile(PLAYER_1);
 
@@ -1965,6 +1992,9 @@ ScreenSelectMusic::ToggleCurrentPermamirror()
 {
 	auto song = GAMESTATE->m_pCurSong;
 	auto step = GAMESTATE->m_pCurSteps;
+	if (SONGMAN->IsPrivateSong(song)) {
+		return false;
+	}
 	if (song != nullptr && step != nullptr) {
 		auto* pProfile = PROFILEMAN->GetProfile(PLAYER_1);
 
@@ -1998,7 +2028,7 @@ ScreenSelectMusic::GoalFromCurrentChart()
 	auto* pProfile = PROFILEMAN->GetProfile(PLAYER_1);
 	auto steps = GAMESTATE->m_pCurSteps;
 	auto song = GAMESTATE->m_pCurSong;
-	if (steps == nullptr || song == nullptr)
+	if (steps == nullptr || song == nullptr || SONGMAN->IsPrivateSong(song))
 		return false;
 
 	pProfile->AddGoal(steps->GetChartKey());
@@ -2021,7 +2051,8 @@ ScreenSelectMusic::GoalFromCurrentChart()
 bool
 ScreenSelectMusic::AddCurrentChartToActivePlaylist()
 {
-	if (SONGMAN->GetPlaylists().empty())
+	if (SONGMAN->GetPlaylists().empty() ||
+		SONGMAN->IsPrivateSong(GAMESTATE->m_pCurSong))
 		return false;
 
 	SONGMAN->GetPlaylists()[SONGMAN->activeplaylist].AddChart(
