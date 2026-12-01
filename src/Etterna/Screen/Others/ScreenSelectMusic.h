@@ -167,6 +167,8 @@ class ScreenSelectMusic : public ScreenWithMenuElements
 	OptionsList m_OptionsList;
 
 	SelectionState m_SelectionState;
+	// True from StartPrivateChart until the screen is entered again.
+	bool m_bStartingPrivateChart = false;
 	bool m_bStepsChosen; // only used in SelectionState_SelectingSteps
 	bool m_bGoToOptions;
 	std::string m_sSampleMusicToPlay;
