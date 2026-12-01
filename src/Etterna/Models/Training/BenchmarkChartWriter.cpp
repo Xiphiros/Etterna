@@ -1,35 +1,32 @@
 #include "BenchmarkChartWriter.h"
 
-#include <algorithm>
 #include <cstddef>
 
 namespace Benchmark {
 
 namespace {
 
+/* The engine reads .sm text with MsdFile, unescaping on: ':' splits a tag, ';'
+ * ends it, a '#' with only blanks before it on its line starts a new tag, and
+ * '\' makes the next character literal. A '\' before each keeps the text whole,
+ * as the engine's SmEscape does; a line break cannot be escaped, so it becomes
+ * a space. */
 auto
-replacedWithSpaces(std::string text, bool alsoColon) -> std::string
+smEscaped(const std::string& text) -> std::string
 {
-	std::replace_if(
-	  text.begin(),
-	  text.end(),
-	  [alsoColon](char c) {
-		  return c == ';' || c == '\n' || c == '\r' || (alsoColon && c == ':');
-	  },
-	  ' ');
-	return text;
-}
-
-auto
-tagValue(const std::string& text) -> std::string
-{
-	return replacedWithSpaces(text, false);
-}
-
-auto
-notesField(const std::string& text) -> std::string
-{
-	return replacedWithSpaces(text, true);
+	std::string out;
+	out.reserve(text.size());
+	for (const auto c : text) {
+		if (c == '\n' || c == '\r') {
+			out += ' ';
+			continue;
+		}
+		if (c == '\\' || c == ':' || c == ';' || c == '#') {
+			out += '\\';
+		}
+		out += c;
+	}
+	return out;
 }
 
 } // namespace
@@ -58,11 +55,11 @@ writeChartFile(const std::string& title,
 			   const ChartFileOptions& options) -> std::string
 {
 	std::string text;
-	text += "#TITLE:" + tagValue(title) + ";\n";
+	text += "#TITLE:" + smEscaped(title) + ";\n";
 	text += "#SUBTITLE:;\n";
-	text += "#ARTIST:" + tagValue(options.artist) + ";\n";
-	text += "#CREDIT:" + tagValue(options.credit) + ";\n";
-	text += "#MUSIC:" + tagValue(options.musicFile) + ";\n";
+	text += "#ARTIST:" + smEscaped(options.artist) + ";\n";
+	text += "#CREDIT:" + smEscaped(options.credit) + ";\n";
+	text += "#MUSIC:" + smEscaped(options.musicFile) + ";\n";
 	text += "#OFFSET:0.000000;\n";
 	text += "#SAMPLESTART:0.000;\n";
 	text += "#SAMPLELENGTH:10.000;\n";
@@ -71,8 +68,8 @@ writeChartFile(const std::string& title,
 	text += "#STOPS:;\n\n";
 	text += "#NOTES:\n";
 	text += "     dance-single:\n";
-	text += "     " + notesField(options.description) + ":\n";
-	text += "     " + notesField(options.difficulty) + ":\n";
+	text += "     " + smEscaped(options.description) + ":\n";
+	text += "     " + smEscaped(options.difficulty) + ":\n";
 	text += "     " + std::to_string(options.meter) + ":\n";
 	text += "     0.000,0.000,0.000,0.000,0.000:\n";
 	text += writeNoteRows(rows);
@@ -83,7 +80,11 @@ auto
 writeChartFile(const Chart& chart, const ChartFileOptions& options)
   -> std::string
 {
-	return writeChartFile(chart.title, chart.bpm, chart.layout->rows, options);
+	return writeChartFile(chart.title,
+						  chart.bpm,
+						  chart.layout ? chart.layout->rows
+									   : std::vector<std::string>{},
+						  options);
 }
 
 } // namespace Benchmark
