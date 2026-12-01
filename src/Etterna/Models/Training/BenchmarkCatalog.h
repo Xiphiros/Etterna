@@ -1,10 +1,12 @@
 #ifndef BENCHMARK_CATALOG_H
 #define BENCHMARK_CATALOG_H
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 /* Benchmark practice charts: short pattern drills at fixed tempos.
@@ -36,8 +38,8 @@ struct SectionDef
 	int bars = 0;
 };
 
-/** One pillar played by one hand: the pattern data of 49 charts, one per
- * tempo. */
+/** One pillar for one hand or both: the pattern shared by its charts, one per
+ * tempo of tempoRange(). */
 struct FamilyDef
 {
 	std::string pillarId;
@@ -101,8 +103,17 @@ struct Chart
 	/** The engine's chart key: "X" plus the lowercase hex digest. */
 	std::string chartKey;
 	int totalNotes = 0;
-	/** Shared by the charts of one family. Never null. */
+	/** Shared by the charts of one family. Null only in a default-constructed
+	 * Chart. */
 	std::shared_ptr<const Layout> layout;
+};
+
+/** The built catalog and an index from chart key to its position. */
+struct CatalogIndex
+{
+	std::vector<Chart> charts;
+	/** Chart key to the index into charts. */
+	std::unordered_map<std::string, std::size_t> byKey;
 };
 
 /** The family table: pillar, hand, sections, lengths and lead-in of every
@@ -131,7 +142,9 @@ buildLayout(const FamilyDef& family) -> Layout;
 
 /** The engine's chart key for a constant-tempo chart. The preimage is, for
  * each row that holds a tap, its characters followed by the tempo as the
- * engine truncates it: int(bpm + 0.374643f). Empty rows add nothing. */
+ * engine truncates it: int(bpm + 0.374643f). Empty rows add nothing. Rows hold
+ * only '0' and '1': the engine writes each note's type number, which equals
+ * the character only for a tap. An empty sha1Hex gives an empty key. */
 auto
 computeChartKey(const std::vector<std::string>& rows,
 				int bpm,
@@ -141,6 +154,7 @@ computeChartKey(const std::vector<std::string>& rows,
 auto
 chartTitle(const FamilyDef& family, int bpm) -> std::string;
 
+/** A null layout gives a chart with no key and no notes. */
 auto
 buildChart(const FamilyDef& family,
 		   const std::shared_ptr<const Layout>& layout,
@@ -150,6 +164,28 @@ buildChart(const FamilyDef& family,
 /** Every chart: families in table order, tempos ascending within a family. */
 auto
 buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>;
+
+/** Indexes charts by chart key. If two charts share a key the first one
+ * wins. */
+auto
+indexCatalog(std::vector<Chart> charts) -> CatalogIndex;
+
+/** The chart with the given key, or null when the catalog has none. The
+ * pointer stays valid as long as the index is not modified. */
+auto
+findChart(const CatalogIndex& index, const std::string& chartKey)
+  -> const Chart*;
+
+/** A folder name for the chart: "<pillar id>-<hand>-<bpm, three digits>", for
+ * example "trill-left-065". It depends only on those three values, never on
+ * the title text, and is unique per chart as long as pillar ids and hands are
+ * lowercase ASCII letters and digits without hyphens. */
+auto
+chartFolderName(const std::string& pillarId, const std::string& hand, int bpm)
+  -> std::string;
+
+auto
+chartFolderName(const Chart& chart) -> std::string;
 
 } // namespace Benchmark
 
