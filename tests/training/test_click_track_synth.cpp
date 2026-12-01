@@ -422,6 +422,12 @@ TestInvalidAndEmpty()
 	widest.tailBeats = INT_MAX;
 	widest.rows.assign(3, "1000");
 	Check(!ClickTrackSynth::isValid(widest), "invalid: widest grid");
+	ClickTrackSynth::Input sum;
+	sum.bpm = 1e15;
+	sum.rowsPerBeat = sum.rowsPerBar = 1 << 27;
+	sum.tailBeats = 2;
+	sum.rows.assign(1, "1000");
+	Check(!ClickTrackSynth::isValid(sum), "invalid: bars and tail together");
 
 	// An empty chart is only the tail.
 	ClickTrackSynth::Input empty;
@@ -561,15 +567,16 @@ TestDeterminism()
 	std::vector<std::int16_t> reused;
 	ClickTrackSynth::synthesize(input, reused);
 	Check(reused == a, "buffer: same samples as the returning overload");
-	const std::size_t capacity = reused.capacity();
 	input.bpm = 90.0;
 	ClickTrackSynth::synthesize(input, reused);
 	Check(reused == ClickTrackSynth::synthesize(input),
 		  "buffer: a second chart replaces the first");
+	// The slower chart is longer; refilling the shorter one keeps its buffer.
+	const std::size_t capacity = reused.capacity();
 	input.bpm = 175.0;
 	ClickTrackSynth::synthesize(input, reused);
 	Check(reused == a, "buffer: back to the first chart");
-	Check(reused.capacity() >= capacity, "buffer: capacity is kept");
+	Check(reused.capacity() == capacity, "buffer: capacity is kept");
 	input.bpm = 0.0;
 	ClickTrackSynth::synthesize(input, reused);
 	Check(reused.empty(), "buffer: invalid input clears the buffer");
@@ -628,6 +635,7 @@ TestMetronomeGrid()
 	CheckEq(c[1378], 7680, "grid 8: row 1 is a sixteenth");
 	CheckEq(c[5513], 12800, "grid 8: row 4 is an eighth");
 	CheckEq(c[6891], 7680, "grid 8: row 5 is a sixteenth");
+	CheckEq(c[2756], 7680, "grid 8: row 2 is a sixteenth");
 
 	// The tail rows tick too: with no chart rows, a one-beat tail still has
 	// four grid rows.
