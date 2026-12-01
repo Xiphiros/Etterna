@@ -21,6 +21,7 @@
 #include "Etterna/Models/Songs/SongCacheIndex.h"
 #include "SongManager.h"
 #include "Etterna/Models/Songs/SongUtil.h"
+#include "Etterna/Models/Training/PrivateChartRoot.h"
 #include "Etterna/Globals/SpecialFiles.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Models/Misc/TitleSubstitution.h"
@@ -340,6 +341,7 @@ SongManager::DifferentialReloadInternal() -> int
 		SortSongs();
 		SyncProfileAfterSongChange(true);
 	}
+	OfferPrivateChartsToPublicKeys();
 	return newsongs;
 }
 
@@ -566,6 +568,12 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 				pNewSong->FinalizeLoading();
 				{
 					std::lock_guard<std::mutex> lock(songLoadingSONGMANMutex);
+					if (SongManager::IsPrivateSongDir(dir)) {
+						if (!SONGMAN->AddPrivateSong(pNewSong)) {
+							delete pNewSong;
+						}
+						continue;
+					}
 					SONGMAN->FinalizeSong(pNewSong, dir);
 				}
 			}
@@ -865,7 +873,8 @@ Chart::FromKey(const string& ck)
 	auto song = SONGMAN->GetSongByChartkey(ck);
 	key = ck;
 
-	if (song != nullptr) {
+	// A private song is not on the wheel, so a playlist cannot start it.
+	if (song != nullptr && !SONGMAN->IsPrivateSong(song)) {
 		auto steps = SONGMAN->GetStepsByChartkey(ck);
 		if (steps !=
 			nullptr) { // happens when you edit a file for playtesting -mina
@@ -1156,7 +1165,7 @@ SongManager::ReconcileChartKeysForReloadedSong(
 	// change the pointer to that one instead of deleting it
 	for (auto& song : SONGMAN->m_pSongs) {
 		if (ckToRepoint.empty()) {
-			return;
+			break;
 		}
 
 		// multiple songs can still contain the same stepses
@@ -1176,6 +1185,9 @@ SongManager::ReconcileChartKeysForReloadedSong(
 	for (auto& ck : ckToRepoint) {
 		SONGMAN->SongsByKey.erase(ck);
 	}
+
+	// A key the reload dropped may still be held by a private chart.
+	SONGMAN->OfferPrivateChartsToPublicKeys();
 }
 
 // Only store 1 steps/song pointer per key -Mina
@@ -1185,6 +1197,13 @@ SongManager::AddKeyedPointers(Song* new_song)
 	const auto steps = new_song->GetAllSteps();
 	for (auto step : steps) {
 		const auto& ck = step->GetChartKey();
+		// An ordinary song always takes a key over from a private one, so
+		// the public lookups do not depend on the order songs were loaded.
+		if (HoldsPrivateKey(ck)) {
+			StepsByKey[ck] = step;
+			SongsByKey[ck] = new_song;
+			continue;
+		}
 		if (StepsByKey.count(ck) == 0u) {
 			StepsByKey.emplace(ck, step);
 			if (SongsByKey.count(ck) == 0u) {
@@ -1195,6 +1214,81 @@ SongManager::AddKeyedPointers(Song* new_song)
 
 	groupderps[new_song->m_sGroupName].emplace_back(new_song);
 	m_bGroupsSorted = false;
+}
+
+auto
+SongManager::IsPrivateSongDir(const std::string& dir) -> bool
+{
+	return starts_with(dir, Benchmark::kPrivateChartRoot);
+}
+
+auto
+SongManager::HoldsPrivateKey(const std::string& ck) const -> bool
+{
+	const auto privateIt = m_PrivateStepsByKey.find(ck);
+	const auto publicIt = StepsByKey.find(ck);
+	return privateIt != m_PrivateStepsByKey.end() &&
+		   publicIt != StepsByKey.end() &&
+		   publicIt->second == privateIt->second;
+}
+
+auto
+SongManager::AddPrivateSong(Song* song) -> bool
+{
+	if (song == nullptr || song->GetAllSteps().empty()) {
+		return false;
+	}
+	for (const auto* step : song->GetAllSteps()) {
+		if (step == nullptr ||
+			m_PrivateStepsByKey.count(step->GetChartKey()) != 0u) {
+			return false;
+		}
+	}
+
+	m_pPrivateSongs.emplace_back(song);
+	for (auto* step : song->GetAllSteps()) {
+		const auto& ck = step->GetChartKey();
+		m_PrivateStepsByKey.emplace(ck, step);
+		m_PrivateSongsByKey.emplace(ck, song);
+	}
+	OfferPrivateChartsToPublicKeys();
+	return true;
+}
+
+auto
+SongManager::IsPrivateSong(const Song* song) const -> bool
+{
+	return std::find(m_pPrivateSongs.begin(), m_pPrivateSongs.end(), song) !=
+		   m_pPrivateSongs.end();
+}
+
+auto
+SongManager::GetPrivateSongByChartkey(const std::string& ck) const -> Song*
+{
+	const auto it = m_PrivateSongsByKey.find(ck);
+	return it != m_PrivateSongsByKey.end() ? it->second : nullptr;
+}
+
+auto
+SongManager::GetPrivateStepsByChartkey(const std::string& ck) const -> Steps*
+{
+	const auto it = m_PrivateStepsByKey.find(ck);
+	return it != m_PrivateStepsByKey.end() ? it->second : nullptr;
+}
+
+void
+SongManager::OfferPrivateChartsToPublicKeys()
+{
+	for (const auto& entry : m_PrivateStepsByKey) {
+		const auto& ck = entry.first;
+		if (StepsByKey.count(ck) != 0u) {
+			continue;
+		}
+		StepsByKey.emplace(ck, entry.second);
+		if (SongsByKey.count(ck) == 0u) {
+			SongsByKey.emplace(ck, m_PrivateSongsByKey.at(ck));
+		}
+	}
 }
 
 // Get a steps pointer given a chartkey, the assumption here is we want
@@ -1446,6 +1540,13 @@ SongManager::FreeSongs()
 		SAFE_DELETE(m_pDeletedSongs[i]);
 	m_pDeletedSongs.clear();
 
+	for (auto*& song : m_pPrivateSongs) {
+		SAFE_DELETE(song);
+	}
+	m_pPrivateSongs.clear();
+	m_PrivateSongsByKey.clear();
+	m_PrivateStepsByKey.clear();
+
 	m_mapSongGroupIndex.clear();
 	m_sSongGroupBannerPaths.clear();
 
@@ -1643,6 +1744,7 @@ SongManager::UnlistSong(Song* song)
 	}
 	UnlistSongInternal(song);
 	RepointChartKeys(unlistedKeys);
+	OfferPrivateChartsToPublicKeys();
 	RemoveEmptyGroups();
 	SyncProfileAfterSongChange(false);
 }
@@ -1713,6 +1815,7 @@ SongManager::PruneDeletedSongs() -> int
 	}
 
 	RepointChartKeys(prunedKeys);
+	OfferPrivateChartsToPublicKeys();
 	RemoveEmptyGroups();
 	SyncProfileAfterSongChange(false);
 	m_bGroupsSorted = false;
