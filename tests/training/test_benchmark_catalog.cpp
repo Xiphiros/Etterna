@@ -242,6 +242,13 @@ testBadInput()
 	checkEqual(noHash.chartKey, "", "a chart built without a hash has no key");
 	checkEqual(
 	  noHash.totalNotes, 1024, "a chart built without a hash keeps its notes");
+
+	const auto keyless =
+	  Benchmark::indexCatalog(Benchmark::buildCatalog(Benchmark::Sha1HexFn()));
+	checkEqual(
+	  keyless.byKey.size(), size_t(0), "charts without keys are not indexed");
+	check(Benchmark::findChart(keyless, "") == nullptr,
+		  "the empty key finds no chart in a keyless catalog");
 }
 
 void
