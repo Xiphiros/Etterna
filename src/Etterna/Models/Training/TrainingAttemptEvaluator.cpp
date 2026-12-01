@@ -16,8 +16,8 @@ constexpr int columnCount = Benchmark::columnCount;
 
 using NoteKey = std::pair<int, int>; // column, note row
 
-NoteKey
-noteKey(int column, int noteRow)
+auto
+noteKey(int column, int noteRow) -> NoteKey
 {
 	return { column, noteRow };
 }
@@ -35,23 +35,23 @@ struct ReplayClaims
 	std::set<NoteKey> misses;
 };
 
-bool
-isColumn(int column)
-{
-	return column >= 0 && column < columnCount;
-}
-
-ReplayClaims
-claimsOf(const Replay& replay)
+// Only claims on notes of the hand are kept, which also drops events with a
+// column outside the chart and bounds the result by the chart, not by the
+// length of the replay.
+auto
+claimsOf(const Replay& replay, const std::set<NoteKey>& handKeys)
+  -> ReplayClaims
 {
 	ReplayClaims claims;
 	for (const auto& miss : replay.misses) {
-		if (isColumn(miss.column)) {
-			claims.misses.insert(noteKey(miss.column, miss.noteRow));
+		const auto key = noteKey(miss.column, miss.noteRow);
+		if (handKeys.count(key) > 0) {
+			claims.misses.insert(key);
 		}
 	}
 	for (const auto& event : replay.events) {
-		if (!event.isPress || !isColumn(event.column) ||
+		const auto key = noteKey(event.column, event.noteRow);
+		if (!event.isPress || handKeys.count(key) == 0 ||
 			!std::isfinite(event.musicSeconds) ||
 			!std::isfinite(event.offsetSeconds) ||
 			std::fabs(event.offsetSeconds) > replayHitWindowSeconds) {
@@ -59,15 +59,15 @@ claimsOf(const Replay& replay)
 		}
 		// A second press on a claimed note changes nothing: the first press is
 		// the one the engine judged.
-		claims.hits.emplace(noteKey(event.column, event.noteRow),
+		claims.hits.emplace(key,
 							Hit{ event.musicSeconds, event.offsetSeconds });
 	}
 	return claims;
 }
 
 // The columns a hand plays, lower first.
-std::array<int, 2>
-activeColumns(std::string_view hand)
+auto
+activeColumns(std::string_view hand) -> std::array<int, 2>
 {
 	if (hand == handRight) {
 		return { 2, 3 };
@@ -77,9 +77,9 @@ activeColumns(std::string_view hand)
 
 // A note's half when the layout marks it 1 or 2, else the half of the section
 // holding its row, else 1.
-int
+auto
 resolveNoteHalf(const Benchmark::NotePos& note,
-				const std::vector<Benchmark::SectionSpan>& sections)
+				const std::vector<Benchmark::SectionSpan>& sections) -> int
 {
 	if (note.half == 1 || note.half == 2) {
 		return note.half;
@@ -93,8 +93,8 @@ resolveNoteHalf(const Benchmark::NotePos& note,
 	return 1;
 }
 
-double
-wifePercentFromPoints(double points, int noteCount)
+auto
+wifePercentFromPoints(double points, int noteCount) -> double
 {
 	if (noteCount <= 0) {
 		return 0.0;
@@ -112,8 +112,8 @@ struct MeanAndSd
 
 // Sums run in the order of the values: the last bit of the result depends on
 // it.
-MeanAndSd
-meanAndPopulationSd(const std::vector<double>& values)
+auto
+meanAndPopulationSd(const std::vector<double>& values) -> MeanAndSd
 {
 	if (values.empty()) {
 		return {};
@@ -126,13 +126,17 @@ meanAndPopulationSd(const std::vector<double>& values)
 	double squares = 0.0;
 	for (const auto v : values) {
 		const auto d = v - mean;
-		squares += d * d;
+		// The square passes through a volatile so it is rounded before the add:
+		// a fused multiply-add rounds once and can change the last bit of the
+		// deviation, which the rules compare against thresholds.
+		const volatile double square = d * d;
+		squares += square;
 	}
 	return { mean, std::sqrt(squares / static_cast<double>(values.size())) };
 }
 
-bool
-equalsIgnoreAsciiCase(std::string_view text, std::string_view lowerWord)
+auto
+equalsIgnoreAsciiCase(std::string_view text, std::string_view lowerWord) -> bool
 {
 	if (text.size() != lowerWord.size()) {
 		return false;
@@ -149,12 +153,12 @@ equalsIgnoreAsciiCase(std::string_view text, std::string_view lowerWord)
 	return true;
 }
 
-double
+auto
 computeCompletion(const PlayFacts& facts,
 				  const Benchmark::Chart& chart,
 				  int handNoteCount,
 				  int handJudged,
-				  bool hasReplay)
+				  bool hasReplay) -> double
 {
 	if (facts.judgedTaps > 0 && chart.totalNotes > 0) {
 		return std::min(1.0,
@@ -174,9 +178,9 @@ computeCompletion(const PlayFacts& facts,
 
 // Counts hits on a single-note row of the hand that arrive no later than the
 // previous such hit although they sit on a later row and another column.
-int
+auto
 countOrderSwaps(const std::vector<Benchmark::NotePos>& handNotes,
-				const std::map<NoteKey, Hit>& hits)
+				const std::map<NoteKey, Hit>& hits) -> int
 {
 	if (handNotes.size() < 2) {
 		return 0;
@@ -222,11 +226,12 @@ countOrderSwaps(const std::vector<Benchmark::NotePos>& handNotes,
 	return swaps;
 }
 
-std::array<ColumnMetric, columnCount>
+auto
 finalizeColumns(const std::array<std::vector<double>, columnCount>& offsets,
 				const std::array<int, columnCount>& hits,
 				const std::array<int, columnCount>& misses,
 				const std::array<int, columnCount>& comboBreaks)
+  -> std::array<ColumnMetric, columnCount>
 {
 	std::array<ColumnMetric, columnCount> columns{};
 	for (auto c = 0; c < columnCount; ++c) {
@@ -250,8 +255,8 @@ finalizeColumns(const std::array<std::vector<double>, columnCount>& offsets,
 	return columns;
 }
 
-const Benchmark::FamilyDef*
-familyOf(const Benchmark::Chart& chart)
+auto
+familyOf(const Benchmark::Chart& chart) -> const Benchmark::FamilyDef*
 {
 	for (const auto& family : Benchmark::families()) {
 		if (family.pillarId == chart.pillarId && family.hand == chart.hand) {
@@ -261,16 +266,16 @@ familyOf(const Benchmark::Chart& chart)
 	return nullptr;
 }
 
-bool
-withinOneOf(double value, double tolerance)
+auto
+withinOneOf(double value, double tolerance) -> bool
 {
 	return std::isfinite(value) && std::fabs(value - 1.0) <= tolerance;
 }
 
 } // namespace
 
-bool
-isCountedPlay(const PlayFacts& facts)
+auto
+isCountedPlay(const PlayFacts& facts) -> bool
 {
 	const auto judgeOk =
 	  std::isfinite(facts.judgeScale) &&
@@ -281,8 +286,8 @@ isCountedPlay(const PlayFacts& facts)
 		   std::isfinite(facts.wifeScore) && !facts.scoreKey.empty();
 }
 
-std::vector<std::string_view>
-handsForChart(std::string_view chartHand)
+auto
+handsForChart(std::string_view chartHand) -> std::vector<std::string_view>
 {
 	if (chartHand == handBoth) {
 		return { handLeft, handRight };
@@ -293,15 +298,18 @@ handsForChart(std::string_view chartHand)
 	return { handLeft };
 }
 
-ScoreAttempt
+auto
 evaluateHandAttempt(const PlayFacts& facts,
 					const Benchmark::Chart& chart,
 					std::string_view hand,
 					const std::optional<Replay>& replay,
-					const PointsFn& pointsFn)
+					const PointsFn& pointsFn) -> ScoreAttempt
 {
 	const auto active = activeColumns(hand);
-	const auto& layout = *chart.layout;
+	// A chart without a layout has no notes; the saved accuracy and the
+	// completion still apply.
+	const Benchmark::Layout noLayout{};
+	const auto& layout = chart.layout != nullptr ? *chart.layout : noLayout;
 
 	std::vector<Benchmark::NotePos> handNotes;
 	handNotes.reserve(layout.notes.size());
@@ -356,7 +364,11 @@ evaluateHandAttempt(const PlayFacts& facts,
 		return attempt;
 	}
 
-	const auto claims = claimsOf(*replay);
+	std::set<NoteKey> handKeys;
+	for (const auto& note : handNotes) {
+		handKeys.insert(noteKey(note.col, note.noteRow));
+	}
+	const auto claims = claimsOf(*replay, handKeys);
 	double overallPoints = 0.0;
 	double half1Points = 0.0;
 	double half2Points = 0.0;
@@ -429,11 +441,11 @@ evaluateHandAttempt(const PlayFacts& facts,
 	return attempt;
 }
 
-std::vector<ScoreAttempt>
+auto
 evaluatePlay(const PlayFacts& facts,
 			 const Benchmark::Chart& chart,
 			 const std::optional<Replay>& replay,
-			 const PointsFn& pointsFn)
+			 const PointsFn& pointsFn) -> std::vector<ScoreAttempt>
 {
 	std::vector<ScoreAttempt> attempts;
 	if (!isCountedPlay(facts)) {
