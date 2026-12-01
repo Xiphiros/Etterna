@@ -4,6 +4,7 @@
 #include "TrainingTypes.h"
 
 #include <array>
+#include <cstddef>
 #include <map>
 #include <string>
 #include <string_view>
@@ -12,10 +13,10 @@
 /* The rules that turn a player's attempts on the benchmark charts into each
  * hand's working tempo per pillar and one overall rating.
  *
- * A hand moves up one step when it plays a clean pass on two distinct days at
- * its working tempo, or one very clean play. It moves down on a clearly bad
- * play or on two tension failures in a row. One hand never works more than one
- * step above the other.
+ * A hand moves up one step after clean passes on passDaysToAdvance distinct
+ * days at its working tempo, or one very clean play. It moves down on a
+ * clearly bad play or on softFailStreakLimit tension or spread-gap failures in
+ * a row. One hand never works more than one step above the other.
  *
  * Every threshold is a named constant below, and the tempo-to-rating mapping
  * and the rank table are data, so tuning them is an edit of one table.
@@ -64,7 +65,8 @@ constexpr std::array<RatingAnchor, 2> ratingAnchors = { {
 } };
 
 /** A rank starts at minRating and lasts until the next rank's minRating. Ranks
- * are in ascending order and the first is the floor. */
+ * are in strictly ascending order and the first is the floor. The name is a
+ * stable lowercase id that a screen translates; it is not display text. */
 struct RankTier
 {
 	std::string_view name;
@@ -72,17 +74,51 @@ struct RankTier
 };
 
 constexpr std::array<RankTier, 10> rankTiers = { {
-  { "Iron", 100.0 },
-  { "Bronze", 200.0 },
-  { "Silver", 300.0 },
-  { "Gold", 450.0 },
-  { "Platinum", 600.0 },
-  { "Diamond", 750.0 },
-  { "Jade", 900.0 },
-  { "Master", 1025.0 },
-  { "Grandmaster", 1125.0 },
-  { "Celestial", 1200.0 },
+  { "iron", 100.0 },
+  { "bronze", 200.0 },
+  { "silver", 300.0 },
+  { "gold", 450.0 },
+  { "platinum", 600.0 },
+  { "diamond", 750.0 },
+  { "jade", 900.0 },
+  { "master", 1025.0 },
+  { "grandmaster", 1125.0 },
+  { "celestial", 1200.0 },
 } };
+
+// The mapping and the rank code index these tables without further checks, so
+// an edit that breaks their shape fails the build instead of a rating.
+constexpr auto
+ratingAnchorsRise() -> bool
+{
+	if (ratingAnchors.size() < 2) {
+		return false;
+	}
+	for (std::size_t i = 1; i < ratingAnchors.size(); ++i) {
+		if (ratingAnchors[i].bpm <= ratingAnchors[i - 1].bpm) {
+			return false;
+		}
+	}
+	return true;
+}
+
+constexpr auto
+rankTiersAscend() -> bool
+{
+	for (std::size_t i = 1; i < rankTiers.size(); ++i) {
+		if (!(rankTiers[i].minRating > rankTiers[i - 1].minRating)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static_assert(ratingAnchorsRise(),
+			  "ratingAnchors needs at least two anchors with strictly rising "
+			  "tempos");
+static_assert(rankTiersAscend(), "rankTiers must ascend strictly");
+static_assert(rankTiers.front().minRating == ratingAnchors.front().rating,
+			  "the first rank must start at the rating floor");
 
 /** Where a rating sits among the ranks. */
 struct RankPosition
@@ -97,19 +133,20 @@ struct RankPosition
 
 /** Maps a tempo onto the rating scale through ratingAnchors, clamping to the
  * first and last anchor. NaN stays NaN. */
-double
-bpmToRating(double bpm);
+auto
+bpmToRating(double bpm) -> double;
 
 /** The rank a rating falls in; a rating below the first rank is in the first.
  * A NaN rating is in the first rank with a NaN progress. */
-RankPosition
-rankForRating(double rating);
+auto
+rankForRating(double rating) -> RankPosition;
 
 /** The overall rating over the pillar summaries: the harmonic mean of their
  * working tempos, and of their peak tempos, mapped through bpmToRating(). An
  * empty list gives the floor rating at the lowest tempo. */
-RatingSummary
-computeRatingSummary(const std::vector<PillarSummary>& pillars);
+auto
+computeRatingSummary(const std::vector<PillarSummary>& pillars)
+  -> RatingSummary;
 
 /** Orders attempts by dateTime, then scoreKey, then hand, all as byte-wise
  * text. Attempts equal on all three keep their input order. */
@@ -130,9 +167,10 @@ struct EvaluationResult
 
 /** Replays the attempts of each pillar in time order through the rules.
  * The result depends only on the attempts, never on their order in the input
- * beyond the tie rule of sortAttemptsChronologically(). */
-EvaluationResult
-evaluateAll(const std::vector<ScoreAttempt>& attempts);
+ * beyond the tie rule of sortAttemptsChronologically(). The list is taken by
+ * value so a caller that no longer needs it can move it in. */
+auto
+evaluateAll(std::vector<ScoreAttempt> attempts) -> EvaluationResult;
 
 } // namespace Training
 
