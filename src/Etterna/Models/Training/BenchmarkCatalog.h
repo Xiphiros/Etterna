@@ -103,8 +103,9 @@ struct Chart
 	/** The engine's chart key: "X" plus the lowercase hex digest. */
 	std::string chartKey;
 	int totalNotes = 0;
-	/** Shared by the charts of one family. Null only in a default-constructed
-	 * Chart. */
+	/** Shared by the charts of one family. Null in a default-constructed Chart
+	 * and in one built from a null layout; writeChartFile then writes no rows.
+	 */
 	std::shared_ptr<const Layout> layout;
 };
 
@@ -171,7 +172,7 @@ auto
 indexCatalog(std::vector<Chart> charts) -> CatalogIndex;
 
 /** The chart with the given key, or null when the catalog has none. The
- * pointer stays valid as long as the index is not modified. */
+ * pointer stays valid while the index exists and its charts are not changed. */
 auto
 findChart(const CatalogIndex& index, const std::string& chartKey)
   -> const Chart*;
