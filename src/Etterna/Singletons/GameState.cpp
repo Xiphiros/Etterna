@@ -4,6 +4,8 @@
 #include "Etterna/Models/Misc/CommonMetrics.h"
 #include "CryptManager.h"
 #include "DownloadManager.h"
+#include "FilterManager.h"
+#include "InputMapper.h"
 #include "Etterna/Models/Misc/Foreach.h"
 #include "Etterna/Models/Misc/Game.h"
 #include "Etterna/Models/Misc/GameCommand.h"
@@ -36,7 +38,8 @@
 #include <algorithm>
 #include <cmath>
 
-#if !(defined(__linux__) && defined(__aarch64__)) && !defined(SUPPORT_DISCORD_SDK)
+#if !(defined(__linux__) && defined(__aarch64__)) &&                           \
+  !defined(SUPPORT_DISCORD_SDK)
 #error Something went wrong - Discord Social SDK should be supported on "all" platforms except for Linux arm64
 #endif
 
@@ -58,12 +61,16 @@ static Preference<bool> DISCORD_ENABLED("EnableDiscord", true);
 
 static std::vector<discordpp::Activity> rpc_queue{};
 
-static void discordRpcQueue(discordpp::Activity activity) {
+static void
+discordRpcQueue(discordpp::Activity activity)
+{
 	std::lock_guard<std::mutex> lock(discord_mut);
 	rpc_queue.push_back(activity);
 }
 
-static void discord_thread_work() {
+static void
+discord_thread_work()
+{
 
 	while (discord_thread_running) {
 
@@ -569,7 +576,8 @@ GameState::BeginStage()
 
 	// This should only be called once per stage.
 	if (m_iNumStagesOfThisSong != 0)
-		Locator::getLogger()->warn("XXX: m_iNumStagesOfThisSong == {}?", m_iNumStagesOfThisSong);
+		Locator::getLogger()->warn("XXX: m_iNumStagesOfThisSong == {}?",
+								   m_iNumStagesOfThisSong);
 
 	ResetStageStatistics();
 	AdjustSync::ResetOriginalSyncData();
@@ -786,7 +794,6 @@ GameState::Update(float fDelta)
 	m_SongOptions.Update(fDelta);
 
 	m_pPlayerState->Update(fDelta);
-
 }
 
 void
@@ -795,6 +802,111 @@ GameState::SetCurGame(const Game* pGame)
 	m_pCurGame.Set(pGame);
 	std::string sGame = pGame ? std::string(pGame->m_szName) : std::string();
 	PREFSMAN->SetCurrentGame(sGame);
+}
+
+auto
+GameState::GetKeyMode() const -> StepsType
+{
+	return FILTERMAN != nullptr ? FILTERMAN->KeyModeFilter : StepsType_Invalid;
+}
+
+auto
+GameState::SwitchKeyMode(StepsType st) -> bool
+{
+	if (st == StepsType_Invalid) {
+		if (FILTERMAN != nullptr) {
+			FILTERMAN->KeyModeFilter = StepsType_Invalid;
+		}
+		if (MESSAGEMAN != nullptr) {
+			Message msg("KeyModeChanged");
+			msg.SetParam("StepsType", std::string());
+			MESSAGEMAN->Broadcast(msg);
+		}
+		return true;
+	}
+
+	if (GAMEMAN == nullptr) {
+		return false;
+	}
+	const int sides = std::max(GetNumSidesJoined(), 1);
+	const Game* targetGame = nullptr;
+	const Style* targetStyle = nullptr;
+
+	if (m_pCurGame.Get() != nullptr) {
+		targetStyle =
+		  GAMEMAN->GetFirstCompatibleStyle(m_pCurGame.Get(), sides, st);
+		if (targetStyle != nullptr) {
+			targetGame = m_pCurGame.Get();
+		}
+	}
+	if (targetStyle == nullptr) {
+		std::vector<const Game*> enabledGames;
+		GAMEMAN->GetEnabledGames(enabledGames);
+		for (const auto* g : enabledGames) {
+			if (g == nullptr) {
+				continue;
+			}
+			const Style* candidate =
+			  GAMEMAN->GetFirstCompatibleStyle(g, sides, st);
+			if (candidate != nullptr) {
+				targetGame = g;
+				targetStyle = candidate;
+				break;
+			}
+		}
+	}
+	if (targetGame == nullptr || targetStyle == nullptr) {
+		return false;
+	}
+
+	if (FILTERMAN != nullptr) {
+		FILTERMAN->KeyModeFilter = st;
+	}
+	m_PreferredStepsType.Set(st);
+
+	if (targetGame != m_pCurGame.Get()) {
+		if (IsPlayerEnabled(PLAYER_1) && PROFILEMAN != nullptr) {
+			SaveCurrentSettingsToProfile(PLAYER_1);
+		}
+		SetCurGame(targetGame);
+		if (INPUTMAPPER != nullptr) {
+			INPUTMAPPER->SetInputScheme(&targetGame->m_InputScheme);
+			INPUTMAPPER->ReadMappingsFromDisk();
+		}
+		if (NOTESKIN != nullptr) {
+			NOTESKIN->RefreshNoteSkinData(targetGame);
+		}
+		CommonMetrics::STEPS_TYPES_TO_SHOW.Read();
+		CommonMetrics::DIFFICULTIES_TO_SHOW.Read();
+		if (IsPlayerEnabled(PLAYER_1) && PROFILEMAN != nullptr &&
+			m_pPlayerState != nullptr) {
+			if (const Profile* pProfile = PROFILEMAN->GetProfile(PLAYER_1)) {
+				std::string sModifiers;
+				if (pProfile->GetDefaultModifiers(targetGame, sModifiers)) {
+					m_pPlayerState->m_PlayerOptions.FromString(
+					  ModsLevel_Preferred, sModifiers);
+				}
+			}
+		}
+	}
+
+	if (m_pPlayerState != nullptr && NOTESKIN != nullptr) {
+		auto& pref = m_pPlayerState->m_PlayerOptions.GetPreferred();
+		if (pref.m_sNoteSkin.empty() ||
+			!NOTESKIN->DoesNoteSkinExist(pref.m_sNoteSkin)) {
+			pref.m_sNoteSkin = NOTESKIN->GetFirstWorkingNoteSkin();
+		}
+		m_pPlayerState->m_PlayerOptions.Assign(ModsLevel_Stage, pref);
+	}
+
+	SetCurrentStyle(targetStyle, PLAYER_1);
+
+	if (MESSAGEMAN != nullptr) {
+		Message msg("KeyModeChanged");
+		msg.SetParam("StepsType", st);
+		MESSAGEMAN->Broadcast(msg);
+	}
+	return true;
 }
 
 const float GameState::MUSIC_SECONDS_INVALID = -5000.0f;
@@ -1353,7 +1465,8 @@ GameState::discordInit()
 	}
 
 	if (DISCORD != nullptr) {
-		Locator::getLogger()->warn("Tried to initialize Discord twice. Skipped");
+		Locator::getLogger()->warn(
+		  "Tried to initialize Discord twice. Skipped");
 		return;
 	}
 	Locator::getLogger()->warn("Initializing Discord client");
@@ -1391,7 +1504,8 @@ GameState::discordInit()
 
 	updateDiscordPresenceMenu();
 #else
-	Locator::getLogger()->warn("Discord presence not available for this platform");
+	Locator::getLogger()->warn(
+	  "Discord presence not available for this platform");
 #endif
 }
 
@@ -1402,7 +1516,8 @@ GameState::updateDiscordPresence(const std::string& details,
 								 const uint64_t endTime)
 {
 #ifdef SUPPORT_DISCORD_SDK
-	Locator::getLogger()->info("Updating Discord Rich Presence (Gameplay/Eval)");
+	Locator::getLogger()->info(
+	  "Updating Discord Rich Presence (Gameplay/Eval)");
 	if (DISCORD == nullptr) {
 		discordInit();
 	}
@@ -1417,7 +1532,8 @@ GameState::updateDiscordPresence(const std::string& details,
 	}
 	if ((setLargeImageTxt && largeImageTextCpy.size() > 128) ||
 		!setLargeImageTxt) {
-		largeImageTextCpy = CommonMetrics::WINDOW_TITLE.GetValue().substr(0, 127);
+		largeImageTextCpy =
+		  CommonMetrics::WINDOW_TITLE.GetValue().substr(0, 127);
 	}
 
 	std::string stateCpy = state;
@@ -1479,7 +1595,7 @@ GameState::updateDiscordPresenceMenu()
 
 	if (screenName.empty()) {
 		activity.SetDetails("Loading game...");
-		//activity.SetState(fmt::format("", screenName));
+		// activity.SetState(fmt::format("", screenName));
 	} else {
 		activity.SetDetails("In the menus");
 		activity.SetState(fmt::format("{}", screenName));
@@ -1488,9 +1604,9 @@ GameState::updateDiscordPresenceMenu()
 	if ((setLargeImageTxt && largeImageTextCpy.size() > 128) ||
 		!setLargeImageTxt) {
 		if (!screenName.empty()) {
-			largeImageTextCpy = CommonMetrics::WINDOW_TITLE.GetValue().substr(0, 127);
-		}
-		else if (screenName.empty() && THEME != nullptr) {
+			largeImageTextCpy =
+			  CommonMetrics::WINDOW_TITLE.GetValue().substr(0, 127);
+		} else if (screenName.empty() && THEME != nullptr) {
 			largeImageTextCpy =
 			  fmt::format("Etterna - {}", THEME->GetCurThemeName())
 				.substr(0, 127);
@@ -2381,6 +2497,49 @@ class LunaGameState : public Luna<GameState>
 		return 1;
 	}
 
+	static int SwitchKeyMode(T* p, lua_State* L)
+	{
+		StepsType st = StepsType_Invalid;
+		if (!lua_isnoneornil(L, 1)) {
+			if (lua_type(L, 1) == LUA_TNUMBER) {
+				const int raw = IArg(1);
+				if (raw >= 0 && raw < NUM_StepsType) {
+					st = static_cast<StepsType>(raw);
+				}
+			} else if (lua_type(L, 1) == LUA_TSTRING) {
+				std::string s = SArg(1);
+				if (!s.empty() && s != "StepsType_Invalid") {
+					const std::string prefix = "StepsType_";
+					if (s.rfind(prefix, 0) == 0) {
+						s.erase(0, prefix.size());
+					}
+					for (char& ch : s) {
+						if (ch == '_') {
+							ch = '-';
+						} else if (ch >= 'A' && ch <= 'Z') {
+							ch = static_cast<char>(ch - 'A' + 'a');
+						}
+					}
+					st = GAMEMAN != nullptr ? GAMEMAN->StringToStepsType(s)
+											: StepsType_Invalid;
+				}
+			}
+		}
+		lua_pushboolean(L, p->SwitchKeyMode(st) ? 1 : 0);
+		return 1;
+	}
+
+	static int GetKeyMode(T* p, lua_State* L)
+	{
+		const StepsType st = p->GetKeyMode();
+		if (st == StepsType_Invalid) {
+			lua_pushnil(L);
+		} else {
+			LuaHelpers::Push(L, st);
+		}
+		return 1;
+	}
+
 	DEFINE_METHOD(GetEtternaVersion, GetEtternaVersion())
 	DEFINE_METHOD(IsPracticeMode, IsPracticeMode())
 	LunaGameState()
@@ -2473,6 +2632,8 @@ class LunaGameState : public Luna<GameState>
 		ADD_METHOD(GetPreferredStepsType);
 		ADD_METHOD(GetActiveRuleset);
 		ADD_METHOD(SetActiveRuleset);
+		ADD_METHOD(SwitchKeyMode);
+		ADD_METHOD(GetKeyMode);
 	}
 };
 
