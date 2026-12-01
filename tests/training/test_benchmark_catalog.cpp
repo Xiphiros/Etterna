@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
@@ -93,6 +94,21 @@ testSha1Helper()
 									   "mklmnlmnomnopnopq"),
 			   "84983e441c3bd26ebaae4aa1f95129e5e54670f1",
 			   "sha1 of the two-block FIPS vector");
+
+	// Lengths around the padding boundaries: 55 fits one block, 56 needs a
+	// second, 64 is a whole block, 119 ends the second block's data area.
+	const std::map<size_t, std::string> repeatedA = {
+		{ 55, "c1c8bbdc22796e28c0e15163d20899b65621d65a" },
+		{ 56, "c2db330f6083854c99d4b5bfb6e8f29f201be699" },
+		{ 63, "03f09f5b158a7a8cdad920bddc29b81c18a551f5" },
+		{ 64, "0098ba824b5c16427bd7a1122a5a442a25ec644d" },
+		{ 119, "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56" },
+	};
+	for (const auto& [length, digest] : repeatedA) {
+		checkEqual(sha1_for_tests::sha1Hex(std::string(length, 'a')),
+				   digest,
+				   "sha1 of " + std::to_string(length) + " letters a");
+	}
 }
 
 void
@@ -202,6 +218,84 @@ testKeyPreimage()
 	checkEqual(seen, "", "a chart of empty rows hashes the empty text");
 }
 
+void
+testBadInput()
+{
+	const std::vector<std::string> rows = { "1000" };
+	checkEqual(Benchmark::computeChartKey(rows, 60, Benchmark::Sha1HexFn()),
+			   "",
+			   "an empty hash function gives an empty key");
+
+	const auto& family = Benchmark::families().front();
+	const auto noLayout =
+	  Benchmark::buildChart(family, nullptr, 60, sha1_for_tests::sha1Hex);
+	checkEqual(noLayout.chartKey, "", "a chart without a layout has no key");
+	checkEqual(noLayout.totalNotes, 0, "a chart without a layout has no notes");
+	checkEqual(noLayout.title,
+			   "Left Trill 060 BPM",
+			   "title of a chart without a layout");
+
+	const auto layout =
+	  std::make_shared<const Benchmark::Layout>(Benchmark::buildLayout(family));
+	const auto noHash =
+	  Benchmark::buildChart(family, layout, 60, Benchmark::Sha1HexFn());
+	checkEqual(noHash.chartKey, "", "a chart built without a hash has no key");
+	checkEqual(
+	  noHash.totalNotes, 1024, "a chart built without a hash keeps its notes");
+}
+
+void
+testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
+					const std::map<Key, FixtureRow>& fixture)
+{
+	const auto index = Benchmark::indexCatalog(catalog);
+	checkEqual(index.charts.size(), catalog.size(), "indexed chart count");
+	checkEqual(index.byKey.size(), size_t(539), "indexed key count");
+
+	for (const auto& entry : fixture) {
+		const auto* chart = Benchmark::findChart(index, entry.second.chartKey);
+		check(chart != nullptr, "key found: " + entry.second.chartKey);
+		if (chart == nullptr) {
+			continue;
+		}
+		check(Key(chart->pillarId, chart->hand, chart->bpm) == entry.first,
+			  "key maps to pillar, hand and tempo: " + entry.second.chartKey);
+	}
+	check(Benchmark::findChart(index, "Xnot-a-key") == nullptr, "unknown key");
+	check(Benchmark::findChart(index, "") == nullptr, "empty key");
+	check(Benchmark::findChart(Benchmark::CatalogIndex(), "X") == nullptr,
+		  "lookup in an empty index");
+
+	std::set<std::string> folders;
+	for (const auto& chart : catalog) {
+		const auto folder = Benchmark::chartFolderName(chart);
+		check(folders.insert(folder).second, "duplicate folder " + folder);
+		check(!folder.empty(), "folder name is not empty");
+		for (const auto c : folder) {
+			check((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-',
+				  "folder character in " + folder);
+		}
+		checkEqual(
+		  folder,
+		  Benchmark::chartFolderName(chart.pillarId, chart.hand, chart.bpm),
+		  "folder name depends on pillar, hand and tempo");
+	}
+	checkEqual(folders.size(), size_t(539), "distinct folder names");
+	checkEqual(Benchmark::chartFolderName("trill", "left", 65),
+			   "trill-left-065",
+			   "folder name shape");
+	checkEqual(Benchmark::chartFolderName("handoff", "both", 300),
+			   "handoff-both-300",
+			   "folder name at the top tempo");
+
+	// The folder name is independent of the title text.
+	auto retitled = catalog.front();
+	retitled.title = "Another title";
+	checkEqual(Benchmark::chartFolderName(retitled),
+			   Benchmark::chartFolderName(catalog.front()),
+			   "folder name ignores the title");
+}
+
 } // namespace
 
 int
@@ -211,6 +305,7 @@ main()
 	testParseLoop();
 	testLayoutOfSyntheticFamily();
 	testKeyPreimage();
+	testBadInput();
 
 	const auto fixture = loadFixture();
 	checkEqual(fixture.size(), size_t(539), "fixture row count");
@@ -219,6 +314,7 @@ main()
 	checkEqual(families.size(), size_t(11), "family count");
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
 	checkEqual(catalog.size(), size_t(539), "catalog size");
+	testIndexAndFolders(catalog, fixture);
 
 	std::map<std::pair<std::string, std::string>, int> perFamily;
 	std::set<std::string> keys;
@@ -296,6 +392,8 @@ main()
 					   (span.firstRow + span.rowCount) * 12,
 					   "end note row of " + name);
 			checkEqual(span.half, family.sections[s].half, "half of " + name);
+			check(span.half == 1 || span.half == 2,
+				  "half is 1 or 2 in " + name);
 			checkEqual(span.rowCount,
 					   family.sections[s].bars * Benchmark::rowsPerBar,
 					   "section rows of " + name);
