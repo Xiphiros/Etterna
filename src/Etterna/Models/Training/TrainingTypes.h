@@ -28,16 +28,23 @@ constexpr std::string_view handLeft = "left";
 constexpr std::string_view handRight = "right";
 constexpr std::string_view handBoth = "both";
 
-/** Pillar ids in display order. An attempt of any other pillar is ignored. */
+/** Pillar ids in display order, the order of the benchmark catalog's families.
+ * An attempt of any other pillar is ignored. The rules treat every pillar
+ * alike; a pillar played with one hand per chart and one played with both
+ * hands on one chart differ only in how many attempts a play yields. */
 constexpr std::string_view pillarTrill = "trill";
 constexpr std::string_view pillarTriples = "triples";
 constexpr std::string_view pillarDouble = "double";
 constexpr std::string_view pillarParadiddle = "paradiddle";
 constexpr std::string_view pillarBracket = "bracket";
 constexpr std::string_view pillarHandoff = "handoff";
-constexpr std::array<std::string_view, 6> pillarIds = {
-	pillarTrill,	  pillarTriples, pillarDouble,
-	pillarParadiddle, pillarBracket, pillarHandoff,
+constexpr std::string_view pillarAnchor = "anchor";
+constexpr std::string_view pillarJumptrill = "jumptrill";
+constexpr std::string_view pillarTwoHandTrill = "twohandtrill";
+constexpr std::array<std::string_view, 9> pillarIds = {
+	pillarTrill,	  pillarTriples,   pillarDouble,
+	pillarParadiddle, pillarBracket,   pillarHandoff,
+	pillarAnchor,	  pillarJumptrill, pillarTwoHandTrill,
 };
 
 /** Accuracy of one half of a chart (half 1 or half 2). */
