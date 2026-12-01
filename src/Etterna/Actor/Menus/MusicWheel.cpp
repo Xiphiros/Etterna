@@ -175,6 +175,12 @@ MusicWheel::BeginScreen()
 	}
 
 	// rebuild the WheelItems that appear on screen
+	m_iSelection =
+	  m_CurWheelItemData.empty()
+		? 0
+		: std::clamp(
+			m_iSelection, 0, static_cast<int>(m_CurWheelItemData.size()) - 1);
+
 	RebuildWheelItems();
 }
 
@@ -1692,6 +1698,12 @@ MusicWheel::SetOpenSection(const std::string& group)
 			}
 		}
 	}
+
+	m_iSelection =
+	  m_CurWheelItemData.empty()
+		? 0
+		: std::clamp(
+			m_iSelection, 0, static_cast<int>(m_CurWheelItemData.size()) - 1);
 
 	RebuildWheelItems();
 }
