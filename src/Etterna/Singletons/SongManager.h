@@ -245,6 +245,10 @@ class SongManager
 	std::unordered_map<std::string, Song*> m_PrivateSongsByKey;
 	std::unordered_map<std::string, Steps*> m_PrivateStepsByKey;
 	[[nodiscard]] auto HoldsPrivateKey(const std::string& ck) const -> bool;
+	// Rebuilds the private maps of a reloaded private song and re-offers its
+	// keys. The public maps are never assigned directly.
+	void RefreshPrivateSong(Song* song,
+							const std::vector<std::string>& oldChartkeys);
 
 	std::vector<Song*> m_pPopularSongs;
 
