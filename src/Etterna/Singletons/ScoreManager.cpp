@@ -159,6 +159,7 @@ ScoreManager::PurgeScores()
 	ScoresByKey.clear();
 
 	pscores.clear();
+	InvalidatePackSummaryCache();
 }
 
 void
@@ -184,6 +185,7 @@ ScoreManager::PurgeProfileScores(const std::string& profileID)
 	AllProfileScores[profileID].shrink_to_fit();
 
 	pscores[profileID].clear();
+	InvalidatePackSummaryCache();
 }
 
 ScoresForChart::ScoresForChart()
@@ -786,6 +788,27 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 	  callback,
 	  static_cast<void*>(new std::pair<int, LoadingWindow*>(onePercent, ld)));
 
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetActiveProfileStore()) {
+			std::vector<RatingByScoreKeyRecord> batch;
+			batch.reserve(scores.size());
+			for (const auto* hs : scores) {
+				if (hs == nullptr || hs->GetScoreKey().empty()) {
+					continue;
+				}
+				auto ratings = ProfileManager::BuildRatingsForHighScore(*hs);
+				for (auto& r : ratings) {
+					batch.push_back(RatingByScoreKeyRecord{ hs->GetScoreKey(),
+															std::move(r) });
+				}
+			}
+			if (!batch.empty()) {
+				store->EnqueueUpsertRatingsBatch(std::move(batch));
+			}
+		}
+	}
+	InvalidatePackSummaryCache();
+
 	SCOREMAN->scorestorecalc.clear();
 	SCOREMAN->scorestorecalc.shrink_to_fit();
 }
@@ -940,6 +963,27 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 		};
 
 	parallelExecution<HighScore*>(scores, callback);
+
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(profileID)) {
+			std::vector<RatingByScoreKeyRecord> batch;
+			batch.reserve(scores.size());
+			for (const auto* hs : scores) {
+				if (hs == nullptr || hs->GetScoreKey().empty()) {
+					continue;
+				}
+				auto ratings = ProfileManager::BuildRatingsForHighScore(*hs);
+				for (auto& r : ratings) {
+					batch.push_back(RatingByScoreKeyRecord{ hs->GetScoreKey(),
+															std::move(r) });
+				}
+			}
+			if (!batch.empty()) {
+				store->EnqueueUpsertRatingsBatch(std::move(batch));
+			}
+		}
+	}
+	InvalidatePackSummaryCache();
 }
 
 auto
@@ -997,6 +1041,31 @@ ScoreManager::RefreshMultiKeySSRs(const std::string& profileID)
 		}
 		hs->SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
 	}
+
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(profileID)) {
+			std::vector<RatingByScoreKeyRecord> batch;
+			for (const auto* hs : profIt->second) {
+				if (hs == nullptr || hs->GetScoreKey().empty() ||
+					!hs->HasMultiKeySSRs()) {
+					continue;
+				}
+				auto* steps = SONGMAN->GetStepsByChartkey(hs->GetChartKey());
+				auto ratings =
+				  ProfileManager::BuildRatingsForHighScore(*hs, steps);
+				for (auto& r : ratings) {
+					if (r.calcFamily != "minacalc") {
+						batch.push_back(RatingByScoreKeyRecord{
+						  hs->GetScoreKey(), std::move(r) });
+					}
+				}
+			}
+			if (!batch.empty()) {
+				store->EnqueueUpsertRatingsBatch(std::move(batch));
+			}
+		}
+	}
+	InvalidatePackSummaryCache();
 }
 
 void
@@ -1315,6 +1384,7 @@ ScoreManager::ImportScore(const HighScore& hs_, const std::string& profileID)
 	auto hs = hs_;
 	RegisterScoreInProfile(pscores[profileID][hs.GetChartKey()].AddScore(hs),
 						   profileID);
+	InvalidatePackSummaryCache();
 }
 
 void
@@ -1603,6 +1673,7 @@ ScoreManager::LoadFromNode(const XNode* node, const std::string& profileID)
 		const auto ck = tmp;
 		pscores[profileID][ck].LoadFromNode(p, ck, profileID);
 	}
+	InvalidatePackSummaryCache();
 }
 
 auto
@@ -1666,6 +1737,32 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 	result.valid = false;
 	result.metadata = RulesetEngine::DescribeRuleset(spec, chartOd);
 
+	const std::string rulesetId = ProfileManager::FormatRulesetId(spec);
+	ProfileStore* activeStore =
+	  (PROFILEMAN != nullptr && rulesetId != "wife3:j4")
+		? PROFILEMAN->GetActiveProfileStore()
+		: nullptr;
+	if (activeStore != nullptr && !hs->GetScoreKey().empty()) {
+		if (const auto cached = activeStore->QueryCachedEvaluation(
+			  hs->GetScoreKey(), rulesetId)) {
+			result.valid = true;
+			result.source = cached->source;
+			result.has_timed_ln =
+			  (cached->source == "input_data" || cached->source == "live");
+			result.accuracy = cached->accuracy * 100.0;
+			result.grade = cached->grade;
+			result.counts = { cached->tW1, cached->tW2, cached->tW3,
+							  cached->tW4, cached->tW5, cached->tMiss };
+			result.hold_drops = cached->hLetGo;
+			result.mines_hit = cached->minesHit;
+			result.max_combo = cached->maxCombo;
+			result.combo_breaks = cached->comboBreaks;
+			result.mean_ms = cached->meanMs.value_or(0.0);
+			result.sd_ms = cached->sdMs.value_or(0.0);
+			return result;
+		}
+	}
+
 	Replay* replay = hs->GetReplay();
 	if (replay != nullptr) {
 		if (replay->GetReplayType() == ReplayType_Invalid) {
@@ -1724,6 +1821,13 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 				}
 				result = RulesetEngine::EvaluateReplay(
 				  notes, samples, musicRate, chartOd, spec);
+				if (result.valid && activeStore != nullptr &&
+					!hs->GetScoreKey().empty()) {
+					activeStore->EnqueueUpsertEvaluation(
+					  hs->GetScoreKey(),
+					  ProfileManager::BuildEvaluationFromRulesetResult(
+						result, spec, "input_data"));
+				}
 				unloadIfNeeded();
 				return result;
 			}
@@ -1755,6 +1859,13 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 															   musicRate,
 															   chartOd,
 															   spec);
+			if (result.valid && activeStore != nullptr &&
+				!hs->GetScoreKey().empty()) {
+				activeStore->EnqueueUpsertEvaluation(
+				  hs->GetScoreKey(),
+				  ProfileManager::BuildEvaluationFromRulesetResult(
+					result, spec, "tap_offsets"));
+			}
 		}
 	}
 
@@ -1763,6 +1874,652 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 }
 
 #include "Etterna/Models/Lua/LuaBinding.h"
+#include <unordered_set>
+
+namespace {
+
+auto
+LampRank(const std::string& lamp) -> int
+{
+	if (lamp == "pfc") {
+		return 5;
+	}
+	if (lamp == "fc") {
+		return 4;
+	}
+	if (lamp == "sdcb") {
+		return 3;
+	}
+	if (lamp == "clear") {
+		return 2;
+	}
+	if (lamp == "fail") {
+		return 1;
+	}
+	return 0;
+}
+
+auto
+ResolveStepsSrAtRate(const Steps* steps, float rate) -> double
+{
+	if (steps == nullptr) {
+		return 0.0;
+	}
+	if (steps->IsMultiKeyRatedStepsType()) {
+		if (steps->HasMultiKeyCache()) {
+			return static_cast<double>(
+			  steps->InterpolateMultiKeyRatings(rate).overall);
+		}
+		return 0.0;
+	}
+	return static_cast<double>(steps->GetMSD(rate, Skill_Overall));
+}
+
+void
+PushPackSummaryEntry(lua_State* L, const ScoreManager::PackSummaryEntry& e)
+{
+	lua_newtable(L);
+	LuaHelpers::Push(L, e.pack);
+	lua_setfield(L, -2, "pack");
+	lua_pushinteger(L, e.songCount);
+	lua_setfield(L, -2, "songCount");
+	lua_pushinteger(L, e.playedCount);
+	lua_setfield(L, -2, "playedCount");
+	lua_pushinteger(L, e.clearedCount);
+	lua_setfield(L, -2, "clearedCount");
+	lua_pushinteger(L, e.fcCount);
+	lua_setfield(L, -2, "fcCount");
+	lua_pushnumber(L, e.averageSr);
+	lua_setfield(L, -2, "averageSr");
+}
+
+} // namespace
+
+auto
+ScoreManager::PushDailyActivityToLua(lua_State* L,
+									 int weeks,
+									 const std::string& stepsType,
+									 const std::string& profileID) const -> int
+{
+	DailyActivityReport report;
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(profileID)) {
+			report = store->QueryDailyActivity(weeks, stepsType);
+		} else {
+			ProfileStore emptyStore;
+			report = emptyStore.QueryDailyActivity(weeks, stepsType);
+		}
+	}
+
+	lua_newtable(L);
+	lua_pushinteger(L, report.weeks);
+	lua_setfield(L, -2, "weeks");
+	LuaHelpers::Push(L, report.startDate);
+	lua_setfield(L, -2, "startDate");
+	LuaHelpers::Push(L, report.endDate);
+	lua_setfield(L, -2, "endDate");
+	lua_pushinteger(L, report.totalPlays);
+	lua_setfield(L, -2, "totalPlays");
+	lua_pushinteger(L, report.activeDays);
+	lua_setfield(L, -2, "activeDays");
+	lua_pushnumber(L, report.activeSeconds);
+	lua_setfield(L, -2, "activeSeconds");
+	lua_pushnumber(L, static_cast<double>(report.totalNotes));
+	lua_setfield(L, -2, "totalNotes");
+	lua_pushinteger(L, report.currentStreak);
+	lua_setfield(L, -2, "currentStreak");
+	lua_pushinteger(L, report.longestStreak);
+	lua_setfield(L, -2, "longestStreak");
+	lua_pushinteger(L, report.maxDailyPlays);
+	lua_setfield(L, -2, "maxDailyPlays");
+
+	lua_createtable(L, static_cast<int>(report.days.size()), 0);
+	for (size_t i = 0; i < report.days.size(); ++i) {
+		const auto& d = report.days[i];
+		lua_newtable(L);
+		LuaHelpers::Push(L, d.date);
+		lua_setfield(L, -2, "date");
+		lua_pushinteger(L, d.playCount);
+		lua_setfield(L, -2, "playCount");
+		lua_pushnumber(L, d.activeSeconds);
+		lua_setfield(L, -2, "activeSeconds");
+		lua_pushnumber(L, static_cast<double>(d.totalNotes));
+		lua_setfield(L, -2, "totalNotes");
+		lua_pushinteger(L, d.pbCount);
+		lua_setfield(L, -2, "pbCount");
+		lua_rawseti(L, -2, static_cast<int>(i + 1));
+	}
+	lua_setfield(L, -2, "days");
+	return 1;
+}
+
+auto
+ScoreManager::PushRecentPBsToLua(lua_State* L,
+								 int limit,
+								 const std::string& stepsType,
+								 const std::string& rulesetId,
+								 const std::string& profileID) const -> int
+{
+	std::vector<RecentPBEntry> entries;
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(profileID)) {
+			entries = store->QueryRecentPBs(limit, stepsType, rulesetId);
+		}
+	}
+
+	lua_createtable(L, static_cast<int>(entries.size()), 0);
+	for (size_t i = 0; i < entries.size(); ++i) {
+		const auto& e = entries[i];
+		Song* song =
+		  SONGMAN != nullptr ? SONGMAN->GetSongByChartkey(e.chartKey) : nullptr;
+		Steps* steps = SONGMAN != nullptr
+						 ? SONGMAN->GetStepsByChartkey(e.chartKey)
+						 : nullptr;
+
+		lua_newtable(L);
+		LuaHelpers::Push(L, e.scoreKey);
+		lua_setfield(L, -2, "scoreKey");
+		LuaHelpers::Push(L, e.chartKey);
+		lua_setfield(L, -2, "chartKey");
+		LuaHelpers::Push(L, e.stepsType);
+		lua_setfield(L, -2, "stepsType");
+		lua_pushnumber(L, static_cast<double>(e.ratePermille) / 1000.0);
+		lua_setfield(L, -2, "rate");
+		lua_pushnumber(L, e.wifeScore);
+		lua_setfield(L, -2, "wifeScore");
+		lua_pushnumber(L, e.ssrNormPercent);
+		lua_setfield(L, -2, "ssrNormPercent");
+		LuaHelpers::Push(L, e.rulesetId);
+		lua_setfield(L, -2, "rulesetId");
+		lua_pushnumber(L, e.rulesetScore);
+		lua_setfield(L, -2, "rulesetScore");
+		LuaHelpers::Push(L, e.grade);
+		lua_setfield(L, -2, "grade");
+		LuaHelpers::Push(L, e.lamp);
+		lua_setfield(L, -2, "lamp");
+		lua_pushnumber(L, e.overallSsr);
+		lua_setfield(L, -2, "overallSsr");
+		LuaHelpers::Push(L, e.calcFamily);
+		lua_setfield(L, -2, "calcFamily");
+		lua_pushinteger(L, e.maxCombo);
+		lua_setfield(L, -2, "maxCombo");
+		lua_pushinteger(L, e.comboBreaks);
+		lua_setfield(L, -2, "comboBreaks");
+		lua_pushboolean(L, e.hasInputData ? 1 : 0);
+		lua_setfield(L, -2, "hasInputData");
+		LuaHelpers::Push(L, e.playedAt);
+		lua_setfield(L, -2, "playedAt");
+		lua_pushnumber(L, static_cast<double>(e.playedEpoch));
+		lua_setfield(L, -2, "playedEpoch");
+
+		const bool hasSong = (song != nullptr);
+		lua_pushboolean(L, hasSong ? 1 : 0);
+		lua_setfield(L, -2, "hasSong");
+		LuaHelpers::Push(L,
+						 hasSong ? song->GetDisplayMainTitle() : std::string());
+		lua_setfield(L, -2, "title");
+		LuaHelpers::Push(L,
+						 hasSong ? song->GetDisplaySubTitle() : std::string());
+		lua_setfield(L, -2, "subtitle");
+		LuaHelpers::Push(L, hasSong ? song->GetDisplayArtist() : std::string());
+		lua_setfield(L, -2, "artist");
+		LuaHelpers::Push(L, hasSong ? song->m_sGroupName : std::string());
+		lua_setfield(L, -2, "pack");
+		if (steps != nullptr) {
+			LuaHelpers::Push(L, steps->GetDifficulty());
+		} else {
+			LuaHelpers::Push(L, std::string());
+		}
+		lua_setfield(L, -2, "difficulty");
+		lua_pushinteger(L, steps != nullptr ? steps->GetMeter() : 0);
+		lua_setfield(L, -2, "meter");
+		LuaHelpers::Push(L,
+						 (hasSong && song->HasBackground())
+						   ? song->GetBackgroundPath()
+						   : std::string());
+		lua_setfield(L, -2, "backgroundPath");
+		LuaHelpers::Push(L,
+						 (hasSong && song->HasBanner()) ? song->GetBannerPath()
+														: std::string());
+		lua_setfield(L, -2, "bannerPath");
+		LuaHelpers::Push(L,
+						 (hasSong && song->HasJacket()) ? song->GetJacketPath()
+														: std::string());
+		lua_setfield(L, -2, "jacketPath");
+
+		if (song != nullptr) {
+			song->PushSelf(L);
+		} else {
+			lua_pushnil(L);
+		}
+		lua_setfield(L, -2, "song");
+		if (steps != nullptr) {
+			steps->PushSelf(L);
+		} else {
+			lua_pushnil(L);
+		}
+		lua_setfield(L, -2, "steps");
+		auto skIt = ScoresByKey.find(e.scoreKey);
+		if (skIt != ScoresByKey.end() && skIt->second != nullptr) {
+			skIt->second->PushSelf(L);
+		} else {
+			lua_pushnil(L);
+		}
+		lua_setfield(L, -2, "score");
+
+		lua_rawseti(L, -2, static_cast<int>(i + 1));
+	}
+	return 1;
+}
+
+auto
+ScoreManager::PushJumpBackInSongsToLua(lua_State* L,
+									   int limit,
+									   const std::string& stepsType,
+									   const std::string& profileID) const
+  -> int
+{
+	const int clampedLimit = std::clamp(limit, 1, 24);
+	const std::string normSt =
+	  ProfileStore::NormalizeStepsTypeFilter(stepsType);
+	std::vector<JumpBackInCandidate> candidates;
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(profileID)) {
+			candidates = store->QueryJumpBackInCandidates(clampedLimit, normSt);
+		}
+	}
+
+	lua_newtable(L);
+	if (SONGMAN == nullptr || GAMEMAN == nullptr) {
+		return 1;
+	}
+
+	std::unordered_set<std::string> seenSongDirs;
+	int outIdx = 0;
+	for (const auto& c : candidates) {
+		if (outIdx >= clampedLimit) {
+			break;
+		}
+		Song* song = SONGMAN->GetSongByChartkey(c.chartKey);
+		Steps* steps = SONGMAN->GetStepsByChartkey(c.chartKey);
+		if (song == nullptr || steps == nullptr) {
+			continue;
+		}
+		const std::string stName =
+		  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).szName;
+		if (!normSt.empty() && stName != normSt) {
+			continue;
+		}
+		const std::string& songDir = song->GetSongDir();
+		if (!seenSongDirs.insert(songDir).second) {
+			continue;
+		}
+
+		lua_newtable(L);
+		LuaHelpers::Push(L, c.chartKey);
+		lua_setfield(L, -2, "chartKey");
+		LuaHelpers::Push(L, songDir);
+		lua_setfield(L, -2, "songDir");
+		LuaHelpers::Push(L, song->GetDisplayMainTitle());
+		lua_setfield(L, -2, "title");
+		LuaHelpers::Push(L, song->GetDisplayArtist());
+		lua_setfield(L, -2, "artist");
+		LuaHelpers::Push(L, song->m_sGroupName);
+		lua_setfield(L, -2, "pack");
+		LuaHelpers::Push(L, stName);
+		lua_setfield(L, -2, "stepsType");
+		LuaHelpers::Push(L, steps->GetDifficulty());
+		lua_setfield(L, -2, "difficulty");
+		lua_pushnumber(L, ResolveStepsSrAtRate(steps, 1.0f));
+		lua_setfield(L, -2, "sr");
+		lua_pushnumber(L, c.bestScore);
+		lua_setfield(L, -2, "bestScore");
+		LuaHelpers::Push(L, c.bestGrade);
+		lua_setfield(L, -2, "bestGrade");
+		LuaHelpers::Push(L, c.lamp);
+		lua_setfield(L, -2, "lamp");
+		lua_pushboolean(L, c.isFavorite ? 1 : 0);
+		lua_setfield(L, -2, "isFavorite");
+		lua_pushinteger(L, c.playCount);
+		lua_setfield(L, -2, "playCount");
+		LuaHelpers::Push(L, c.lastPlayedAt);
+		lua_setfield(L, -2, "lastPlayedAt");
+		lua_pushnumber(L, static_cast<double>(c.lastPlayedEpoch));
+		lua_setfield(L, -2, "lastPlayedEpoch");
+		LuaHelpers::Push(
+		  L, song->HasBackground() ? song->GetBackgroundPath() : std::string());
+		lua_setfield(L, -2, "backgroundPath");
+		LuaHelpers::Push(
+		  L, song->HasBanner() ? song->GetBannerPath() : std::string());
+		lua_setfield(L, -2, "bannerPath");
+		LuaHelpers::Push(
+		  L, song->HasJacket() ? song->GetJacketPath() : std::string());
+		lua_setfield(L, -2, "jacketPath");
+		song->PushSelf(L);
+		lua_setfield(L, -2, "song");
+		steps->PushSelf(L);
+		lua_setfield(L, -2, "steps");
+
+		lua_rawseti(L, -2, ++outIdx);
+	}
+	return 1;
+}
+
+auto
+ScoreManager::PushWheelSongSummaryToLua(lua_State* L,
+										const Song* song,
+										const std::string& stepsType,
+										float rate,
+										const std::string& profileID) const
+  -> int
+{
+	Grade bestGrade = Grade_Invalid;
+	double bestScore = 0.0;
+	std::string bestLamp = "none";
+	int bestLampRank = 0;
+	int playCount = 0;
+	bool isFavorite = false;
+	bool isPermaMirror = false;
+	bool hasGoal = false;
+	bool allGoalsComplete = false;
+	std::string bestStepsType;
+	Difficulty bestDifficulty = Difficulty_Invalid;
+	double srAtRate = 0.0;
+	int chartCount = 0;
+
+	if (song != nullptr && GAMEMAN != nullptr) {
+		const std::string normSt =
+		  ProfileStore::NormalizeStepsTypeFilter(stepsType);
+		const Profile* profile = nullptr;
+		if (PROFILEMAN != nullptr) {
+			profile = profileID.empty()
+						? PROFILEMAN->GetProfile(PLAYER_1)
+						: PROFILEMAN->GetLocalProfile(Basename(profileID));
+			if (profile == nullptr) {
+				profile = PROFILEMAN->GetProfile(PLAYER_1);
+			}
+		}
+		const auto profScoresIt = pscores.find(profileID);
+		bool anyUnachievedGoal = false;
+		bool hasPlayedWinner = false;
+		double highestUnplayedSr = -1.0;
+
+		for (const auto* steps : song->GetAllSteps()) {
+			if (steps == nullptr) {
+				continue;
+			}
+			const std::string stName =
+			  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).szName;
+			if (!normSt.empty() && stName != normSt) {
+				continue;
+			}
+			++chartCount;
+			const std::string& ck = steps->GetChartKey();
+			const double sr = ResolveStepsSrAtRate(steps, rate);
+			if (sr > srAtRate) {
+				srAtRate = sr;
+			}
+			if (!hasPlayedWinner && sr > highestUnplayedSr) {
+				highestUnplayedSr = sr;
+				bestStepsType = stName;
+				bestDifficulty = steps->GetDifficulty();
+			}
+
+			if (profile != nullptr) {
+				if (profile->FavoritedCharts.count(ck) != 0U) {
+					isFavorite = true;
+				}
+				if (profile->PermaMirrorCharts.count(ck) != 0U) {
+					isPermaMirror = true;
+				}
+				auto goalIt = profile->goalmap.find(ck);
+				if (goalIt != profile->goalmap.end() &&
+					!goalIt->second.goals.empty()) {
+					hasGoal = true;
+					for (const auto& sg : goalIt->second.goals) {
+						if (!sg.achieved) {
+							anyUnachievedGoal = true;
+						}
+					}
+				}
+			}
+
+			if (profScoresIt == pscores.end()) {
+				continue;
+			}
+			auto chartIt = profScoresIt->second.find(ck);
+			if (chartIt == profScoresIt->second.end()) {
+				continue;
+			}
+			const auto& sfc = chartIt->second;
+			for (const auto& ratePair : sfc.ScoresByRate) {
+				for (const auto& skPair : ratePair.second.scores) {
+					const HighScore& hs = skPair.second;
+					++playCount;
+					const Grade g = hs.GetWifeGrade();
+					const double sc = static_cast<double>(
+					  PREFSMAN->m_bSortBySSRNorm ? hs.GetSSRNormPercent()
+												 : hs.GetWifeScore());
+					const bool better = !hasPlayedWinner || g < bestGrade ||
+										(g == bestGrade && sc > bestScore);
+					if (better) {
+						hasPlayedWinner = true;
+						bestGrade = g;
+						if (g != Grade_Failed && sc > bestScore) {
+							bestScore = sc;
+						}
+						bestStepsType = stName;
+						bestDifficulty = steps->GetDifficulty();
+					} else if (g != Grade_Failed && sc > bestScore) {
+						bestScore = sc;
+					}
+					const int w1 = hs.GetTapNoteScore(TNS_W1);
+					const int w2 = hs.GetTapNoteScore(TNS_W2);
+					const int w3 = hs.GetTapNoteScore(TNS_W3);
+					const int w4 = hs.GetTapNoteScore(TNS_W4);
+					const int w5 = hs.GetTapNoteScore(TNS_W5);
+					const int miss = hs.GetTapNoteScore(TNS_Miss);
+					const std::string lamp =
+					  ProfileStore::ComputeLamp("Grade_" + GradeToString(g),
+												w1,
+												w2,
+												w3,
+												w4,
+												w5,
+												miss,
+												w4 + w5 + miss);
+					const int rank = LampRank(lamp);
+					if (rank > bestLampRank) {
+						bestLampRank = rank;
+						bestLamp = lamp;
+					}
+				}
+			}
+		}
+		allGoalsComplete = hasGoal && !anyUnachievedGoal;
+	}
+
+	lua_newtable(L);
+	LuaHelpers::Push(L, bestGrade);
+	lua_setfield(L, -2, "bestGrade");
+	lua_pushnumber(L, bestScore);
+	lua_setfield(L, -2, "bestScore");
+	LuaHelpers::Push(L, bestLamp);
+	lua_setfield(L, -2, "lamp");
+	lua_pushinteger(L, playCount);
+	lua_setfield(L, -2, "playCount");
+	lua_pushboolean(L, isFavorite ? 1 : 0);
+	lua_setfield(L, -2, "isFavorite");
+	lua_pushboolean(L, isPermaMirror ? 1 : 0);
+	lua_setfield(L, -2, "isPermaMirror");
+	lua_pushboolean(L, hasGoal ? 1 : 0);
+	lua_setfield(L, -2, "hasGoal");
+	lua_pushboolean(L, allGoalsComplete ? 1 : 0);
+	lua_setfield(L, -2, "allGoalsComplete");
+	LuaHelpers::Push(L, bestStepsType);
+	lua_setfield(L, -2, "bestStepsType");
+	if (bestDifficulty != Difficulty_Invalid) {
+		LuaHelpers::Push(L, bestDifficulty);
+	} else {
+		LuaHelpers::Push(L, std::string());
+	}
+	lua_setfield(L, -2, "bestDifficulty");
+	lua_pushnumber(L, srAtRate);
+	lua_setfield(L, -2, "srAtRate");
+	lua_pushinteger(L, chartCount);
+	lua_setfield(L, -2, "chartCount");
+	return 1;
+}
+
+auto
+ScoreManager::GetOrBuildPackSummaries(const std::string& profileID,
+									  const std::string& normStepsType) const
+  -> const std::unordered_map<std::string, PackSummaryEntry>&
+{
+	const std::string cacheKey = profileID + "\x1f" + normStepsType;
+	auto cacheIt = m_packSummaryCache.find(cacheKey);
+	if (cacheIt != m_packSummaryCache.end()) {
+		return cacheIt->second;
+	}
+
+	auto& summaries = m_packSummaryCache[cacheKey];
+	if (SONGMAN == nullptr || GAMEMAN == nullptr) {
+		return summaries;
+	}
+
+	const auto profScoresIt = pscores.find(profileID);
+	for (const auto& packName : SONGMAN->GetSongGroupNames()) {
+		PackSummaryEntry entry;
+		entry.pack = packName;
+		double srSum = 0.0;
+		int srCount = 0;
+
+		for (const auto* song : SONGMAN->GetSongs(packName)) {
+			if (song == nullptr) {
+				continue;
+			}
+			bool hasMatchingSteps = false;
+			bool songPlayed = false;
+			bool songCleared = false;
+			bool songFc = false;
+			double songBestSr = 0.0;
+
+			for (const auto* steps : song->GetAllSteps()) {
+				if (steps == nullptr) {
+					continue;
+				}
+				if (!normStepsType.empty()) {
+					const char* stName =
+					  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).szName;
+					if (normStepsType != stName) {
+						continue;
+					}
+				}
+				hasMatchingSteps = true;
+				const double sr = ResolveStepsSrAtRate(steps, 1.0f);
+				if (sr > songBestSr) {
+					songBestSr = sr;
+				}
+				if (profScoresIt == pscores.end()) {
+					continue;
+				}
+				auto chartIt = profScoresIt->second.find(steps->GetChartKey());
+				if (chartIt == profScoresIt->second.end()) {
+					continue;
+				}
+				songPlayed = true;
+				const auto& sfc = chartIt->second;
+				if (sfc.bestGrade != Grade_Invalid &&
+					sfc.bestGrade < Grade_Failed) {
+					songCleared = true;
+				}
+				if (!songFc) {
+					for (const auto& rp : sfc.ScoresByRate) {
+						for (const auto& sp : rp.second.scores) {
+							const HighScore& hs = sp.second;
+							if (hs.GetWifeGrade() == Grade_Failed) {
+								continue;
+							}
+							const int cb = hs.GetTapNoteScore(TNS_W4) +
+										   hs.GetTapNoteScore(TNS_W5) +
+										   hs.GetTapNoteScore(TNS_Miss);
+							const int hits = hs.GetTapNoteScore(TNS_W1) +
+											 hs.GetTapNoteScore(TNS_W2) +
+											 hs.GetTapNoteScore(TNS_W3);
+							if (cb == 0 && hits > 0) {
+								songFc = true;
+								break;
+							}
+						}
+						if (songFc) {
+							break;
+						}
+					}
+				}
+			}
+
+			if (!hasMatchingSteps) {
+				continue;
+			}
+			++entry.songCount;
+			if (songPlayed) {
+				++entry.playedCount;
+			}
+			if (songCleared) {
+				++entry.clearedCount;
+			}
+			if (songFc) {
+				++entry.fcCount;
+			}
+			if (songBestSr > 0.0) {
+				srSum += songBestSr;
+				++srCount;
+			}
+		}
+
+		entry.averageSr = (srCount > 0) ? (srSum / srCount) : 0.0;
+		summaries.emplace(packName, std::move(entry));
+	}
+	return summaries;
+}
+
+auto
+ScoreManager::PushPackSummaryToLua(lua_State* L,
+								   const std::string& packName,
+								   const std::string& stepsType,
+								   const std::string& profileID) const -> int
+{
+	const std::string normSt =
+	  ProfileStore::NormalizeStepsTypeFilter(stepsType);
+	const auto& summaries = GetOrBuildPackSummaries(profileID, normSt);
+	auto it = summaries.find(packName);
+	if (it != summaries.end()) {
+		PushPackSummaryEntry(L, it->second);
+	} else {
+		PackSummaryEntry empty;
+		empty.pack = packName;
+		PushPackSummaryEntry(L, empty);
+	}
+	return 1;
+}
+
+auto
+ScoreManager::PushAllPackSummariesToLua(lua_State* L,
+										const std::string& stepsType,
+										const std::string& profileID) const
+  -> int
+{
+	const std::string normSt =
+	  ProfileStore::NormalizeStepsTypeFilter(stepsType);
+	const auto& summaries = GetOrBuildPackSummaries(profileID, normSt);
+	lua_createtable(L, 0, static_cast<int>(summaries.size()));
+	for (const auto& kv : summaries) {
+		LuaHelpers::Push(L, kv.first);
+		PushPackSummaryEntry(L, kv.second);
+		lua_rawset(L, -3);
+	}
+	return 1;
+}
 
 class LunaScoresAtRate : public Luna<ScoresAtRate>
 {
@@ -1998,6 +2755,73 @@ class LunaScoreManager : public Luna<ScoreManager>
 		return 1;
 	}
 
+	static auto ActiveProfileId() -> std::string
+	{
+		if (PROFILEMAN != nullptr) {
+			if (const auto* prof = PROFILEMAN->GetProfile(PLAYER_1)) {
+				return prof->m_sProfileID;
+			}
+		}
+		return "";
+	}
+
+	static auto GetDailyActivity(T* p, lua_State* L) -> int
+	{
+		const int weeks = !lua_isnoneornil(L, 1) ? IArg(1) : 26;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		return p->PushDailyActivityToLua(
+		  L, weeks, stepsType, ActiveProfileId());
+	}
+
+	static auto GetRecentPBs(T* p, lua_State* L) -> int
+	{
+		const int limit = !lua_isnoneornil(L, 1) ? IArg(1) : 12;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		const std::string rulesetId =
+		  !lua_isnoneornil(L, 3) ? SArg(3) : std::string("wife3:j4");
+		return p->PushRecentPBsToLua(
+		  L, limit, stepsType, rulesetId, ActiveProfileId());
+	}
+
+	static auto GetJumpBackInSongs(T* p, lua_State* L) -> int
+	{
+		const int limit = !lua_isnoneornil(L, 1) ? IArg(1) : 6;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		return p->PushJumpBackInSongsToLua(
+		  L, limit, stepsType, ActiveProfileId());
+	}
+
+	static auto GetWheelSongSummary(T* p, lua_State* L) -> int
+	{
+		const Song* song =
+		  !lua_isnoneornil(L, 1) ? Luna<Song>::check(L, 1) : nullptr;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		const float rate = !lua_isnoneornil(L, 3) ? FArg(3) : 1.0f;
+		return p->PushWheelSongSummaryToLua(
+		  L, song, stepsType, rate, ActiveProfileId());
+	}
+
+	static auto GetPackSummary(T* p, lua_State* L) -> int
+	{
+		const std::string packName =
+		  !lua_isnoneornil(L, 1) ? SArg(1) : std::string();
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		return p->PushPackSummaryToLua(
+		  L, packName, stepsType, ActiveProfileId());
+	}
+
+	static auto GetAllPackSummaries(T* p, lua_State* L) -> int
+	{
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 1) ? SArg(1) : std::string();
+		return p->PushAllPackSummariesToLua(L, stepsType, ActiveProfileId());
+	}
+
 	DEFINE_METHOD(GetTempReplayScore, tempscoreforonlinereplayviewing);
 	LunaScoreManager()
 	{
@@ -2021,6 +2845,12 @@ class LunaScoreManager : public Luna<ScoreManager>
 		ADD_METHOD(GetNumScoresThisSession);
 		ADD_METHOD(GetPlayerRatingOverTime);
 		ADD_METHOD(EvaluateScoreRuleset);
+		ADD_METHOD(GetDailyActivity);
+		ADD_METHOD(GetRecentPBs);
+		ADD_METHOD(GetJumpBackInSongs);
+		ADD_METHOD(GetWheelSongSummary);
+		ADD_METHOD(GetPackSummary);
+		ADD_METHOD(GetAllPackSummaries);
 	}
 };
 
