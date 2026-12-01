@@ -247,11 +247,8 @@ class Profile
 
 	// if anymore of these are added they should be enum'd to reduce copy pasta
 	// -mina and also should be sets
-	void AddToFavorites(const std::string& ck) { FavoritedCharts.emplace(ck); }
-	void AddToPermaMirror(const std::string& ck)
-	{
-		PermaMirrorCharts.emplace(ck);
-	}
+	void AddToFavorites(const std::string& ck);
+	void AddToPermaMirror(const std::string& ck);
 	void RemoveFromFavorites(const std::string& ck);
 	void RemoveFromPermaMirror(const std::string& ck);
 	std::set<std::string> FavoritedCharts;
@@ -288,7 +285,10 @@ class Profile
 	// Screenshot Data
 	std::vector<Screenshot> m_vScreenshots;
 	void AddScreenshot(const Screenshot& screenshot);
-	int GetNextScreenshotIndex() const { return static_cast<int>(m_vScreenshots.size()); }
+	int GetNextScreenshotIndex() const
+	{
+		return static_cast<int>(m_vScreenshots.size());
+	}
 
 	// Init'ing
 	void InitAll()
