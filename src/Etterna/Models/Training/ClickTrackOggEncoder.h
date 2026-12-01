@@ -33,10 +33,10 @@ constexpr float kMaxQuality = 1.0F;
  * Returns an empty vector, and throws nothing, when sampleRate is not positive
  * or is refused by the encoder, when quality is NaN or outside
  * [kMinQuality, kMaxQuality], or when the encoder or an allocation fails. */
-std::vector<std::uint8_t>
-EncodeOggVorbis(const std::vector<std::int16_t>& samples,
+auto
+encodeOggVorbis(const std::vector<std::int16_t>& samples,
 				int sampleRate,
-				float quality = kDefaultQuality);
+				float quality = kDefaultQuality) -> std::vector<std::uint8_t>;
 
 } // namespace ClickTrackOggEncoder
 
