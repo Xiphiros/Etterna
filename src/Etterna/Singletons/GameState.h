@@ -208,6 +208,9 @@ class GameState
 
 	static auto GetEtternaVersion() -> std::string { return "0.75.1"; }
 
+	auto SwitchKeyMode(StepsType st) -> bool;
+	[[nodiscard]] auto GetKeyMode() const -> StepsType;
+
 	[[nodiscard]] auto GetActiveRulesetSpec() const
 	  -> RulesetEngine::RulesetSpec;
 	void SetActiveRulesetSpec(const RulesetEngine::RulesetSpec& spec);
