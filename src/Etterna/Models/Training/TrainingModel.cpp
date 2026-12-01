@@ -181,10 +181,10 @@ hasFiniteMetrics(const ScoreAttempt& a) -> bool
 }
 
 // A finger spread gap fails a play only when one of the hand's two fingers is
-// also noisy: two steady fingers with different means are a stable play. When
-// neither finger has hits (synthetic input), the gap alone decides. A column
-// with no hits may carry a NaN deviation; the NaN-propagating maximum then
-// makes the comparison false, so such a play is not failed on the gap.
+// also noisy: two steady fingers whose deviations differ are a stable play.
+// When neither finger has hits (synthetic input), the gap alone decides. A
+// column with no hits may carry a NaN deviation; the NaN-propagating maximum
+// then makes the comparison false, so such a play is not failed on the gap.
 auto
 exceedsSpreadGapGate(const ScoreAttempt& a) -> bool
 {
