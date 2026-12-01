@@ -11,17 +11,17 @@ namespace Training {
 
 namespace {
 
-bool
-isFinite(double v)
+auto
+isFinite(double v) -> bool
 {
 	return std::isfinite(v);
 }
 
-// std::max and std::fmax drop a NaN operand. These return NaN when either
-// operand is NaN, so a non-finite measurement can never satisfy or hide a
-// threshold comparison.
-double
-maxPropagatingNan(double a, double b)
+// std::fmax drops a NaN operand; std::max keeps or drops it depending on the
+// argument order. These return NaN when either operand is NaN, so a non-finite
+// measurement can never satisfy or hide a threshold comparison.
+auto
+maxPropagatingNan(double a, double b) -> double
 {
 	if (std::isnan(a) || std::isnan(b)) {
 		return std::numeric_limits<double>::quiet_NaN();
@@ -29,8 +29,8 @@ maxPropagatingNan(double a, double b)
 	return a > b ? a : b;
 }
 
-double
-minPropagatingNan(double a, double b)
+auto
+minPropagatingNan(double a, double b) -> double
 {
 	if (std::isnan(a) || std::isnan(b)) {
 		return std::numeric_limits<double>::quiet_NaN();
@@ -42,8 +42,8 @@ minPropagatingNan(double a, double b)
 // date and grade text come from files that may carry padding of any kind, so
 // the set is the full Unicode White_Space property in UTF-8, spelled out
 // instead of asking the C library, whose answer depends on the locale.
-std::size_t
-leadingSpaceLength(std::string_view s)
+auto
+leadingSpaceLength(std::string_view s) -> std::size_t
 {
 	if (s.empty()) {
 		return 0;
@@ -77,8 +77,8 @@ leadingSpaceLength(std::string_view s)
 }
 
 // Byte length of the white-space character that ends s, or 0.
-std::size_t
-trailingSpaceLength(std::string_view s)
+auto
+trailingSpaceLength(std::string_view s) -> std::size_t
 {
 	for (std::size_t len = 1; len <= 3 && len <= s.size(); ++len) {
 		if (leadingSpaceLength(s.substr(s.size() - len)) == len) {
@@ -88,8 +88,8 @@ trailingSpaceLength(std::string_view s)
 	return 0;
 }
 
-std::string_view
-trimSpace(std::string_view s)
+auto
+trimSpace(std::string_view s) -> std::string_view
 {
 	while (const std::size_t n = leadingSpaceLength(s)) {
 		s.remove_prefix(n);
@@ -100,8 +100,8 @@ trimSpace(std::string_view s)
 	return s;
 }
 
-bool
-isFailedGrade(std::string_view grade)
+auto
+isFailedGrade(std::string_view grade) -> bool
 {
 	constexpr std::string_view failed = "failed";
 	const std::string_view g = trimSpace(grade);
@@ -122,8 +122,8 @@ isFailedGrade(std::string_view grade)
 
 // The calendar day of a "YYYY-MM-DD HH:MM:SS" text: its first ten bytes after
 // trimming. Shorter text is its own day.
-std::string
-extractDateDay(const std::string& dateTime)
+auto
+extractDateDay(const std::string& dateTime) -> std::string
 {
 	const std::string_view s = trimSpace(dateTime);
 	return std::string(s.substr(0, 10));
@@ -147,22 +147,21 @@ struct HandState
 {
 	HandProgress progress;
 	int consecutiveSoftFails = 0;
-	// The hand has earned its next step; it takes it as soon as the other hand
-	// allows. A hand that is ready has a cause.
-	bool readyToAdvance = false;
+	// Set while the hand has earned its next step and waits for the other hand
+	// to allow it; the value is what earned it.
 	std::optional<EpochCause> readyCause;
 };
 
-HandState
-newHandState(std::string_view hand)
+auto
+newHandState(std::string_view hand) -> HandState
 {
 	HandState state;
 	state.progress.hand = std::string(hand);
 	return state;
 }
 
-bool
-hasFiniteMetrics(const ScoreAttempt& a)
+auto
+hasFiniteMetrics(const ScoreAttempt& a) -> bool
 {
 	if (!isFinite(a.completion) || !isFinite(a.overallWife) ||
 		!isFinite(a.half1.wifePercent) || !isFinite(a.half2.wifePercent)) {
@@ -186,8 +185,8 @@ hasFiniteMetrics(const ScoreAttempt& a)
 // neither finger has hits (synthetic input), the gap alone decides. A column
 // with no hits may carry a NaN deviation; the NaN-propagating maximum then
 // makes the comparison false, so such a play is not failed on the gap.
-bool
-exceedsSpreadGapGate(const ScoreAttempt& a)
+auto
+exceedsSpreadGapGate(const ScoreAttempt& a) -> bool
 {
 	if (!a.hasReplay || a.fingerSpreadGapMs <= maxCleanSpreadGapMs) {
 		return false;
@@ -201,8 +200,8 @@ exceedsSpreadGapGate(const ScoreAttempt& a)
 	return true;
 }
 
-PassCheck
-checkCleanPass(const ScoreAttempt& a)
+auto
+checkCleanPass(const ScoreAttempt& a) -> PassCheck
 {
 	if (!hasFiniteMetrics(a)) {
 		return PassCheck::NonFiniteMetrics;
@@ -240,8 +239,8 @@ checkCleanPass(const ScoreAttempt& a)
 
 // Hard demotion looks only at accuracy and finger errors. Grade and validity
 // are not demotion triggers: they only withhold a pass.
-std::optional<EpochCause>
-checkHardDemote(const ScoreAttempt& a)
+auto
+checkHardDemote(const ScoreAttempt& a) -> std::optional<EpochCause>
 {
 	if (a.overallWife < demoteOverallWifeMin) {
 		return EpochCause::OverallWifeLow;
@@ -276,7 +275,6 @@ resetHandOnDemote(HandState& h,
 	h.progress.epochStartedAt = at;
 	h.progress.passDaysAtWorking.clear();
 	h.progress.cappedByOtherHand = false;
-	h.readyToAdvance = false;
 	h.readyCause.reset();
 	h.consecutiveSoftFails = 0;
 
@@ -319,17 +317,17 @@ applyDemote(HandState& cur,
 	}
 }
 
-bool
+auto
 tryAdvance(HandState& cur,
 		   const HandState& other,
 		   const std::string& at,
 		   const std::string& scoreKey,
 		   EpochCause cause,
 		   const std::string& causeHand,
-		   int causeBpm)
+		   int causeBpm) -> bool
 {
 	if (cur.progress.workingBpm >= maxBpm) {
-		cur.readyToAdvance = false;
+		cur.readyCause.reset();
 		cur.progress.cappedByOtherHand = false;
 		return false;
 	}
@@ -344,7 +342,6 @@ tryAdvance(HandState& cur,
 		cur.progress.peakVerifiedBpm = toBpm;
 	}
 	cur.progress.cappedByOtherHand = false;
-	cur.readyToAdvance = false;
 	cur.readyCause.reset();
 	cur.progress.passDaysAtWorking.clear();
 	cur.consecutiveSoftFails = 0;
@@ -371,7 +368,7 @@ unlockOtherHand(HandState& other,
 				const std::string& at,
 				const std::string& scoreKey)
 {
-	if (!other.readyToAdvance || !other.progress.cappedByOtherHand) {
+	if (!other.readyCause || !other.progress.cappedByOtherHand) {
 		return;
 	}
 	tryAdvance(other,
@@ -399,21 +396,21 @@ recordCleanPass(HandState& cur, HandState& other, ScoreAttempt& a)
 		a.verdict.kind = VerdictKind::CleanPassAtMaxBpm;
 		return;
 	}
-	if (!fastTrack && !twoDays && !cur.readyToAdvance) {
+	if (!fastTrack && !twoDays && !cur.readyCause) {
 		a.verdict.kind = VerdictKind::CleanPassProgress;
 		a.verdict.passDays = passDays;
 		a.verdict.workingBpm = cur.progress.workingBpm;
 		return;
 	}
 
-	// A hand that is already ready keeps the cause that made it ready.
+	// A pass that is neither a fast track nor the deciding pass day advances an
+	// already-ready hand with the cause that made it ready.
 	EpochCause cause = EpochCause::TwoPassDays;
 	if (fastTrack) {
 		cause = EpochCause::FastTrack;
 	} else if (!twoDays && cur.readyCause) {
 		cause = *cur.readyCause;
 	}
-	cur.readyToAdvance = true;
 	cur.readyCause = cause;
 
 	if (tryAdvance(
@@ -430,11 +427,11 @@ recordCleanPass(HandState& cur, HandState& other, ScoreAttempt& a)
 	a.verdict.otherHandBpm = other.progress.workingBpm;
 }
 
-ScoreAttempt
-applyAttempt(const ScoreAttempt& attempt, HandState& cur, HandState& other)
+// Applies one attempt to the hand it was played with and fills in the
+// attempt's own verdict fields.
+void
+applyAttempt(ScoreAttempt& a, HandState& cur, HandState& other)
 {
-	ScoreAttempt a = attempt;
-
 	// The latest values are display state and are kept for every attempt with a
 	// usable number, whether or not the attempt counts toward the ratchet.
 	if (isFinite(a.half1.wifePercent)) {
@@ -455,7 +452,7 @@ applyAttempt(const ScoreAttempt& attempt, HandState& cur, HandState& other)
 
 	if (!hasFiniteMetrics(a)) {
 		a.verdict.kind = VerdictKind::NonFiniteIgnored;
-		return a;
+		return;
 	}
 
 	// A play at another tempo says nothing about the working tempo; it leaves
@@ -464,12 +461,12 @@ applyAttempt(const ScoreAttempt& attempt, HandState& cur, HandState& other)
 		a.verdict.kind = VerdictKind::OffWorkingBpm;
 		a.verdict.passCheck = check;
 		a.verdict.workingBpm = cur.progress.workingBpm;
-		return a;
+		return;
 	}
 
 	if (a.completion < minCompletionRatio) {
 		a.verdict.kind = VerdictKind::IncompleteIgnored;
-		return a;
+		return;
 	}
 
 	if (const std::optional<EpochCause> cause = checkHardDemote(a)) {
@@ -477,7 +474,7 @@ applyAttempt(const ScoreAttempt& attempt, HandState& cur, HandState& other)
 		a.verdict.kind = VerdictKind::Demoted;
 		a.verdict.cause = *cause;
 		applyDemote(cur, other, a, *cause);
-		return a;
+		return;
 	}
 
 	const bool softFail = a.tensionFlagged || exceedsSpreadGapGate(a);
@@ -488,22 +485,21 @@ applyAttempt(const ScoreAttempt& attempt, HandState& cur, HandState& other)
 			a.verdict.kind = VerdictKind::Demoted;
 			a.verdict.cause = EpochCause::SoftFailStreak;
 			applyDemote(cur, other, a, EpochCause::SoftFailStreak);
-			return a;
+			return;
 		}
 		a.verdict.kind = VerdictKind::SoftFailWarning;
 		a.verdict.passCheck = check;
-		return a;
+		return;
 	}
 	cur.consecutiveSoftFails = 0;
 
 	if (!pass) {
 		a.verdict.kind = VerdictKind::NotPassed;
 		a.verdict.passCheck = check;
-		return a;
+		return;
 	}
 
 	recordCleanPass(cur, other, a);
-	return a;
 }
 
 void
@@ -526,10 +522,10 @@ finalizeHandProgress(HandState& cur)
 	p.nextGate = NextGateKind::PassDays;
 }
 
-GatingKind
+auto
 buildGatingKind(const HandProgress& left,
 				const HandProgress& right,
-				int unlocked)
+				int unlocked) -> GatingKind
 {
 	if (left.cappedByOtherHand) {
 		return GatingKind::LeftCapped;
@@ -549,20 +545,20 @@ buildGatingKind(const HandProgress& left,
 	return GatingKind::Balanced;
 }
 
-std::pair<PillarSummary, std::vector<ScoreAttempt>>
-evaluatePillar(std::string_view pillarId,
-			   const std::vector<ScoreAttempt>& attempts)
+// Replays one pillar's attempts, already in evaluation order, and returns its
+// summary together with the same attempts annotated in place.
+auto
+evaluatePillar(std::string_view pillarId, std::vector<ScoreAttempt> attempts)
+  -> std::pair<PillarSummary, std::vector<ScoreAttempt>>
 {
 	HandState left = newHandState(handLeft);
 	HandState right = newHandState(handRight);
-	std::vector<ScoreAttempt> annotated;
-	annotated.reserve(attempts.size());
 
-	for (const ScoreAttempt& a : attempts) {
+	for (ScoreAttempt& a : attempts) {
 		if (a.hand == handRight) {
-			annotated.push_back(applyAttempt(a, right, left));
+			applyAttempt(a, right, left);
 		} else {
-			annotated.push_back(applyAttempt(a, left, right));
+			applyAttempt(a, left, right);
 		}
 	}
 
@@ -584,14 +580,14 @@ evaluatePillar(std::string_view pillarId,
 	summary.peakRating = bpmToRating(static_cast<double>(peak));
 	summary.rankIndex = rankForRating(summary.workingRating).index;
 	summary.gating = buildGatingKind(left.progress, right.progress, unlocked);
-	summary.totalAttempts = static_cast<int>(annotated.size());
-	return { std::move(summary), std::move(annotated) };
+	summary.totalAttempts = static_cast<int>(attempts.size());
+	return { std::move(summary), std::move(attempts) };
 }
 
 } // namespace
 
-double
-bpmToRating(double bpm)
+auto
+bpmToRating(double bpm) -> double
 {
 	const RatingAnchor& first = ratingAnchors.front();
 	const RatingAnchor& last = ratingAnchors.back();
@@ -606,15 +602,19 @@ bpmToRating(double bpm)
 	}
 	const RatingAnchor& lo = ratingAnchors[segment];
 	const RatingAnchor& hi = ratingAnchors[segment + 1];
-	// One division for the slope, then one multiply and one add, in this
-	// order: the rounding of the result depends on it.
 	const double slope =
 	  (hi.rating - lo.rating) / static_cast<double>(hi.bpm - lo.bpm);
-	return lo.rating + (clamped - static_cast<double>(lo.bpm)) * slope;
+	// The product passes through a volatile so it is rounded before the add.
+	// A compiler that fuses a multiply and an add (gcc and clang on targets
+	// with FMA, such as arm64) rounds once and can change the last bit, and
+	// rank boundaries compare that bit.
+	const volatile double rise =
+	  (clamped - static_cast<double>(lo.bpm)) * slope;
+	return lo.rating + rise;
 }
 
-RankPosition
-rankForRating(double rating)
+auto
+rankForRating(double rating) -> RankPosition
 {
 	int index = 0;
 	for (std::size_t i = 0; i < rankTiers.size(); ++i) {
@@ -634,18 +634,16 @@ rankForRating(double rating)
 	const RankTier& next = rankTiers[static_cast<std::size_t>(index) + 1];
 	pos.nextIndex = index + 1;
 	pos.nextRating = next.minRating;
+	// The ranks ascend strictly (static_assert in the header), so the span is
+	// positive.
 	const double span = next.minRating - cur.minRating;
-	if (span <= 0.0) {
-		pos.progress = 1.0;
-		return pos;
-	}
 	const double pct = (rating - cur.minRating) / span;
 	pos.progress = maxPropagatingNan(0.0, minPropagatingNan(1.0, pct));
 	return pos;
 }
 
-RatingSummary
-computeRatingSummary(const std::vector<PillarSummary>& pillars)
+auto
+computeRatingSummary(const std::vector<PillarSummary>& pillars) -> RatingSummary
 {
 	RatingSummary out;
 	if (pillars.empty()) {
@@ -662,6 +660,8 @@ computeRatingSummary(const std::vector<PillarSummary>& pillars)
 		return out;
 	}
 
+	// Only divisions and additions feed the means: no product is added to
+	// anything, so a fused multiply-add cannot change a result here.
 	double invWork = 0.0;
 	double invPeak = 0.0;
 	for (const PillarSummary& p : pillars) {
@@ -701,26 +701,26 @@ sortAttemptsChronologically(std::vector<ScoreAttempt>& attempts)
 					 });
 }
 
-EvaluationResult
-evaluateAll(const std::vector<ScoreAttempt>& attempts)
+auto
+evaluateAll(std::vector<ScoreAttempt> attempts) -> EvaluationResult
 {
 	std::map<std::string, std::vector<ScoreAttempt>> byPillar;
 	for (std::string_view id : pillarIds) {
 		byPillar[std::string(id)];
 	}
-	for (const ScoreAttempt& a : attempts) {
+	for (ScoreAttempt& a : attempts) {
 		const auto it = byPillar.find(a.pillarId);
 		if (it != byPillar.end()) {
-			it->second.push_back(a);
+			it->second.push_back(std::move(a));
 		}
 	}
 
 	EvaluationResult result;
 	result.pillars.reserve(pillarIds.size());
 	for (std::string_view id : pillarIds) {
-		std::vector<ScoreAttempt>& list = byPillar[std::string(id)];
+		std::vector<ScoreAttempt> list = std::move(byPillar[std::string(id)]);
 		sortAttemptsChronologically(list);
-		auto [summary, annotated] = evaluatePillar(id, list);
+		auto [summary, annotated] = evaluatePillar(id, std::move(list));
 		result.pillars.push_back(std::move(summary));
 		result.attemptsByPillar[std::string(id)] = std::move(annotated);
 	}
