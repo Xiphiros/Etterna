@@ -31,6 +31,7 @@
 #include "Etterna/Singletons/DownloadManager.h"
 #include "Etterna/Singletons/NetworkSyncManager.h"
 #include "Etterna/Singletons/FilterManager.h"
+#include "Etterna/Singletons/TrainingManager.h"
 #include "Etterna/Models/Misc/GamePreferences.h"
 #include "Etterna/Models/Misc/PlayerOptions.h"
 #include "Etterna/Models/NoteData/NoteData.h"
@@ -201,6 +202,9 @@ ScreenSelectMusic::BeginScreen()
 {
 	g_ScreenStartedLoadingAt.Touch();
 	m_timerIdleComment.GetDeltaTime();
+
+	// Before the wheel reads the current song and steps.
+	TRAININGMAN->RestoreAfterPlay();
 
 	SONGMAN->MakeSongGroupsFromPlaylists();
 	SONGMAN->SetFavoritedStatus(
@@ -1458,6 +1462,57 @@ ScreenSelectMusic::SelectCurrent(PlayerNumber pn, GameplayMode mode)
 			   mode == GameplayMode_Spectate;
 	}
 	return false;
+}
+
+bool
+ScreenSelectMusic::StartPrivateChart(Song* pSong, Steps* pSteps)
+{
+	if (pSong == nullptr || pSteps == nullptr || pSteps->m_pSong != pSong) {
+		return false;
+	}
+	if (m_SelectionState != SelectionState_SelectingSong || IsTransitioning()) {
+		return false;
+	}
+	// Only a normal, human, score-saving play may start: anything else would
+	// save no score under the chart's key.
+	if (GAMESTATE->GetGameplayMode() != GameplayMode_Normal ||
+		GAMESTATE->IsPlaylistCourse() ||
+		GamePreferences::m_AutoPlay != PC_HUMAN ||
+		GAMESTATE->m_pPlayerState->m_PlayerController != PC_HUMAN ||
+		!GAMESTATE->m_SongOptions.GetPreferred().m_bSaveScore ||
+		!GAMESTATE->m_SongOptions.GetCurrent().m_bSaveScore) {
+		return false;
+	}
+	// The wheel lists only charts the current game can play; here the style
+	// is checked directly, before anything changes.
+	if (GAMEMAN->GetFirstCompatibleStyle(GAMESTATE->m_pCurGame,
+										 GAMESTATE->GetNumSidesJoined(),
+										 pSteps->m_StepsType) == nullptr) {
+		return false;
+	}
+
+	// The wheel does not hold the song, so gameplay is told what to play
+	// directly. m_pPreferredSong stays what it was: it is the song the wheel
+	// returns to.
+	GAMESTATE->m_pCurSong.Set(pSong);
+	GAMESTATE->m_pCurSteps.Set(pSteps);
+	GAMESTATE->m_SongOptions.GetPreferred().m_fMusicRate = 1.F;
+	GAMESTATE->m_SongOptions.GetSong().m_fMusicRate = 1.F;
+	GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate = 1.F;
+	GAMESTATE->m_SongOptions.GetStage().m_fMusicRate = 1.F;
+	MESSAGEMAN->Broadcast("RateChanged");
+	GAMESTATE->SetCompatibleStylesForPlayers();
+
+	// A queued SM_SongChanged would run AfterMusicChange, which replaces the
+	// current song with the wheel's.
+	m_MusicWheel.Lock();
+	ClearMessageQueue(SM_SongChanged);
+	m_SelectionState = SelectionState_Finalized;
+	m_bStepsChosen = true;
+
+	SetNextScreenName("ScreenStageInformation");
+	StartTransitioningScreen(SM_BeginFadingOut);
+	return true;
 }
 
 bool
