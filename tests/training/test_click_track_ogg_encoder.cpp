@@ -41,8 +41,8 @@ namespace {
 int g_checks = 0;
 int g_failures = 0;
 
-void
-Check(bool ok, const std::string& what)
+auto
+check(bool ok, const std::string& what) -> void
 {
 	++g_checks;
 	if (!ok) {
@@ -52,8 +52,8 @@ Check(bool ok, const std::string& what)
 }
 
 template<typename A, typename B>
-void
-CheckEq(const A& got, const B& want, const std::string& what)
+auto
+checkEq(const A& got, const B& want, const std::string& what) -> void
 {
 	++g_checks;
 	if (!(got == want)) {
@@ -76,8 +76,9 @@ struct MemoryFile
 	std::size_t pos;
 };
 
-std::size_t
-MemRead(void* dst, std::size_t size, std::size_t count, void* source)
+auto
+memRead(void* dst, std::size_t size, std::size_t count, void* source)
+  -> std::size_t
 {
 	auto* file = static_cast<MemoryFile*>(source);
 	const std::size_t want = size * count;
@@ -89,8 +90,8 @@ MemRead(void* dst, std::size_t size, std::size_t count, void* source)
 	return size == 0 ? 0 : n / size;
 }
 
-int
-MemSeek(void* source, ogg_int64_t offset, int whence)
+auto
+memSeek(void* source, ogg_int64_t offset, int whence) -> int
 {
 	auto* file = static_cast<MemoryFile*>(source);
 	ogg_int64_t base = 0;
@@ -105,8 +106,8 @@ MemSeek(void* source, ogg_int64_t offset, int whence)
 	return 0;
 }
 
-long
-MemTell(void* source)
+auto
+memTell(void* source) -> long
 {
 	return static_cast<long>(static_cast<MemoryFile*>(source)->pos);
 }
@@ -121,12 +122,12 @@ struct Decoded
 	Samples samples;
 };
 
-Decoded
-Decode(const Bytes& bytes)
+auto
+decode(const Bytes& bytes) -> Decoded
 {
 	Decoded result;
 	MemoryFile file{ bytes.data(), bytes.size(), 0 };
-	ov_callbacks callbacks{ MemRead, MemSeek, nullptr, MemTell };
+	ov_callbacks callbacks{ memRead, memSeek, nullptr, memTell };
 	OggVorbis_File vf;
 	if (ov_open_callbacks(&file, &vf, nullptr, 0, callbacks) != 0)
 		return result;
@@ -167,8 +168,8 @@ Decode(const Bytes& bytes)
 
 // A chart of the shapes the drills use: jacks, a trill and a chord, repeated.
 // Each bar has 16 rows; silent bars are inserted between groups of four.
-std::vector<std::string>
-BuildRows(int bars)
+auto
+buildRows(int bars) -> std::vector<std::string>
 {
 	static const char* const kBars[] = {
 		"1000"
@@ -219,25 +220,26 @@ BuildRows(int bars)
 	return rows;
 }
 
-ClickTrackSynth::Input
-MakeInput(int bars, double bpm, ClickTrackSynth::Mode mode)
+auto
+makeInput(int bars, double bpm, ClickTrackSynth::Mode mode)
+  -> ClickTrackSynth::Input
 {
 	ClickTrackSynth::Input input;
 	input.bpm = bpm;
-	input.rows = BuildRows(bars);
+	input.rows = buildRows(bars);
 	input.mode = mode;
 	return input;
 }
 
-Bytes
-Encode(const Samples& samples, float quality)
+auto
+encode(const Samples& samples, float quality) -> Bytes
 {
-	return ClickTrackOggEncoder::EncodeOggVorbis(
+	return ClickTrackOggEncoder::encodeOggVorbis(
 	  samples, ClickTrackSynth::kSampleRate, quality);
 }
 
-std::size_t
-PeakIndex(const Samples& s, std::size_t begin, std::size_t end)
+auto
+peakIndex(const Samples& s, std::size_t begin, std::size_t end) -> std::size_t
 {
 	end = std::min(end, s.size());
 	std::size_t best = begin;
@@ -258,8 +260,8 @@ struct Similarity
 	double relativeRms = 0.0;
 };
 
-Similarity
-Compare(const Samples& a, const Samples& b)
+auto
+compare(const Samples& a, const Samples& b) -> Similarity
 {
 	double ab = 0.0;
 	double aa = 0.0;
@@ -286,25 +288,25 @@ Compare(const Samples& a, const Samples& b)
 // quality the measured correlation is about 0.997 and the relative rms error
 // about 0.075; the bounds leave roughly a factor of two of margin, and a
 // dropped or misplaced block would break both by far more.
-void
-CheckRoundTrip(const std::string& label,
+auto
+checkRoundTrip(const std::string& label,
 			   const Samples& samples,
 			   const Bytes& bytes,
 			   double minCorrelation,
-			   double maxRelativeRms)
+			   double maxRelativeRms) -> void
 {
-	const Decoded d = Decode(bytes);
-	Check(d.ok, label + ": decodes without error");
-	CheckEq(d.channels, 1, label + ": mono");
-	CheckEq(d.rate, ClickTrackSynth::kSampleRate, label + ": sample rate");
-	CheckEq(d.links, 1, label + ": one logical stream");
-	CheckEq(d.total,
+	const Decoded d = decode(bytes);
+	check(d.ok, label + ": decodes without error");
+	checkEq(d.channels, 1, label + ": mono");
+	checkEq(d.rate, ClickTrackSynth::kSampleRate, label + ": sample rate");
+	checkEq(d.links, 1, label + ": one logical stream");
+	checkEq(d.total,
 			static_cast<long long>(samples.size()),
 			label + ": ov_pcm_total equals input length");
-	CheckEq(d.samples.size(),
+	checkEq(d.samples.size(),
 			samples.size(),
 			label + ": decoded sample count equals input length");
-	const Similarity sim = Compare(samples, d.samples);
+	const Similarity sim = compare(samples, d.samples);
 	std::printf("[INFO] %s: %zu samples, %zu bytes, correlation %.5f, "
 				"relative rms error %.4f\n",
 				label.c_str(),
@@ -312,20 +314,20 @@ CheckRoundTrip(const std::string& label,
 				bytes.size(),
 				sim.correlation,
 				sim.relativeRms);
-	Check(sim.correlation >= minCorrelation,
+	check(sim.correlation >= minCorrelation,
 		  label + ": correlation with the input");
-	Check(sim.relativeRms <= maxRelativeRms,
+	check(sim.relativeRms <= maxRelativeRms,
 		  label + ": relative rms error against the input");
 }
 
 // The first sample of a click is its loudest, so the decoded peak of an
 // isolated click must stay near the original one. A few samples of drift is
 // the cost of lossy coding of a sharp onset.
-void
-CheckPeakPlacement(const std::string& label,
+auto
+checkPeakPlacement(const std::string& label,
 				   const ClickTrackSynth::Input& input,
 				   const Samples& original,
-				   const Samples& decoded)
+				   const Samples& decoded) -> void
 {
 	const double samplesPerRow =
 	  60.0 / input.bpm / input.rowsPerBeat * ClickTrackSynth::kSampleRate;
@@ -338,31 +340,31 @@ CheckPeakPlacement(const std::string& label,
 		const auto start = static_cast<std::size_t>(row * samplesPerRow);
 		const std::size_t begin = start > 40 ? start - 40 : 0;
 		const std::size_t end = start + 1000;
-		const std::size_t want = PeakIndex(original, begin, end);
-		const std::size_t got = PeakIndex(decoded, begin, end);
+		const std::size_t want = peakIndex(original, begin, end);
+		const std::size_t got = peakIndex(decoded, begin, end);
 		const long long drift =
 		  static_cast<long long>(got) - static_cast<long long>(want);
 		++checked;
-		Check(std::llabs(drift) <= 3,
+		check(std::llabs(drift) <= 3,
 			  label + ": click peak of row " + std::to_string(row) +
 				" moved by " + std::to_string(drift) + " samples");
 	}
-	Check(checked > 0, label + ": peak check had clicks to look at");
+	check(checked > 0, label + ": peak check had clicks to look at");
 }
 
-void
-TestShortTrack()
+auto
+testShortTrack() -> void
 {
-	const auto input = MakeInput(4, 120.0, ClickTrackSynth::Mode::Pattern);
-	const Samples samples = ClickTrackSynth::Synthesize(input);
-	Check(!samples.empty(), "short: synth produced samples");
-	const Bytes bytes = Encode(samples, ClickTrackOggEncoder::kDefaultQuality);
-	Check(bytes.size() > 4, "short: encoder returned bytes");
-	Check(bytes.size() >= 4 && std::memcmp(bytes.data(), "OggS", 4) == 0,
+	const auto input = makeInput(4, 120.0, ClickTrackSynth::Mode::Pattern);
+	const Samples samples = ClickTrackSynth::synthesize(input);
+	check(!samples.empty(), "short: synth produced samples");
+	const Bytes bytes = encode(samples, ClickTrackOggEncoder::kDefaultQuality);
+	check(bytes.size() > 4, "short: encoder returned bytes");
+	check(bytes.size() >= 4 && std::memcmp(bytes.data(), "OggS", 4) == 0,
 		  "short: file starts with OggS");
-	CheckRoundTrip("short", samples, bytes, 0.99, 0.15);
-	const Decoded d = Decode(bytes);
-	CheckPeakPlacement("short", input, samples, d.samples);
+	checkRoundTrip("short", samples, bytes, 0.99, 0.15);
+	const Decoded d = decode(bytes);
+	checkPeakPlacement("short", input, samples, d.samples);
 	std::printf(
 	  "[INFO] short: %.1f s, %zu bytes, %.1f kbit/s\n",
 	  static_cast<double>(samples.size()) / ClickTrackSynth::kSampleRate,
@@ -371,26 +373,26 @@ TestShortTrack()
 		(static_cast<double>(samples.size()) / ClickTrackSynth::kSampleRate));
 }
 
-void
-TestLongTrack()
+auto
+testLongTrack() -> void
 {
 	// 40 bars of 4 beats at 120 bpm is 80 s, plus the two-beat tail.
-	const auto input = MakeInput(40, 120.0, ClickTrackSynth::Mode::Pattern);
-	const Samples samples = ClickTrackSynth::Synthesize(input);
+	const auto input = makeInput(40, 120.0, ClickTrackSynth::Mode::Pattern);
+	const Samples samples = ClickTrackSynth::synthesize(input);
 	const double seconds =
 	  static_cast<double>(samples.size()) / ClickTrackSynth::kSampleRate;
-	Check(seconds >= 80.0 && seconds < 82.0, "long: about 80 seconds");
+	check(seconds >= 80.0 && seconds < 82.0, "long: about 80 seconds");
 
 	const auto t0 = std::chrono::steady_clock::now();
-	const Bytes bytes = Encode(samples, ClickTrackOggEncoder::kDefaultQuality);
+	const Bytes bytes = encode(samples, ClickTrackOggEncoder::kDefaultQuality);
 	const auto t1 = std::chrono::steady_clock::now();
 	const double encodeMs =
 	  std::chrono::duration<double, std::milli>(t1 - t0).count();
 
-	Check(bytes.size() > 4, "long: encoder returned bytes");
-	CheckRoundTrip("long", samples, bytes, 0.99, 0.15);
-	const Decoded d = Decode(bytes);
-	CheckPeakPlacement("long", input, samples, d.samples);
+	check(bytes.size() > 4, "long: encoder returned bytes");
+	checkRoundTrip("long", samples, bytes, 0.99, 0.15);
+	const Decoded d = decode(bytes);
+	checkPeakPlacement("long", input, samples, d.samples);
 
 	const double bytesPerSecond = static_cast<double>(bytes.size()) / seconds;
 	std::printf("[INFO] long: %.1f s, %zu bytes, %.0f bytes/s, %.1f kbit/s, "
@@ -402,37 +404,37 @@ TestLongTrack()
 				encodeMs);
 	// Same size class as a 50 kbit/s nominal Vorbis track: under 6.25 kB/s,
 	// and far below the 44.1 kB/s of the WAV form.
-	Check(bytes.size() < static_cast<std::size_t>(6250.0 * seconds),
+	check(bytes.size() < static_cast<std::size_t>(6250.0 * seconds),
 		  "long: under 50 kbit/s on average");
-	Check(bytes.size() > 4096, "long: more than a few headers");
-	Check(bytes.size() * 4 < samples.size() * 2,
+	check(bytes.size() > 4096, "long: more than a few headers");
+	check(bytes.size() * 4 < samples.size() * 2,
 		  "long: at least four times smaller than the 16-bit samples");
 
 	// The metronome mode puts a click on every row: a denser signal that
 	// must still decode to the exact length.
-	const auto dense = MakeInput(6, 140.0, ClickTrackSynth::Mode::Metronome);
-	const Samples denseSamples = ClickTrackSynth::Synthesize(dense);
-	CheckRoundTrip("metronome",
+	const auto dense = makeInput(6, 140.0, ClickTrackSynth::Mode::Metronome);
+	const Samples denseSamples = ClickTrackSynth::synthesize(dense);
+	checkRoundTrip("metronome",
 				   denseSamples,
-				   Encode(denseSamples, ClickTrackOggEncoder::kDefaultQuality),
+				   encode(denseSamples, ClickTrackOggEncoder::kDefaultQuality),
 				   0.99,
 				   0.15);
 }
 
-void
-TestDeterminism()
+auto
+testDeterminism() -> void
 {
-	const auto a = MakeInput(8, 150.0, ClickTrackSynth::Mode::Pattern);
-	const auto b = MakeInput(8, 151.0, ClickTrackSynth::Mode::Pattern);
-	const Samples sa = ClickTrackSynth::Synthesize(a);
-	const Samples sb = ClickTrackSynth::Synthesize(b);
-	const Bytes first = Encode(sa, ClickTrackOggEncoder::kDefaultQuality);
-	const Bytes second = Encode(sa, ClickTrackOggEncoder::kDefaultQuality);
-	const Bytes other = Encode(sb, ClickTrackOggEncoder::kDefaultQuality);
-	Check(!first.empty(), "determinism: first encode produced bytes");
-	Check(first == second, "determinism: same input gives identical bytes");
-	Check(first != other, "determinism: different inputs give different bytes");
-	Check(Encode(sa, 0.4F) != first,
+	const auto a = makeInput(8, 150.0, ClickTrackSynth::Mode::Pattern);
+	const auto b = makeInput(8, 151.0, ClickTrackSynth::Mode::Pattern);
+	const Samples sa = ClickTrackSynth::synthesize(a);
+	const Samples sb = ClickTrackSynth::synthesize(b);
+	const Bytes first = encode(sa, ClickTrackOggEncoder::kDefaultQuality);
+	const Bytes second = encode(sa, ClickTrackOggEncoder::kDefaultQuality);
+	const Bytes other = encode(sb, ClickTrackOggEncoder::kDefaultQuality);
+	check(!first.empty(), "determinism: first encode produced bytes");
+	check(first == second, "determinism: same input gives identical bytes");
+	check(first != other, "determinism: different inputs give different bytes");
+	check(encode(sa, 0.4F) != first,
 		  "determinism: a different quality gives different bytes");
 
 	// The serial number sits at bytes 14..17 of the first page.
@@ -440,14 +442,14 @@ TestDeterminism()
 		std::uint32_t serial = 0;
 		for (int i = 3; i >= 0; --i)
 			serial = (serial << 8) | first[14 + i];
-		CheckEq(serial,
+		checkEq(serial,
 				static_cast<std::uint32_t>(ClickTrackOggEncoder::kStreamSerial),
 				"determinism: fixed stream serial number");
 	}
 }
 
-void
-TestLengthsAroundChunks()
+auto
+testLengthsAroundChunks() -> void
 {
 	// The encoder feeds 4096 frames at a time; lengths on both sides of the
 	// chunk edge, and tiny ones, must all keep their exact length.
@@ -459,80 +461,80 @@ TestLengthsAroundChunks()
 			samples[i] = static_cast<std::int16_t>(
 			  12000.0 * std::sin(static_cast<double>(i) * 0.05));
 		const Bytes bytes =
-		  Encode(samples, ClickTrackOggEncoder::kDefaultQuality);
-		const Decoded d = Decode(bytes);
+		  encode(samples, ClickTrackOggEncoder::kDefaultQuality);
+		const Decoded d = decode(bytes);
 		const std::string label = "length " + std::to_string(length);
-		Check(d.ok && !bytes.empty(), label + ": decodes");
-		CheckEq(d.samples.size(), length, label + ": exact decoded length");
-		CheckEq(
+		check(d.ok && !bytes.empty(), label + ": decodes");
+		checkEq(d.samples.size(), length, label + ": exact decoded length");
+		checkEq(
 		  d.total, static_cast<long long>(length), label + ": ov_pcm_total");
 	}
 }
 
-void
-TestEmptyInput()
+auto
+testEmptyInput() -> void
 {
-	const Bytes bytes = Encode({}, ClickTrackOggEncoder::kDefaultQuality);
-	Check(!bytes.empty(), "empty: a valid file, not an empty vector");
-	Check(bytes.size() >= 4 && std::memcmp(bytes.data(), "OggS", 4) == 0,
+	const Bytes bytes = encode({}, ClickTrackOggEncoder::kDefaultQuality);
+	check(!bytes.empty(), "empty: a valid file, not an empty vector");
+	check(bytes.size() >= 4 && std::memcmp(bytes.data(), "OggS", 4) == 0,
 		  "empty: file starts with OggS");
-	const Decoded d = Decode(bytes);
-	Check(d.ok, "empty: decodes without error");
-	CheckEq(d.channels, 1, "empty: mono");
-	CheckEq(d.rate, ClickTrackSynth::kSampleRate, "empty: sample rate");
-	CheckEq(d.total, 0, "empty: zero samples in the stream");
-	CheckEq(d.samples.size(), std::size_t(0), "empty: zero samples decoded");
+	const Decoded d = decode(bytes);
+	check(d.ok, "empty: decodes without error");
+	checkEq(d.channels, 1, "empty: mono");
+	checkEq(d.rate, ClickTrackSynth::kSampleRate, "empty: sample rate");
+	checkEq(d.total, 0, "empty: zero samples in the stream");
+	checkEq(d.samples.size(), std::size_t(0), "empty: zero samples decoded");
 }
 
-void
-TestSilence()
+auto
+testSilence() -> void
 {
 	const Samples silence(30000, 0);
-	const Bytes bytes = Encode(silence, ClickTrackOggEncoder::kDefaultQuality);
-	const Decoded d = Decode(bytes);
-	CheckEq(d.samples.size(), silence.size(), "silence: exact decoded length");
+	const Bytes bytes = encode(silence, ClickTrackOggEncoder::kDefaultQuality);
+	const Decoded d = decode(bytes);
+	checkEq(d.samples.size(), silence.size(), "silence: exact decoded length");
 	bool allZero = true;
 	for (const std::int16_t v : d.samples)
 		allZero = allZero && std::abs(v) <= 1;
-	Check(allZero, "silence: decodes to silence");
+	check(allZero, "silence: decodes to silence");
 }
 
-void
-TestErrors()
+auto
+testErrors() -> void
 {
 	const Samples samples(1000, 1000);
 	const float good = ClickTrackOggEncoder::kDefaultQuality;
 	const auto encodeAt = [&](int rate, float quality) {
-		return ClickTrackOggEncoder::EncodeOggVorbis(samples, rate, quality);
+		return ClickTrackOggEncoder::encodeOggVorbis(samples, rate, quality);
 	};
-	Check(encodeAt(0, good).empty(), "error: sample rate 0");
-	Check(encodeAt(-1, good).empty(), "error: negative sample rate");
-	Check(encodeAt(std::numeric_limits<int>::min(), good).empty(),
+	check(encodeAt(0, good).empty(), "error: sample rate 0");
+	check(encodeAt(-1, good).empty(), "error: negative sample rate");
+	check(encodeAt(std::numeric_limits<int>::min(), good).empty(),
 		  "error: most negative sample rate");
-	Check(encodeAt(22050, 5.0F).empty(), "error: quality 5");
-	Check(encodeAt(22050, -3.0F).empty(), "error: quality -3");
-	Check(encodeAt(22050, 1.0001F).empty(), "error: quality just above 1");
-	Check(encodeAt(22050, std::numeric_limits<float>::quiet_NaN()).empty(),
+	check(encodeAt(22050, 5.0F).empty(), "error: quality 5");
+	check(encodeAt(22050, -3.0F).empty(), "error: quality -3");
+	check(encodeAt(22050, 1.0001F).empty(), "error: quality just above 1");
+	check(encodeAt(22050, std::numeric_limits<float>::quiet_NaN()).empty(),
 		  "error: quality NaN");
-	Check(encodeAt(22050, std::numeric_limits<float>::infinity()).empty(),
+	check(encodeAt(22050, std::numeric_limits<float>::infinity()).empty(),
 		  "error: quality infinity");
-	Check(encodeAt(std::numeric_limits<int>::max(), good).empty(),
+	check(encodeAt(std::numeric_limits<int>::max(), good).empty(),
 		  "error: absurdly high sample rate");
-	Check(!encodeAt(22050, ClickTrackOggEncoder::kMinQuality).empty(),
+	check(!encodeAt(22050, ClickTrackOggEncoder::kMinQuality).empty(),
 		  "error: lowest quality is accepted");
-	Check(!encodeAt(22050, ClickTrackOggEncoder::kMaxQuality).empty(),
+	check(!encodeAt(22050, ClickTrackOggEncoder::kMaxQuality).empty(),
 		  "error: highest quality is accepted");
 	// A failed call must not poison the next one.
-	Check(!encodeAt(22050, good).empty(), "error: encoder works after errors");
+	check(!encodeAt(22050, good).empty(), "error: encoder works after errors");
 }
 
-void
-TestConcurrentUse()
+auto
+testConcurrentUse() -> void
 {
-	const auto input = MakeInput(12, 130.0, ClickTrackSynth::Mode::Pattern);
-	const Samples samples = ClickTrackSynth::Synthesize(input);
+	const auto input = makeInput(12, 130.0, ClickTrackSynth::Mode::Pattern);
+	const Samples samples = ClickTrackSynth::synthesize(input);
 	const Bytes reference =
-	  Encode(samples, ClickTrackOggEncoder::kDefaultQuality);
+	  encode(samples, ClickTrackOggEncoder::kDefaultQuality);
 	constexpr int kThreads = 4;
 	std::vector<Bytes> results(kThreads);
 	std::vector<std::thread> threads;
@@ -540,12 +542,12 @@ TestConcurrentUse()
 		threads.emplace_back([&, t] {
 			for (int i = 0; i < 3; ++i)
 				results[t] =
-				  Encode(samples, ClickTrackOggEncoder::kDefaultQuality);
+				  encode(samples, ClickTrackOggEncoder::kDefaultQuality);
 		});
 	for (auto& thread : threads)
 		thread.join();
 	for (int t = 0; t < kThreads; ++t)
-		Check(results[t] == reference,
+		check(results[t] == reference,
 			  "concurrent: thread " + std::to_string(t) +
 				" matches the single-thread bytes");
 }
@@ -555,14 +557,14 @@ TestConcurrentUse()
 int
 main()
 {
-	TestShortTrack();
-	TestLongTrack();
-	TestDeterminism();
-	TestLengthsAroundChunks();
-	TestEmptyInput();
-	TestSilence();
-	TestErrors();
-	TestConcurrentUse();
+	testShortTrack();
+	testLongTrack();
+	testDeterminism();
+	testLengthsAroundChunks();
+	testEmptyInput();
+	testSilence();
+	testErrors();
+	testConcurrentUse();
 
 	std::printf(
 	  "click track ogg encoder: %d checks, %d failed\n", g_checks, g_failures);
