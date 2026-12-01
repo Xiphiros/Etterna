@@ -21,6 +21,7 @@ list(APPEND SMDATA_GLOBAL_SINGLETON_SRC
 	"SongManager.cpp"
 	"StatsManager.cpp"
 	"ThemeManager.cpp"
+	"TrainingManager.cpp"
 	"DownloadManager.cpp"
 	"ReplayManager.cpp")
 
@@ -47,6 +48,7 @@ list(APPEND SMDATA_GLOBAL_SINGLETON_HPP
 	"SongManager.h"
 	"StatsManager.h"
 	"ThemeManager.h"
+	"TrainingManager.h"
 	"DownloadManager.h"
 	"ReplayManager.h")
 
