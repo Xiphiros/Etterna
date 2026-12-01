@@ -243,24 +243,21 @@ class LunaFilterManager : public Luna<FilterManager>
 		lua_pushboolean(L, p->filteringCommonPacks);
 		return 1;
 	}
-	static int SetFilterStepsType(T* p, lua_State* L)
+	static auto ParseStepsTypeArg(lua_State* L, int idx) -> StepsType
 	{
-		if (lua_isnoneornil(L, 1)) {
-			p->FilterStepsType = StepsType_Invalid;
-			return 0;
+		if (lua_isnoneornil(L, idx)) {
+			return StepsType_Invalid;
 		}
-		if (lua_type(L, 1) == LUA_TNUMBER) {
-			const int raw = IArg(1);
-			p->FilterStepsType = (raw >= 0 && raw < NUM_StepsType)
-								   ? static_cast<StepsType>(raw)
-								   : StepsType_Invalid;
-			return 0;
+		if (lua_type(L, idx) == LUA_TNUMBER) {
+			const int raw = IArg(idx);
+			return (raw >= 0 && raw < NUM_StepsType)
+					 ? static_cast<StepsType>(raw)
+					 : StepsType_Invalid;
 		}
-		if (lua_type(L, 1) == LUA_TSTRING) {
-			std::string s = SArg(1);
+		if (lua_type(L, idx) == LUA_TSTRING) {
+			std::string s = SArg(idx);
 			if (s.empty() || s == "StepsType_Invalid") {
-				p->FilterStepsType = StepsType_Invalid;
-				return 0;
+				return StepsType_Invalid;
 			}
 			const std::string prefix = "StepsType_";
 			if (s.rfind(prefix, 0) == 0) {
@@ -274,12 +271,14 @@ class LunaFilterManager : public Luna<FilterManager>
 					  std::tolower(static_cast<unsigned char>(ch)));
 				}
 			}
-			p->FilterStepsType = GAMEMAN != nullptr
-								   ? GAMEMAN->StringToStepsType(s)
-								   : StepsType_Invalid;
-			return 0;
+			return GAMEMAN != nullptr ? GAMEMAN->StringToStepsType(s)
+									  : StepsType_Invalid;
 		}
-		p->FilterStepsType = StepsType_Invalid;
+		return StepsType_Invalid;
+	}
+	static int SetFilterStepsType(T* p, lua_State* L)
+	{
+		p->FilterStepsType = ParseStepsTypeArg(L, 1);
 		return 0;
 	}
 	static int GetFilterStepsType(T* p, lua_State* L)
@@ -288,6 +287,20 @@ class LunaFilterManager : public Luna<FilterManager>
 			lua_pushnil(L);
 		} else {
 			LuaHelpers::Push(L, p->FilterStepsType);
+		}
+		return 1;
+	}
+	static int SetKeyModeFilter(T* p, lua_State* L)
+	{
+		p->KeyModeFilter = ParseStepsTypeArg(L, 1);
+		return 0;
+	}
+	static int GetKeyModeFilter(T* p, lua_State* L)
+	{
+		if (p->KeyModeFilter == StepsType_Invalid) {
+			lua_pushnil(L);
+		} else {
+			LuaHelpers::Push(L, p->KeyModeFilter);
 		}
 		return 1;
 	}
@@ -317,6 +330,8 @@ class LunaFilterManager : public Luna<FilterManager>
 		ADD_METHOD(ToggleCommonPackFilter);
 		ADD_METHOD(SetFilterStepsType);
 		ADD_METHOD(GetFilterStepsType);
+		ADD_METHOD(SetKeyModeFilter);
+		ADD_METHOD(GetKeyModeFilter);
 	}
 };
 
