@@ -1,5 +1,8 @@
 #include "Etterna/Globals/global.h"
 #include "FilterManager.h"
+#include "GameManager.h"
+
+#include <cctype>
 
 FilterManager* FILTERMAN = nullptr;
 
@@ -66,11 +69,11 @@ FilterManager::ResetAllFilters()
 	HighestDifficultyOnly = false;
 	MinFilterRate = 1.F;
 	MaxFilterRate = 1.F;
+	FilterStepsType = StepsType_Invalid;
 }
 
-// tmp filter stuff - mina
 bool
-FilterManager::AnyActiveFilter()
+FilterManager::AnyActiveNumericFilter() const
 {
 	for (const auto& val : FilterLowerBounds) {
 		if (val > 0)
@@ -81,6 +84,13 @@ FilterManager::AnyActiveFilter()
 			return true;
 	}
 	return false;
+}
+
+// tmp filter stuff - mina
+bool
+FilterManager::AnyActiveFilter() const
+{
+	return FilterStepsType != StepsType_Invalid || AnyActiveNumericFilter();
 }
 
 // coords garb
@@ -233,6 +243,54 @@ class LunaFilterManager : public Luna<FilterManager>
 		lua_pushboolean(L, p->filteringCommonPacks);
 		return 1;
 	}
+	static int SetFilterStepsType(T* p, lua_State* L)
+	{
+		if (lua_isnoneornil(L, 1)) {
+			p->FilterStepsType = StepsType_Invalid;
+			return 0;
+		}
+		if (lua_type(L, 1) == LUA_TNUMBER) {
+			const int raw = IArg(1);
+			p->FilterStepsType = (raw >= 0 && raw < NUM_StepsType)
+								   ? static_cast<StepsType>(raw)
+								   : StepsType_Invalid;
+			return 0;
+		}
+		if (lua_type(L, 1) == LUA_TSTRING) {
+			std::string s = SArg(1);
+			if (s.empty() || s == "StepsType_Invalid") {
+				p->FilterStepsType = StepsType_Invalid;
+				return 0;
+			}
+			const std::string prefix = "StepsType_";
+			if (s.rfind(prefix, 0) == 0) {
+				s.erase(0, prefix.size());
+			}
+			for (char& ch : s) {
+				if (ch == '_') {
+					ch = '-';
+				} else {
+					ch = static_cast<char>(
+					  std::tolower(static_cast<unsigned char>(ch)));
+				}
+			}
+			p->FilterStepsType = GAMEMAN != nullptr
+								   ? GAMEMAN->StringToStepsType(s)
+								   : StepsType_Invalid;
+			return 0;
+		}
+		p->FilterStepsType = StepsType_Invalid;
+		return 0;
+	}
+	static int GetFilterStepsType(T* p, lua_State* L)
+	{
+		if (p->FilterStepsType == StepsType_Invalid) {
+			lua_pushnil(L);
+		} else {
+			LuaHelpers::Push(L, p->FilterStepsType);
+		}
+		return 1;
+	}
 
 	LunaFilterManager()
 	{
@@ -257,6 +315,8 @@ class LunaFilterManager : public Luna<FilterManager>
 		ADD_METHOD(grabposy);
 		ADD_METHOD(GetFilteringCommonPacks);
 		ADD_METHOD(ToggleCommonPackFilter);
+		ADD_METHOD(SetFilterStepsType);
+		ADD_METHOD(GetFilterStepsType);
 	}
 };
 
