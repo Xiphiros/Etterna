@@ -27,7 +27,9 @@ namespace Training {
  * Rate attribute of a group is. The play's own rate is the score's music rate
  * when it is above 0, else the group's. The grade is the text CreateEttNode
  * writes, the grade of the wife score ("Failed" for a failed play). judgedTaps
- * is the sum of the W1 to W5 and Miss counts.
+ * is the sum of the W1 to W5 and Miss counts. A non-finite WifeScore or
+ * JudgeScale gives 0, as the profile loader reads its text. A non-finite music
+ * rate is ignored and the group's rate is used.
  *
  * The save writes no Rate for a single score, so after a restart the score's
  * own rate is its group's. A rate that is not a whole number of thousandths can
@@ -83,9 +85,9 @@ class TrainingProgress
 	/** Discards what is measured and published, binds the profile id and a copy
 	 * of the catalog, and queues every saved score of the profile on a catalog
 	 * chart. Returns false, after logging an ERR_TRAINING_* code, when the
-	 * score manager is not there or the profile id is empty; nothing is bound
-	 * then. The result stays unavailable until StepRebuild empties the queue.
-	 */
+	 * score manager is not there or the profile id is empty; the object is then
+	 * left exactly as it was before the call. The result stays unavailable
+	 * until StepRebuild empties the queue. */
 	auto StartRebuild(const std::string& profileId,
 					  const Benchmark::CatalogIndex& catalog) -> bool;
 
@@ -97,11 +99,18 @@ class TrainingProgress
 	auto StepRebuild(double budgetSeconds) -> bool;
 
 	/** Measures one newly finalized score of the bound profile on a benchmark
-	 * chart. While a rebuild runs the score joins its queue; otherwise it is
-	 * measured now from the score itself and the result is refreshed. A score
-	 * key already queued or measured counts once. Returns true when the score
-	 * was accepted, false when no profile is bound (logged) or the score is not
-	 * on a catalog chart or has no key. */
+	 * chart, now and from the score itself. While a rebuild runs the
+	 * measurement is kept for the rebuild's publication, and a queued entry for
+	 * the same score is dropped; otherwise the result is refreshed at once. A
+	 * score key already measured counts once. Returns true when the score was
+	 * accepted, false when no profile is bound (logged), or the score has no
+	 * key or a non-finite rate, or is not on a catalog chart.
+	 *
+	 * The score must be the object the score manager stores, not a temporary
+	 * copy: a copy shares the replay pointer without holding a count on it.
+	 * Replay data already in memory is measured as it is, so a caller that
+	 * wants the measurement of the saved file calls this after the replay file
+	 * is written and before anything rewrites the events in memory. */
 	auto AddFinalizedScore(HighScore& score) -> bool;
 
 	/** Forgets everything, including the bound profile, for when the profile is
