@@ -64,8 +64,7 @@ Song::Song()
 {
 	FOREACH_BackgroundLayer(i) m_BackgroundChanges[i] =
 	  std::make_shared<VBackgroundChange>();
-	m_ForegroundChanges =
-	  std::make_shared<VBackgroundChange>();
+	m_ForegroundChanges = std::make_shared<VBackgroundChange>();
 
 	m_LoadedFromProfile = ProfileSlot_Invalid;
 	m_fVersion = STEPFILE_VERSION_NUMBER;
@@ -362,9 +361,8 @@ Song::LoadFromSongDir(std::string sDir, Calc* calc)
 		const auto bHasMusic = !vs.empty();
 		if (!bHasMusic) {
 			Locator::getLogger()->info(
-			  "Song {} has no usable files detected. Ignoring this song directory.",
-			  sDir);
-			return false;
+			  "Song {} has no usable files detected. Ignoring this song
+		directory.", sDir); return false;
 		}
 		// Make sure we have a future filename figured out.
 		std::vector<std::string> folders;
@@ -385,7 +383,8 @@ Song::LoadFromSongDir(std::string sDir, Calc* calc)
 	FinalizeLoading();
 
 	if (!m_bHasMusic) {
-		Locator::getLogger()->warn("Song {} has metadata but no music; ignored.", sDir);
+		Locator::getLogger()->warn(
+		  "Song {} has metadata but no music; ignored.", sDir);
 		return false; // don't load this song
 	}
 	return true; // do load this song
@@ -1408,7 +1407,8 @@ Song::GetCacheFile(const std::string& sType)
 
 	// Get all image files and put them into a vector.
 	std::vector<std::string> song_dir_listing;
-	FILEMAN->GetDirListing(m_sSongDir + "*", song_dir_listing, ONLY_FILE, false);
+	FILEMAN->GetDirListing(
+	  m_sSongDir + "*", song_dir_listing, ONLY_FILE, false);
 	std::vector<std::string> image_list;
 	auto fill_exts = ActorUtil::GetTypeExtensionList(FT_Bitmap);
 	for (const auto& Image : song_dir_listing) {
@@ -1583,7 +1583,8 @@ std::vector<BackgroundChange>&
 Song::GetForegroundChanges()
 {
 	if (m_ForegroundChanges.use_count() != 1)
-		m_ForegroundChanges = std::make_shared<VBackgroundChange>(*m_ForegroundChanges);
+		m_ForegroundChanges =
+		  std::make_shared<VBackgroundChange>(*m_ForegroundChanges);
 	return *m_ForegroundChanges;
 }
 
@@ -1788,6 +1789,16 @@ Song::MatchesFilter(const float rate,
 bool
 Song::ChartMatchesFilter(Steps* chart, float rate) const
 {
+	if (chart == nullptr) {
+		return false;
+	}
+	if (FILTERMAN->FilterStepsType != StepsType_Invalid &&
+		chart->m_StepsType != FILTERMAN->FilterStepsType) {
+		return false;
+	}
+	if (!FILTERMAN->AnyActiveNumericFilter()) {
+		return true;
+	}
 	auto matches_skills = FILTERMAN->ExclusiveFilter;
 	bool foundActiveSkillset = false;
 	/* The default behaviour of an exclusive filter is to accept
@@ -2090,7 +2101,8 @@ Song::PlaySampleMusicExtended()
 bool
 Song::HasLua() const
 {
-	FOREACH_BackgroundLayer(l) {
+	FOREACH_BackgroundLayer(l)
+	{
 		for (auto& x : GetBackgroundChanges(l)) {
 			if (x.m_def.m_sFile1.ends_with(".lua") ||
 				x.m_def.m_sFile2.ends_with(".lua") ||
