@@ -7,6 +7,7 @@
 #include "Etterna/Models/Training/ClickTrackSynth.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -245,11 +246,11 @@ TestGoldens()
 		input.rows = GoldenRows(g);
 		input.mode = gold.mode;
 
-		CheckEq(ClickTrackSynth::SampleCount(input),
+		CheckEq(ClickTrackSynth::sampleCount(input),
 				gold.sampleCount,
 				name + ": predicted sample count");
 		const std::vector<std::int16_t> samples =
-		  ClickTrackSynth::Synthesize(input);
+		  ClickTrackSynth::synthesize(input);
 		CheckEq(samples.size(), gold.sampleCount, name + ": sample count");
 
 		std::size_t nonZero = 0;
@@ -260,24 +261,14 @@ TestGoldens()
 		CheckEq(SamplesHash(samples), gold.samplesHash, name + ": checksum");
 
 		int probesOff = 0;
-		int probesFar = 0;
 		for (const Probe& p : gold.probes) {
-			if (p.index >= samples.size()) {
-				++probesFar;
-				continue;
-			}
-			const int diff =
-			  std::abs(static_cast<int>(samples[p.index]) - p.value);
-			if (diff != 0)
+			if (p.index >= samples.size() || samples[p.index] != p.value)
 				++probesOff;
-			if (diff > 1)
-				++probesFar;
 		}
 		CheckEq(probesOff, 0, name + ": probes differing from the golden");
-		CheckEq(probesFar, 0, name + ": probes off by more than one step");
 
 		const std::vector<std::uint8_t> wav =
-		  ClickTrackSynth::EncodeWav(samples);
+		  ClickTrackSynth::encodeWav(samples);
 		CheckEq(wav.size(), gold.wavBytes, name + ": wav size");
 		CheckEq(Fnv1a64(wav.data(), wav.size()),
 				gold.wavHash,
@@ -315,7 +306,7 @@ void
 TestWavHeader()
 {
 	const std::vector<std::int16_t> samples = { 0, 1, -2, 32767, -32768, 258 };
-	const std::vector<std::uint8_t> wav = ClickTrackSynth::EncodeWav(samples);
+	const std::vector<std::uint8_t> wav = ClickTrackSynth::encodeWav(samples);
 	CheckEq(wav.size(), std::size_t(44 + 12), "wav: total size");
 	if (wav.size() != 56)
 		return;
@@ -342,7 +333,7 @@ TestWavHeader()
 			same = false;
 	Check(same, "wav: sample bytes are little-endian");
 
-	const std::vector<std::uint8_t> none = ClickTrackSynth::EncodeWav({});
+	const std::vector<std::uint8_t> none = ClickTrackSynth::encodeWav({});
 	CheckEq(none.size(), std::size_t(44), "wav: header only for no samples");
 	if (none.size() == 44) {
 		CheckEq(ReadU32(none, 4), 36u, "wav: RIFF size for no samples");
@@ -357,27 +348,27 @@ TestDuration()
 	input.bpm = 120.0;
 	input.rows.assign(2 * kRowsPerBar, "0000");
 	// 2 bars of 4 beats and a 2-beat tail, at 0.5 s per beat.
-	Check(std::fabs(ClickTrackSynth::DurationSeconds(input) - 5.0) < 1e-12,
+	Check(std::fabs(ClickTrackSynth::durationSeconds(input) - 5.0) < 1e-12,
 		  "duration: two bars and the tail at 120 BPM");
-	CheckEq(ClickTrackSynth::SampleCount(input),
+	CheckEq(ClickTrackSynth::sampleCount(input),
 			std::size_t(110250),
 			"duration: sample count at 120 BPM");
 
 	// A partly filled last bar still takes a whole bar.
 	input.rows.push_back("1000");
-	Check(std::fabs(ClickTrackSynth::DurationSeconds(input) - 7.0) < 1e-12,
+	Check(std::fabs(ClickTrackSynth::durationSeconds(input) - 7.0) < 1e-12,
 		  "duration: a partial bar counts as a whole bar");
 
 	input.rows.assign(kRowsPerBar, "0000");
 	input.tailBeats = 0;
-	Check(std::fabs(ClickTrackSynth::DurationSeconds(input) - 2.0) < 1e-12,
+	Check(std::fabs(ClickTrackSynth::durationSeconds(input) - 2.0) < 1e-12,
 		  "duration: no tail");
 
 	// The duration of a golden chart agrees with the sample count of the track.
 	ClickTrackSynth::Input trill;
 	trill.bpm = 65.0;
 	trill.rows = GoldenRows(0);
-	const double seconds = ClickTrackSynth::DurationSeconds(trill);
+	const double seconds = ClickTrackSynth::durationSeconds(trill);
 	Check(std::fabs(seconds - 66 * 4 * 60.0 / 65.0 - 2 * 60.0 / 65.0) < 1e-9,
 		  "duration: 66 bars at 65 BPM");
 	CheckEq(static_cast<std::size_t>(std::ceil(seconds * 22050)),
@@ -394,32 +385,50 @@ TestInvalidAndEmpty()
 	const double badTempos[] = { 0.0, -120.0, std::nan(""), HUGE_VAL, 1e-9 };
 	for (const double bpm : badTempos) {
 		input.bpm = bpm;
-		Check(!ClickTrackSynth::IsValid(input), "invalid: tempo");
+		Check(!ClickTrackSynth::isValid(input), "invalid: tempo");
 		CheckEq(
-		  ClickTrackSynth::DurationSeconds(input), 0, "invalid: duration");
-		CheckEq(ClickTrackSynth::SampleCount(input),
+		  ClickTrackSynth::durationSeconds(input), 0, "invalid: duration");
+		CheckEq(ClickTrackSynth::sampleCount(input),
 				std::size_t(0),
 				"invalid: sample count");
-		Check(ClickTrackSynth::Synthesize(input).empty(), "invalid: samples");
+		Check(ClickTrackSynth::synthesize(input).empty(), "invalid: samples");
 	}
 
 	input.bpm = 120.0;
-	Check(ClickTrackSynth::IsValid(input), "valid: a plain input");
+	Check(ClickTrackSynth::isValid(input), "valid: a plain input");
 	input.rowsPerBeat = 0;
-	Check(!ClickTrackSynth::IsValid(input), "invalid: zero rows per beat");
+	Check(!ClickTrackSynth::isValid(input), "invalid: zero rows per beat");
 	input.rowsPerBeat = 4;
 	input.rowsPerBar = 10;
-	Check(!ClickTrackSynth::IsValid(input), "invalid: bar not a beat multiple");
+	Check(!ClickTrackSynth::isValid(input), "invalid: bar not a beat multiple");
 	input.rowsPerBar = 16;
 	input.tailBeats = -1;
-	Check(!ClickTrackSynth::IsValid(input), "invalid: negative tail");
+	Check(!ClickTrackSynth::isValid(input), "invalid: negative tail");
+
+	// A huge tempo keeps the track a few samples long while the metronome
+	// would still visit every row of the grid.
+	ClickTrackSynth::Input fine;
+	fine.bpm = 1e15;
+	fine.rowsPerBeat = fine.rowsPerBar = fine.tailBeats = 1 << 30;
+	Check(!ClickTrackSynth::isValid(fine), "invalid: billions of grid rows");
+	ClickTrackSynth::Input longTail;
+	longTail.bpm = 1e15;
+	longTail.tailBeats = INT_MAX;
+	Check(!ClickTrackSynth::isValid(longTail),
+		  "invalid: billions of tail rows");
+	ClickTrackSynth::Input widest;
+	widest.bpm = 1e15;
+	widest.rowsPerBeat = widest.rowsPerBar = INT_MAX;
+	widest.tailBeats = INT_MAX;
+	widest.rows.assign(3, "1000");
+	Check(!ClickTrackSynth::isValid(widest), "invalid: widest grid");
 
 	// An empty chart is only the tail.
 	ClickTrackSynth::Input empty;
 	empty.bpm = 120.0;
-	Check(std::fabs(ClickTrackSynth::DurationSeconds(empty) - 1.0) < 1e-12,
+	Check(std::fabs(ClickTrackSynth::durationSeconds(empty) - 1.0) < 1e-12,
 		  "empty chart: the tail alone");
-	const std::vector<std::int16_t> silent = ClickTrackSynth::Synthesize(empty);
+	const std::vector<std::int16_t> silent = ClickTrackSynth::synthesize(empty);
 	CheckEq(silent.size(), std::size_t(22050), "empty chart: sample count");
 	Check(std::all_of(silent.begin(),
 					  silent.end(),
@@ -429,7 +438,7 @@ TestInvalidAndEmpty()
 	// The metronome keeps ticking through the tail: row 0 is a bar click and
 	// row 4 (0.5 s) a beat click.
 	empty.mode = ClickTrackSynth::Mode::Metronome;
-	const std::vector<std::int16_t> ticks = ClickTrackSynth::Synthesize(empty);
+	const std::vector<std::int16_t> ticks = ClickTrackSynth::synthesize(empty);
 	CheckEq(ticks.size(), std::size_t(22050), "empty chart: metronome count");
 	if (ticks.size() == 22050) {
 		CheckEq(ticks[0], 28800, "empty chart: bar click on row 0");
@@ -468,7 +477,7 @@ TestPlacement()
 	input.rows[6] = "0100"; // a jack
 	input.rows[8] = "0001"; // a note on a beat row (the pulse lands there too)
 
-	const std::vector<std::int16_t> s = ClickTrackSynth::Synthesize(input);
+	const std::vector<std::int16_t> s = ClickTrackSynth::synthesize(input);
 
 	const std::size_t row1 = 2756;	// round(2756.25)
 	const std::size_t row2 = 5513;	// round(5512.5), half away from zero
@@ -477,6 +486,9 @@ TestPlacement()
 	const std::size_t row6 = 16538; // round(16537.5)
 	const std::size_t row8 = 22050;
 
+	CheckEq(s.size(), std::size_t(66150), "placement: sample count");
+	if (s.size() != 66150)
+		return;
 	CheckEq(s[0], 8960, "placement: bar pulse on row 0");
 	CheckEq(s[row1 - 1], 0, "placement: silence before a click");
 	CheckEq(s[row1], 21760, "placement: chord gets the bright click");
@@ -498,7 +510,10 @@ TestPlacement()
 	holds.rows[5] = "02";
 	holds.rows[6] = "0200";
 	holds.rows[7] = "0x00";
-	const std::vector<std::int16_t> h = ClickTrackSynth::Synthesize(holds);
+	const std::vector<std::int16_t> h = ClickTrackSynth::synthesize(holds);
+	CheckEq(h.size(), std::size_t(66150), "placement: hold sample count");
+	if (h.size() != 66150)
+		return;
 	CheckEq(h[row5], 18560, "placement: a hold head is a note");
 	CheckEq(h[row6], 21760, "placement: a hold head repeating a column");
 	CheckEq(h[19294], 0, "placement: an unknown character is empty");
@@ -516,7 +531,7 @@ TestClipping()
 	dense.rowsPerBar = 1;
 	dense.mode = ClickTrackSynth::Mode::Metronome;
 	dense.rows.assign(64, "0000");
-	const std::vector<std::int16_t> s = ClickTrackSynth::Synthesize(dense);
+	const std::vector<std::int16_t> s = ClickTrackSynth::synthesize(dense);
 	int lowest = 0;
 	int highest = 0;
 	for (const std::int16_t v : s) {
@@ -534,12 +549,99 @@ TestDeterminism()
 	ClickTrackSynth::Input input;
 	input.bpm = 175.0;
 	input.rows = BuildChart({ { "[12]2[12]1", 4 }, { "212.", 4 } }, 1);
-	const std::vector<std::int16_t> a = ClickTrackSynth::Synthesize(input);
-	const std::vector<std::int16_t> b = ClickTrackSynth::Synthesize(input);
+	const std::vector<std::int16_t> a = ClickTrackSynth::synthesize(input);
+	const std::vector<std::int16_t> b = ClickTrackSynth::synthesize(input);
 	Check(a == b, "determinism: two runs give the same samples");
 	CheckEq(a.size(),
-			ClickTrackSynth::SampleCount(input),
+			ClickTrackSynth::sampleCount(input),
 			"determinism: sample count matches the prediction");
+
+	// A reused buffer gives the same samples, keeps its capacity, and is
+	// cleared by an invalid input.
+	std::vector<std::int16_t> reused;
+	ClickTrackSynth::synthesize(input, reused);
+	Check(reused == a, "buffer: same samples as the returning overload");
+	const std::size_t capacity = reused.capacity();
+	input.bpm = 90.0;
+	ClickTrackSynth::synthesize(input, reused);
+	Check(reused == ClickTrackSynth::synthesize(input),
+		  "buffer: a second chart replaces the first");
+	input.bpm = 175.0;
+	ClickTrackSynth::synthesize(input, reused);
+	Check(reused == a, "buffer: back to the first chart");
+	Check(reused.capacity() >= capacity, "buffer: capacity is kept");
+	input.bpm = 0.0;
+	ClickTrackSynth::synthesize(input, reused);
+	Check(reused.empty(), "buffer: invalid input clears the buffer");
+}
+
+void
+TestMetronomeGrid()
+{
+	// Rows 2 per beat at 120 BPM: a row is 0.25 s, 5512.5 samples. Row 1 is
+	// half way through the beat, an eighth.
+	ClickTrackSynth::Input two;
+	two.bpm = 120.0;
+	two.rowsPerBeat = 2;
+	two.rowsPerBar = 8;
+	two.tailBeats = 0;
+	two.mode = ClickTrackSynth::Mode::Metronome;
+	two.rows.assign(8, "0000");
+	const std::vector<std::int16_t> a = ClickTrackSynth::synthesize(two);
+	CheckEq(a.size(), std::size_t(44100), "grid 2: sample count");
+	if (a.size() != 44100)
+		return;
+	CheckEq(a[0], 28800, "grid 2: bar click");
+	CheckEq(a[5513], 12800, "grid 2: half-beat row is an eighth");
+	CheckEq(a[11025], 22400, "grid 2: beat click");
+
+	// Rows 3 per beat: no row is half way through a beat, so the two rows
+	// between beats are sixteenths. A row is 3675 samples.
+	ClickTrackSynth::Input three;
+	three.bpm = 120.0;
+	three.rowsPerBeat = 3;
+	three.rowsPerBar = 6;
+	three.tailBeats = 0;
+	three.mode = ClickTrackSynth::Mode::Metronome;
+	three.rows.assign(6, "0000");
+	const std::vector<std::int16_t> b = ClickTrackSynth::synthesize(three);
+	CheckEq(b.size(), std::size_t(22050), "grid 3: sample count");
+	if (b.size() != 22050)
+		return;
+	CheckEq(b[3675], 7680, "grid 3: first row after a beat is a sixteenth");
+	CheckEq(b[7350], 7680, "grid 3: second row after a beat is a sixteenth");
+	CheckEq(b[11025], 22400, "grid 3: beat click");
+
+	// Rows 8 per beat: only row 4 of each beat is an eighth. A row is
+	// 1378.125 samples.
+	ClickTrackSynth::Input eight;
+	eight.bpm = 120.0;
+	eight.rowsPerBeat = 8;
+	eight.rowsPerBar = 16;
+	eight.tailBeats = 0;
+	eight.mode = ClickTrackSynth::Mode::Metronome;
+	eight.rows.assign(16, "0000");
+	const std::vector<std::int16_t> c = ClickTrackSynth::synthesize(eight);
+	CheckEq(c.size(), std::size_t(22050), "grid 8: sample count");
+	if (c.size() != 22050)
+		return;
+	CheckEq(c[1378], 7680, "grid 8: row 1 is a sixteenth");
+	CheckEq(c[5513], 12800, "grid 8: row 4 is an eighth");
+	CheckEq(c[6891], 7680, "grid 8: row 5 is a sixteenth");
+
+	// The tail rows tick too: with no chart rows, a one-beat tail still has
+	// four grid rows.
+	ClickTrackSynth::Input tail;
+	tail.bpm = 120.0;
+	tail.tailBeats = 1;
+	tail.mode = ClickTrackSynth::Mode::Metronome;
+	const std::vector<std::int16_t> d = ClickTrackSynth::synthesize(tail);
+	CheckEq(d.size(), std::size_t(11025), "grid tail: sample count");
+	if (d.size() != 11025)
+		return;
+	CheckEq(d[0], 28800, "grid tail: bar click");
+	CheckEq(d[5513], 12800, "grid tail: the middle row is an eighth");
+	CheckEq(d[8269], 7680, "grid tail: the last row ticks");
 }
 
 } // namespace
@@ -554,6 +656,7 @@ main()
 	TestPlacement();
 	TestClipping();
 	TestDeterminism();
+	TestMetronomeGrid();
 
 	std::printf(
 	  "click track synth: %d checks, %d failed\n", g_checks, g_failures);
