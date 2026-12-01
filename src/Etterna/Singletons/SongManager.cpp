@@ -592,9 +592,6 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 					if (SongManager::IsPrivateSongDir(dir)) {
 						// A folder left by an older catalog holds charts the
 						// current catalog does not know; it is not registered.
-						// The check runs under this lock, which also keeps
-						// the first use of the benchmark key set on one
-						// thread.
 						if (!AllChartsAreBenchmark(pNewSong) ||
 							!SONGMAN->AddPrivateSong(pNewSong)) {
 							delete pNewSong;
@@ -1336,6 +1333,10 @@ SongManager::RefreshPrivateSong(Song* song,
 	}
 	for (auto* step : song->GetAllSteps()) {
 		const auto& ck = step->GetChartKey();
+		// Same rule as the cache pass: only benchmark charts stay private.
+		if (!Benchmark::IsBenchmarkChart(ck)) {
+			continue;
+		}
 		if (m_PrivateStepsByKey.count(ck) == 0u) {
 			m_PrivateStepsByKey.emplace(ck, step);
 			m_PrivateSongsByKey.emplace(ck, song);
