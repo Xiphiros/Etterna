@@ -612,8 +612,9 @@ Steps::InterpolateMultiKeyRatings(float rate) const -> MultiKeyCalc::RateRatings
 auto
 Steps::GetMSD(float rate, Skillset ss) const -> float
 {
-	// The skillset and rate come from callers such as Lua scripts and index
-	// the per-rate tables directly, so anything outside them answers 0.
+	// The skillset and rate can come from Lua scripts. A skillset outside the
+	// enumeration or a rate that is not finite answers 0; a finite rate outside
+	// 0.7..2.0 extrapolates from the end rows below.
 	if (static_cast<int>(ss) < 0 || static_cast<int>(ss) >= NUM_Skillset ||
 		!std::isfinite(rate)) {
 		return 0.0f;
@@ -670,7 +671,8 @@ auto
 Steps::SortSkillsetsAtRate(float rate, bool includeoverall)
   -> std::vector<std::pair<Skillset, float>>
 {
-	// for safety; NaN passes CLAMP unchanged and would index the table
+	// NaN passes CLAMP unchanged and has no row to read, so a rate that is not
+	// finite reads the 1.0 row.
 	if (!std::isfinite(rate)) {
 		rate = 1.F;
 	}
@@ -1720,8 +1722,20 @@ class LunaSteps : public Luna<Steps>
 
 	static auto GetSSRs(T* p, lua_State* L) -> int
 	{
-		const auto rate = std::clamp(FArg(1), MIN_MUSIC_RATE, MAX_MUSIC_RATE);
-		const auto goal = FArg(2);
+		// NaN passes std::clamp and the calculator's upper goal cap unchanged,
+		// so a rate or goal that is not finite takes a defined value. The goal
+		// default is the one the standard per-rate ratings use and lies below
+		// the cap.
+		constexpr auto kDefaultGoal = 0.93F;
+		auto rate = FArg(1);
+		if (!std::isfinite(rate)) {
+			rate = 1.F;
+		}
+		rate = std::clamp(rate, MIN_MUSIC_RATE, MAX_MUSIC_RATE);
+		auto goal = FArg(2);
+		if (!std::isfinite(goal)) {
+			goal = kDefaultGoal;
+		}
 		if (p->IsMultiKeyRatedStepsType()) {
 			if (!p->HasMultiKeyCache()) {
 				p->ComputeMultiKeyCache();
@@ -1947,7 +1961,13 @@ class LunaSteps : public Luna<Steps>
 	}
 	static auto GetCDGraphVectors(T* p, lua_State* L) -> int
 	{
-		const auto rate = std::clamp(FArg(1), MIN_MUSIC_RATE, MAX_MUSIC_RATE);
+		// The rate divides event times before an integer conversion that sizes
+		// a vector, so NaN must not reach it; the clamp keeps it above zero.
+		auto rate = FArg(1);
+		if (!std::isfinite(rate)) {
+			rate = 1.F;
+		}
+		rate = std::clamp(rate, MIN_MUSIC_RATE, MAX_MUSIC_RATE);
 		auto nd = p->GetNoteData();
 		if (nd.IsEmpty()) {
 			return 0;
