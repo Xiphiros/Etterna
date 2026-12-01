@@ -34,9 +34,10 @@ writeNoteRows(const std::vector<std::string>& rows) -> std::string;
 /** The complete .sm text of one constant-tempo chart: header tags and one
  * #NOTES block of type dance-single.
  *
- * A ';' or a line break inside a text would end its tag early, so each such
- * character is written as a space; the #NOTES fields additionally lose ':'.
- * The output is the same on every platform and locale. */
+ * Each text gets a '\' before every '\', ':', ';' and '#', so it reads back
+ * unchanged; a line break cannot be escaped and is written as a space. A chart
+ * without a layout is written with no rows. The output is the same on every
+ * platform and locale. */
 auto
 writeChartFile(const std::string& title,
 			   int bpm,
