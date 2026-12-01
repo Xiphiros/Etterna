@@ -289,7 +289,8 @@ ETTProtocol::FindJsonChart(NetworkSyncManager* n, rapidjson::Value& ch)
 
 	if (!n->chartkey.empty()) {
 		auto song = SONGMAN->GetSongByChartkey(n->chartkey);
-		if (song == nullptr)
+		// A private song is not on the wheel, so a server cannot pick it.
+		if (song == nullptr || SONGMAN->IsPrivateSong(song))
 			return;
 		if ((n->m_sArtist.empty() ||
 			 n->m_sArtist == song->GetTranslitArtist()) &&
