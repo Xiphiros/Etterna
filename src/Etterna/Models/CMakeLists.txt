@@ -215,13 +215,19 @@ list(APPEND TRAINING_SRC
 	"Training/BenchmarkChartWriter.cpp"
 	"Training/BenchmarkKeySet.cpp"
 	"Training/ClickTrackOggEncoder.cpp"
-	"Training/ClickTrackSynth.cpp")
+	"Training/ClickTrackSynth.cpp"
+	"Training/TrainingAttemptEvaluator.cpp"
+	"Training/TrainingModel.cpp")
 list(APPEND TRAINING_HPP
 	"Training/BenchmarkCatalog.h"
 	"Training/BenchmarkChartWriter.h"
 	"Training/BenchmarkKeySet.h"
 	"Training/ClickTrackOggEncoder.h"
-	"Training/ClickTrackSynth.h")
+	"Training/ClickTrackSynth.h"
+	"Training/PrivateChartRoot.h"
+	"Training/TrainingAttemptEvaluator.h"
+	"Training/TrainingModel.h"
+	"Training/TrainingTypes.h")
 
 list(APPEND ALL_DATA_SRC
   ${FONT_SRC}
