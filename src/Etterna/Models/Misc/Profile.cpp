@@ -274,6 +274,9 @@ Profile::LoadCustomFunction(const std::string& sDir)
 void
 Profile::HandleStatsPrefixChange(std::string dir)
 {
+	if (PROFILEMAN != nullptr) {
+		PROFILEMAN->CloseProfileStore(dir);
+	}
 	// Temp variables to preserve stuff across the reload.
 	// Some stuff intentionally left out because the original reason for the
 	// stats prefix was to allow scores from different game types to coexist.
@@ -475,15 +478,63 @@ Profile::AddStepTotals(int iTotalTapsAndHolds,
 }
 
 void
+Profile::AddToFavorites(const std::string& ck)
+{
+	FavoritedCharts.emplace(ck);
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(m_sProfileID)) {
+			ChartFlagRecord flag;
+			flag.chartKey = ck;
+			flag.isFavorite = true;
+			flag.updatedEpoch = static_cast<int64_t>(std::time(nullptr));
+			store->EnqueueSetChartFlag(std::move(flag));
+		}
+	}
+}
+
+void
+Profile::AddToPermaMirror(const std::string& ck)
+{
+	PermaMirrorCharts.emplace(ck);
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(m_sProfileID)) {
+			ChartFlagRecord flag;
+			flag.chartKey = ck;
+			flag.isPermaMirror = true;
+			flag.updatedEpoch = static_cast<int64_t>(std::time(nullptr));
+			store->EnqueueSetChartFlag(std::move(flag));
+		}
+	}
+}
+
+void
 Profile::RemoveFromFavorites(const std::string& ck)
 {
 	FavoritedCharts.erase(ck);
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(m_sProfileID)) {
+			ChartFlagRecord flag;
+			flag.chartKey = ck;
+			flag.isFavorite = false;
+			flag.updatedEpoch = static_cast<int64_t>(std::time(nullptr));
+			store->EnqueueSetChartFlag(std::move(flag));
+		}
+	}
 }
 
 void
 Profile::RemoveFromPermaMirror(const std::string& ck)
 {
 	PermaMirrorCharts.erase(ck);
+	if (PROFILEMAN != nullptr) {
+		if (auto* store = PROFILEMAN->GetProfileStore(m_sProfileID)) {
+			ChartFlagRecord flag;
+			flag.chartKey = ck;
+			flag.isPermaMirror = false;
+			flag.updatedEpoch = static_cast<int64_t>(std::time(nullptr));
+			store->EnqueueSetChartFlag(std::move(flag));
+		}
+	}
 }
 
 // more future goalman stuff (perhaps this should be standardized to "add" in
@@ -520,7 +571,6 @@ Profile::LoadGoalIfNew(ScoreGoal goal)
 		return false;
 	}
 
-	
 	if (goalmap.count(goal.chartkey)) {
 		for (auto it = goalmap[goal.chartkey].goals.begin();
 			 it != goalmap[goal.chartkey].goals.end();) {
@@ -674,7 +724,8 @@ Profile::SetAnyAchievedGoals(const std::string& ck,
 							 float& rate,
 							 const HighScore& pscore)
 {
-	Locator::getLogger()->trace("Scanning for any goals that may have been accomplished.");
+	Locator::getLogger()->trace(
+	  "Scanning for any goals that may have been accomplished.");
 
 	if (!HasGoal(ck))
 		return;
@@ -1215,6 +1266,64 @@ class LunaProfile : public Luna<Profile>
 		return 0;
 	}
 
+	static int GetDailyActivity(T* p, lua_State* L)
+	{
+		const int weeks = !lua_isnoneornil(L, 1) ? IArg(1) : 26;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		return SCOREMAN->PushDailyActivityToLua(
+		  L, weeks, stepsType, p->m_sProfileID);
+	}
+
+	static int GetRecentPBs(T* p, lua_State* L)
+	{
+		const int limit = !lua_isnoneornil(L, 1) ? IArg(1) : 12;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		const std::string rulesetId =
+		  !lua_isnoneornil(L, 3) ? SArg(3) : std::string("wife3:j4");
+		return SCOREMAN->PushRecentPBsToLua(
+		  L, limit, stepsType, rulesetId, p->m_sProfileID);
+	}
+
+	static int GetJumpBackInSongs(T* p, lua_State* L)
+	{
+		const int limit = !lua_isnoneornil(L, 1) ? IArg(1) : 6;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		return SCOREMAN->PushJumpBackInSongsToLua(
+		  L, limit, stepsType, p->m_sProfileID);
+	}
+
+	static int GetWheelSongSummary(T* p, lua_State* L)
+	{
+		const Song* song =
+		  !lua_isnoneornil(L, 1) ? Luna<Song>::check(L, 1) : nullptr;
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		const float rate = !lua_isnoneornil(L, 3) ? FArg(3) : 1.0f;
+		return SCOREMAN->PushWheelSongSummaryToLua(
+		  L, song, stepsType, rate, p->m_sProfileID);
+	}
+
+	static int GetPackSummary(T* p, lua_State* L)
+	{
+		const std::string packName =
+		  !lua_isnoneornil(L, 1) ? SArg(1) : std::string();
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 2) ? SArg(2) : std::string();
+		return SCOREMAN->PushPackSummaryToLua(
+		  L, packName, stepsType, p->m_sProfileID);
+	}
+
+	static int GetAllPackSummaries(T* p, lua_State* L)
+	{
+		const std::string stepsType =
+		  !lua_isnoneornil(L, 1) ? SArg(1) : std::string();
+		return SCOREMAN->PushAllPackSummariesToLua(
+		  L, stepsType, p->m_sProfileID);
+	}
+
 	LunaProfile()
 	{
 		ADD_METHOD(AddScreenshot);
@@ -1267,6 +1376,12 @@ class LunaProfile : public Luna<Profile>
 		ADD_METHOD(GetFilterMode);
 		ADD_METHOD(ForceRecalcScores);
 		ADD_METHOD(UnInvalidateAllScores);
+		ADD_METHOD(GetDailyActivity);
+		ADD_METHOD(GetRecentPBs);
+		ADD_METHOD(GetJumpBackInSongs);
+		ADD_METHOD(GetWheelSongSummary);
+		ADD_METHOD(GetPackSummary);
+		ADD_METHOD(GetAllPackSummaries);
 	}
 };
 
@@ -1310,17 +1425,14 @@ class LunaScoreGoal : public Luna<ScoreGoal>
 		if (!p->achieved) {
 			auto newpercent = FArg(1);
 			CLAMP(newpercent, .8f, 1.f);
-			if (newpercent > 0.99f)
-			{
+			if (newpercent > 0.99f) {
 				if (p->percent < 0.99700f)
 					newpercent = 0.99700f; // AAA
 				else if (p->percent < 0.99955f)
 					newpercent = 0.99955f; // AAAA
 				else if (p->percent < 0.999935f)
 					newpercent = 0.999935f; // AAAAA
-			}
-			else if (newpercent > 0.985f)
-			{
+			} else if (newpercent > 0.985f) {
 				if (p->percent > 0.999935f)
 					newpercent = 0.999935f; // AAAAA
 				else if (p->percent > 0.99955f)
@@ -1330,7 +1442,6 @@ class LunaScoreGoal : public Luna<ScoreGoal>
 				else
 					newpercent = 0.99f;
 			}
-
 
 			p->oldpercent = p->percent;
 			p->percent = newpercent;
