@@ -6,9 +6,13 @@
 #include "Etterna/Models/Misc/PlayerNumber.h"
 #include "Etterna/Models/Misc/Preference.h"
 #include "Etterna/Models/Misc/Profile.h"
+#include "Etterna/Models/Misc/ProfileStore.h"
+#include "Etterna/RulesetEngine/RulesetEngine.h"
 #include "arch/LoadingWindow/LoadingWindow.h"
 
+#include <memory>
 #include <set>
+#include <unordered_map>
 
 class Song;
 class Steps;
@@ -100,6 +104,31 @@ class ProfileManager
 	void SetProfileLoadFailed(const std::string& sProfileDir, bool bFailed);
 	auto IsProfileLoadFailed(const std::string& sProfileDir) const -> bool;
 
+	auto GetProfileStore(const std::string& profileIDOrDir) -> ProfileStore*;
+	auto GetActiveProfileStore(PlayerNumber pn = PLAYER_1) -> ProfileStore*;
+	auto OpenOrInitProfileStore(const std::string& sProfileDir,
+								const Profile* pProfile) -> ProfileStore*;
+	void FlushProfileStore(const std::string& sProfileDir) const;
+	void CloseProfileStore(const std::string& sProfileDir);
+	void CloseAllProfileStores();
+
+	static auto FormatRulesetId(const RulesetEngine::RulesetSpec& spec)
+	  -> std::string;
+	static auto BuildRatingsForHighScore(const HighScore& hs,
+										 const Steps* steps = nullptr)
+	  -> std::vector<PlayRatingRecord>;
+	static auto BuildEvaluationFromRulesetResult(
+	  const RulesetEngine::EvaluationResult& res,
+	  const RulesetEngine::RulesetSpec& spec,
+	  const std::string& fallbackSource = "input_data") -> PlayEvaluationRecord;
+	static auto BuildPlayUpsertRecord(const HighScore& hs,
+									  const Steps* steps,
+									  bool hasInputData,
+									  int64_t globalOffsetUs,
+									  const std::string& originRulesetId,
+									  const std::string& evalSource)
+	  -> PlayUpsertRecord;
+
 	void IncrementStepsPlayCount(const Song* pSong,
 								 const Steps* pSteps,
 								 PlayerNumber pn);
@@ -130,6 +159,8 @@ class ProfileManager
 										  // profile on next save
 	bool m_bNewProfile;
 	std::set<std::string> m_setLoadFailedProfileDirs;
+	mutable std::unordered_map<std::string, std::unique_ptr<ProfileStore>>
+	  m_mapProfileStores;
 };
 
 extern ProfileManager*
