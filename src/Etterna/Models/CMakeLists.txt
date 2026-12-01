@@ -210,6 +210,19 @@ list(APPEND NETWORK_SRC
 	"Network/NetworkConstants.cpp"
 	"Network/ETTProtocol.cpp")
 
+list(APPEND TRAINING_SRC
+	"Training/BenchmarkCatalog.cpp"
+	"Training/BenchmarkChartWriter.cpp"
+	"Training/BenchmarkKeySet.cpp"
+	"Training/ClickTrackOggEncoder.cpp"
+	"Training/ClickTrackSynth.cpp")
+list(APPEND TRAINING_HPP
+	"Training/BenchmarkCatalog.h"
+	"Training/BenchmarkChartWriter.h"
+	"Training/BenchmarkKeySet.h"
+	"Training/ClickTrackOggEncoder.h"
+	"Training/ClickTrackSynth.h")
+
 list(APPEND ALL_DATA_SRC
   ${FONT_SRC}
   ${LUA_SRC}
@@ -221,6 +234,7 @@ list(APPEND ALL_DATA_SRC
   ${SONG_SRC}
   ${STEPS_SRC}
   ${NETWORK_SRC}
+  ${TRAINING_SRC}
   ${REST_SRC})
 
 list(APPEND ALL_DATA_HPP
@@ -234,6 +248,7 @@ list(APPEND ALL_DATA_HPP
   ${SONG_HPP}
   ${STEPS_HPP}
   ${NETWORK_HPP}
+  ${TRAINING_HPP}
   ${REST_HPP})
 
 target_sources(Etterna PUBLIC ${ALL_DATA_SRC} ${ALL_DATA_HPP})
