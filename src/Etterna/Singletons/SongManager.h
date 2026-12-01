@@ -193,6 +193,26 @@ class SongManager
 	std::unordered_map<std::string, Song*> SongsByKey;
 	std::unordered_map<std::string, Steps*> StepsByKey;
 
+	/* Private songs are playable but never listed: they are in no song list,
+	 * group, pack or wheel, and are found by chartkey only. SongManager owns
+	 * and frees them. A chartkey held by an ordinary song stays pointed at the
+	 * ordinary song in SongsByKey and StepsByKey. Callers that play a private
+	 * chart use the Private lookups, never the public ones, which may return
+	 * another song's copy of the chart. */
+	static auto IsPrivateSongDir(const std::string& dir) -> bool;
+	// Takes ownership of song on true. On false the caller still owns it:
+	// song is null, has no steps, or one of its chartkeys is already held by
+	// another private song.
+	auto AddPrivateSong(Song* song) -> bool;
+	[[nodiscard]] auto IsPrivateSong(const Song* song) const -> bool;
+	[[nodiscard]] auto GetPrivateSongByChartkey(const std::string& ck) const
+	  -> Song*;
+	[[nodiscard]] auto GetPrivateStepsByChartkey(const std::string& ck) const
+	  -> Steps*;
+	// Puts every private chartkey that no ordinary song holds into SongsByKey
+	// and StepsByKey.
+	void OfferPrivateChartsToPublicKeys();
+
 	/////
 	// External static util
 	static bool InstallSmzip(const std::string& zipFile);
@@ -220,6 +240,11 @@ class SongManager
 	/** @brief The most popular songs ranked by number of plays. */
 
 	std::vector<Song*> m_pDeletedSongs;
+
+	std::vector<Song*> m_pPrivateSongs;
+	std::unordered_map<std::string, Song*> m_PrivateSongsByKey;
+	std::unordered_map<std::string, Steps*> m_PrivateStepsByKey;
+	[[nodiscard]] auto HoldsPrivateKey(const std::string& ck) const -> bool;
 
 	std::vector<Song*> m_pPopularSongs;
 
