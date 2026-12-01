@@ -1162,6 +1162,16 @@ SongUtil::GetPlayableStepsTypes(const Song* pSong, set<StepsType>& vOut)
 		if (bShowThisStepsType)
 			vOut.insert(st);
 	}
+
+	if (FILTERMAN != nullptr && FILTERMAN->KeyModeFilter != StepsType_Invalid) {
+		const StepsType keyMode = FILTERMAN->KeyModeFilter;
+		if (vOut.count(keyMode) != 0U) {
+			vOut.clear();
+			vOut.insert(keyMode);
+		} else {
+			vOut.clear();
+		}
+	}
 }
 
 void
