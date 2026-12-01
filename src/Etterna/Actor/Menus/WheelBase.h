@@ -65,6 +65,9 @@ class WheelBase : public ActorFrame
 
 	auto GetWheelState() -> WheelState { return m_WheelState; }
 	void Lock() { m_WheelState = STATE_LOCKED; }
+	// Ends automatic scrolling, as Select does. Lock alone does not: Update
+	// keeps changing the selection while the wheel is moving, locked or not.
+	void StopMoving() { m_Moving = 0; }
 	auto WheelIsLocked() -> bool
 	{
 		return (m_WheelState == STATE_LOCKED ? true : false);
