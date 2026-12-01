@@ -42,8 +42,10 @@ class FilterManager
 	bool HighestDifficultyOnly = false;
 	// Chart's skillset's MSD is the highest of all the MSDS of that
 	// skillset for all charts for that song.
+	StepsType FilterStepsType = StepsType_Invalid;
 
-	auto AnyActiveFilter() -> bool;
+	[[nodiscard]] auto AnyActiveNumericFilter() const -> bool;
+	[[nodiscard]] auto AnyActiveFilter() const -> bool;
 
 	void savepos(std::string name, int x, int y);
 	auto loadpos(std::string name) -> std::pair<int, int>;
