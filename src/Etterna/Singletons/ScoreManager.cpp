@@ -22,6 +22,7 @@
 #include "Etterna/Models/NoteData/NoteDataUtil.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Models/StepsAndStyles/Style.h"
+#include "Etterna/Models/Training/BenchmarkKeySet.h"
 #include "Etterna/MinaCalc/MinaCalcHelpers.h"
 
 using std::lock_guard;
@@ -1120,6 +1121,11 @@ ScoreManager::SortTopSSRPtrs(Skillset ss,
 		if (!SONGMAN->IsChartLoaded(i.first)) {
 			continue;
 		}
+		// Benchmark charts are practice drills whose ratings are not
+		// comparable with songs; they stay out of the rating and the lists.
+		if (Benchmark::IsBenchmarkChart(i.first)) {
+			continue;
+		}
 		for (const auto& hs : i.second.GetAllPBPtrs()) {
 			TopSSRs.emplace_back(hs);
 
@@ -1239,6 +1245,11 @@ ScoreManager::SortTopSSRPtrsForGame(Skillset ss, const std::string& profileID)
 			!SONGMAN->GetStepsByChartkey(i.first)->IsPlayableForCurrentGame()) {
 			continue;
 		}
+		// Benchmark charts are practice drills whose ratings are not
+		// comparable with songs; they stay out of the rating and the lists.
+		if (Benchmark::IsBenchmarkChart(i.first)) {
+			continue;
+		}
 		for (const auto& hs : i.second.GetAllPBPtrs()) {
 			TopSSRsForGame.emplace_back(hs);
 		}
@@ -1264,6 +1275,11 @@ ScoreManager::SortTopSSRPtrsByPercent(const std::string& profileID)
 			!SONGMAN->GetStepsByChartkey(i.first)->IsPlayableForCurrentGame()) {
 			continue;
 		}
+		// Benchmark charts are practice drills whose ratings are not
+		// comparable with songs; they stay out of the rating and the lists.
+		if (Benchmark::IsBenchmarkChart(i.first)) {
+			continue;
+		}
 		for (const auto& hs : i.second.GetAllPBPtrs()) {
 			TopSSRs.emplace_back(hs);
 		}
@@ -1283,6 +1299,11 @@ ScoreManager::SortTopSSRPtrsByPercentForGame(const std::string& profileID)
 	for (auto& i : pscores[profileID]) {
 		if (!SONGMAN->IsChartLoaded(i.first) ||
 			!SONGMAN->GetStepsByChartkey(i.first)->IsPlayableForCurrentGame()) {
+			continue;
+		}
+		// Benchmark charts are practice drills whose ratings are not
+		// comparable with songs; they stay out of the rating and the lists.
+		if (Benchmark::IsBenchmarkChart(i.first)) {
 			continue;
 		}
 		for (const auto& hs : i.second.GetAllPBPtrs()) {
