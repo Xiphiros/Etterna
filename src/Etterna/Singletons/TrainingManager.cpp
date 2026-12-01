@@ -2,10 +2,8 @@
 #include "TrainingManager.h"
 
 #include "Core/Services/Locator.hpp"
-#include "Etterna/Models/Misc/Profile.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/Songs/SongCacheIndex.h"
-#include "Etterna/Models/Songs/SongUtil.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
 #include "Etterna/Models/Training/BenchmarkKeySet.h"
@@ -17,7 +15,6 @@
 #include "Etterna/Singletons/CryptManager.h"
 #include "Etterna/Singletons/GameState.h"
 #include "Etterna/Singletons/MessageManager.h"
-#include "Etterna/Singletons/ProfileManager.h"
 #include "Etterna/Singletons/ScreenManager.h"
 #include "Etterna/Singletons/SongManager.h"
 #include "RageUtil/File/RageFile.h"
@@ -55,13 +52,19 @@ WithoutTrailingSlash(const std::string& dir) -> std::string
 
 /** Writes one file and checks, from a fresh directory listing, that it landed
  * with the size written: a safe write that fails in its final rename is not
- * reported by RageFile::Close. */
+ * reported by RageFile::Close.
+ *
+ * The file is synced to disk before it is closed (SLOW_FLUSH). The song cache
+ * trusts an existing chart folder at start without reading its files, so a
+ * folder must never be moved into place before its data is on disk: after a
+ * power loss it could otherwise come back with empty files under a surviving
+ * cache row. */
 auto
 WriteFileChecked(const std::string& path, const void* data, std::size_t size)
   -> bool
 {
 	RageFile file;
-	if (!file.Open(path, RageFile::WRITE)) {
+	if (!file.Open(path, RageFile::WRITE | RageFile::SLOW_FLUSH)) {
 		LogError("ERR_TRAINING_WRITE_OPEN", path + ": " + file.GetError());
 		return false;
 	}
@@ -80,20 +83,34 @@ WriteFileChecked(const std::string& path, const void* data, std::size_t size)
 	return true;
 }
 
-/** Removes a chart folder, which holds plain files only. Returns true when
- * the folder is gone afterwards, including when it never existed. */
+/** Removes a chart folder. A chart folder holds plain files; an entry that
+ * cannot be removed (a non-empty subfolder, for one) is logged by name and
+ * keeps the folder in place. Returns true when the folder is gone afterwards,
+ * including when it never existed. */
 auto
 RemoveChartFolder(const std::string& folder) -> bool
 {
 	std::vector<std::string> names;
-	FILEMAN->GetDirListing(folder + "*", names, ONLY_FILE);
+	FILEMAN->GetDirListing(folder + "*", names, ANY_TYPE);
 	for (const auto& name : names) {
-		FILEMAN->Remove(folder + name);
+		if (!FILEMAN->Remove(folder + name)) {
+			LogError("ERR_TRAINING_REMOVE_ENTRY", folder + name);
+		}
 	}
 	const auto folderNoSlash = WithoutTrailingSlash(folder);
 	FILEMAN->Remove(folderNoSlash);
 	FILEMAN->FlushDirCache(Benchmark::kPrivateChartRoot);
 	return !FILEMAN->IsADirectory(folderNoSlash);
+}
+
+/** True when the folder holds a non-empty chart file and music file. The
+ * listing is read fresh from disk. */
+auto
+ChartFolderHasFiles(const std::string& folder) -> bool
+{
+	FILEMAN->FlushDirCache(Benchmark::kPrivateChartRoot);
+	return FILEMAN->GetFileSizeInBytes(folder + kChartFileName) > 0 &&
+		   FILEMAN->GetFileSizeInBytes(folder + kMusicFileName) > 0;
 }
 
 auto
@@ -121,8 +138,6 @@ struct TrainingManager::PlaySession
 	Steps* pPreviousSteps = nullptr;
 	/** Preferred, Song, Current and Stage levels, in that order. */
 	std::array<float, 4> previousRates{};
-	const Profile* pProfile = nullptr;
-	SongID previousLastSong;
 };
 
 TrainingManager::TrainingManager()
@@ -314,8 +329,8 @@ TrainingManager::EnsureChartInstalled(const std::string& chartKey) -> bool
 		return false;
 	}
 	if (!LoadChartFolder(folder, chartKey)) {
-		// The song cache holds a row for what was just loaded, whether or not
-		// the load succeeded.
+		// A load that parsed the folder wrote a song cache row, even when the
+		// chart then did not match or register.
 		if (SONGINDEX != nullptr) {
 			SONGINDEX->DeleteSongFromDBByDir(dir);
 		}
@@ -355,6 +370,12 @@ TrainingManager::StartChart(const std::string& chartKey) -> bool
 		LogError("ERR_TRAINING_START_NOT_LOADED", chartKey);
 		return false;
 	}
+	// A registered chart is trusted at start; its files are checked here, since
+	// gameplay would stop the game on a missing music file.
+	if (!ChartFolderHasFiles(song->GetSongDir())) {
+		LogError("ERR_TRAINING_START_FILES", song->GetSongDir());
+		return false;
+	}
 
 	auto session = std::make_unique<PlaySession>();
 	session->pPrivateSong = song;
@@ -366,13 +387,6 @@ TrainingManager::StartChart(const std::string& chartKey) -> bool
 		GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate,
 		GAMESTATE->m_SongOptions.GetStage().m_fMusicRate,
 	};
-	if (PROFILEMAN != nullptr) {
-		session->pProfile = PROFILEMAN->GetProfile(PLAYER_1);
-		if (session->pProfile != nullptr) {
-			session->previousLastSong = session->pProfile->m_lastSong;
-		}
-	}
-
 	if (!select->StartPrivateChart(song, steps)) {
 		LogError("ERR_TRAINING_START_REFUSED", chartKey);
 		return false;
@@ -393,8 +407,16 @@ TrainingManager::RestoreAfterPlay()
 	// holds now is not ours to overwrite.
 	if (GAMESTATE != nullptr &&
 		GAMESTATE->m_pCurSong == session->pPrivateSong) {
-		GAMESTATE->m_pCurSong.Set(session->pPreviousSong);
-		GAMESTATE->m_pCurSteps.Set(session->pPreviousSteps);
+		// A song unlisted during the play stays allocated but the wheel cannot
+		// show it; the wheel then picks its own.
+		const bool previousListed =
+		  session->pPreviousSong != nullptr && SONGMAN != nullptr &&
+		  SONGMAN->GetSongFromDir(session->pPreviousSong->GetSongDir()) ==
+			session->pPreviousSong;
+		GAMESTATE->m_pCurSong.Set(previousListed ? session->pPreviousSong
+												 : nullptr);
+		GAMESTATE->m_pCurSteps.Set(previousListed ? session->pPreviousSteps
+												  : nullptr);
 		GAMESTATE->m_SongOptions.GetPreferred().m_fMusicRate =
 		  session->previousRates[0];
 		GAMESTATE->m_SongOptions.GetSong().m_fMusicRate =
@@ -405,21 +427,6 @@ TrainingManager::RestoreAfterPlay()
 		  session->previousRates[3];
 		MESSAGEMAN->Broadcast("RateChanged");
 	}
-
-	if (PROFILEMAN != nullptr && session->pProfile != nullptr &&
-		PROFILEMAN->GetProfile(PLAYER_1) == session->pProfile) {
-		PROFILEMAN->GetProfile(PLAYER_1)->m_lastSong =
-		  session->previousLastSong;
-	}
-}
-
-void
-TrainingManager::RestoreProfileLastSong(Profile& profile)
-{
-	if (m_pSession == nullptr || m_pSession->pProfile != &profile) {
-		return;
-	}
-	profile.m_lastSong = m_pSession->previousLastSong;
 }
 
 // lua start
@@ -494,6 +501,9 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The next three answer "nothing yet", which a theme reads as no rating and
+	// no routine: GetRatingSummary a table whose rating is 0, GetDailyRoutine
+	// nil, StartDailyRoutine false. They exist so theme calls never fail.
 	static int GetRatingSummary(T* /* p */, lua_State* L)
 	{
 		lua_createtable(L, 0, 1);
