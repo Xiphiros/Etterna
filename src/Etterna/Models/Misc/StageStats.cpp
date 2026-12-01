@@ -817,7 +817,10 @@ StageStats::FinalizeScores()
 			if (rsEval.valid) {
 				rec.evaluations.push_back(
 				  ProfileManager::BuildEvaluationFromRulesetResult(
-					rsEval, activeSpec, "live"));
+					rsEval,
+					activeSpec,
+					"live",
+					hs.GetWifeGrade() == Grade_Failed));
 			}
 		}
 		store->EnqueueUpsertPlay(std::move(rec));
