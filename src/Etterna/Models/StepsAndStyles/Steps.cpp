@@ -612,6 +612,12 @@ Steps::InterpolateMultiKeyRatings(float rate) const -> MultiKeyCalc::RateRatings
 auto
 Steps::GetMSD(float rate, Skillset ss) const -> float
 {
+	// The skillset and rate come from callers such as Lua scripts and index
+	// the per-rate tables directly, so anything outside them answers 0.
+	if (static_cast<int>(ss) < 0 || static_cast<int>(ss) >= NUM_Skillset ||
+		!std::isfinite(rate)) {
+		return 0.0f;
+	}
 	if (IsMultiKeyRatedStepsType()) {
 		if (!m_MultiKeyCache.valid) {
 			return 0.0f;
@@ -619,12 +625,24 @@ Steps::GetMSD(float rate, Skillset ss) const -> float
 		return MapMultiKeySkillset(
 		  m_StepsType, InterpolateMultiKeyRatings(rate), ss);
 	}
+	// A table loaded from a cache file can be shorter than expected.
+	const auto inTable = [this, ss](int row) -> bool {
+		return row >= 0 && static_cast<size_t>(row) < diffByRate.size() &&
+			   static_cast<size_t>(ss) < diffByRate[row].size();
+	};
+
 	if (rate > 2.F) // extrapolate from 2x+
 	{
+		if (!inTable(13)) {
+			return 0.0f;
+		}
 		const auto pDiff = diffByRate[13][ss];
 		return pDiff + pDiff * ((rate - 2.F) * .5F);
 	}
 	if (rate < .7F) { // extrapolate from .7x- steeper
+		if (!inTable(0)) {
+			return 0.0f;
+		}
 		const auto pDiff = diffByRate[0][ss];
 		return std::max(pDiff - pDiff * ((.7F - rate)), 0.F);
 	}
@@ -633,10 +651,16 @@ Steps::GetMSD(float rate, Skillset ss) const -> float
 	const auto idx = static_cast<int>(rate * 10) - 7;
 	const auto prop = fmod(rate * 10.F, 1.F);
 	if (prop == 0 && rate <= 2.F) {
+		if (!inTable(idx)) {
+			return 0.0f;
+		}
 		return diffByRate[idx][ss];
 	}
 
 	// linear interpolate half rates using surrounding cached values
+	if (!inTable(idx) || !inTable(idx + 1)) {
+		return 0.0f;
+	}
 	const auto pDiffL = diffByRate[idx][ss];
 	const auto pDiffH = diffByRate[idx + 1][ss];
 	return lerp(prop, pDiffL, pDiffH);
@@ -646,7 +670,10 @@ auto
 Steps::SortSkillsetsAtRate(float rate, bool includeoverall)
   -> std::vector<std::pair<Skillset, float>>
 {
-	// for safety
+	// for safety; NaN passes CLAMP unchanged and would index the table
+	if (!std::isfinite(rate)) {
+		rate = 1.F;
+	}
 	CLAMP(rate, .7F, 2.F);
 
 	std::vector<std::pair<Skillset, float>> mort;
@@ -659,7 +686,15 @@ Steps::SortSkillsetsAtRate(float rate, bool includeoverall)
 		}
 	} else {
 		const auto idx = static_cast<int>(rate * 10) - 7;
-		auto tmp = diffByRate[idx];
+		// A table loaded from a cache file can be shorter than expected; a
+		// missing row or cell reads as 0.
+		std::vector<float> tmp(NUM_Skillset, 0.F);
+		if (idx >= 0 && static_cast<size_t>(idx) < diffByRate.size()) {
+			const auto& row = diffByRate[idx];
+			std::copy_n(row.begin(),
+						std::min(row.size(), static_cast<size_t>(NUM_Skillset)),
+						tmp.begin());
+		}
 		FOREACH_ENUM(Skillset, ss)
 		if (ss != Skill_Overall || includeoverall) {
 			mort.emplace_back(ss, tmp[ss]);
@@ -1662,8 +1697,23 @@ class LunaSteps : public Luna<Steps>
 
 	static auto GetMSD(T* p, lua_State* L) -> int
 	{
-		const auto rate = FArg(1);
-		const auto index = static_cast<Skillset>(IArg(2) - 1);
+		// Scripts pass a 1-based skillset (1 = Overall). A missing or
+		// out-of-range argument answers 0 instead of raising a Lua error that
+		// would abort the calling screen, and the range is checked before the
+		// value becomes a Skillset.
+		if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2)) {
+			lua_pushnumber(L, 0.0);
+			return 1;
+		}
+		const auto rate = static_cast<float>(lua_tonumber(L, 1));
+		const auto skillset = lua_tonumber(L, 2);
+		if (!(skillset >= 1.0 &&
+			  skillset < static_cast<double>(NUM_Skillset) + 1.0)) {
+			lua_pushnumber(L, 0.0);
+			return 1;
+		}
+		const auto index =
+		  static_cast<Skillset>(static_cast<int>(skillset) - 1);
 		lua_pushnumber(L, p->GetMSD(rate, index));
 		return 1;
 	}
@@ -1795,9 +1845,21 @@ class LunaSteps : public Luna<Steps>
 	}
 	static auto GetRelevantSkillsetsByMSDRank(T* p, lua_State* L) -> int
 	{
-		const auto rate = FArg(1);
-		const auto rank = IArg(2) - 1; // indexing
+		// A non-numeric argument or a rank outside the list answers "" (not
+		// relevant) instead of raising a Lua error or indexing past the end.
+		if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2)) {
+			lua_pushstring(L, "");
+			return 1;
+		}
+		const auto rate = static_cast<float>(lua_tonumber(L, 1));
+		const auto rankArg = lua_tonumber(L, 2); // 1-based
 		auto sortedskillsets = p->SortSkillsetsAtRate(rate, false);
+		if (!(rankArg >= 1.0 &&
+			  rankArg < static_cast<double>(sortedskillsets.size()) + 1.0)) {
+			lua_pushstring(L, "");
+			return 1;
+		}
+		const auto rank = static_cast<int>(rankArg) - 1; // indexing
 		const auto relevance_cutoff = 0.9F;
 		const auto rval = sortedskillsets[rank].second;
 		const auto highval = sortedskillsets[0].second;
