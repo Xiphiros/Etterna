@@ -6,7 +6,6 @@
 #include <memory>
 #include <string>
 
-class Profile;
 struct lua_State;
 
 /** @brief The built-in benchmark practice charts: installs them, starts them
@@ -43,20 +42,19 @@ class TrainingManager
 
 	/** Starts the chart's gameplay without the music wheel, at rate 1.0.
 	 * Allowed only while ScreenSelectMusic is the top screen and waiting for a
-	 * song. Returns false, with the game state unchanged, otherwise. */
+	 * song. Returns false, with the game state unchanged, otherwise.
+	 *
+	 * A registered chart whose chart file or music file is missing or empty is
+	 * refused (ERR_TRAINING_START_FILES): a private song cannot be unregistered
+	 * or repaired within one run, so it stays refused until the next start. */
 	auto StartChart(const std::string& chartKey) -> bool;
 
-	/** Puts back what StartChart replaced: the current song and steps (only
-	 * while the private chart is still the current song), the rate levels
-	 * (same condition) and the profile's last song. Does nothing when
-	 * StartChart did not start a play. Called when song select is entered. */
+	/** Puts back what StartChart replaced: the current song and steps and the
+	 * rate levels, only while the private chart is still the current song.
+	 * Does nothing when StartChart did not start a play. Called when song
+	 * select is entered. The profile's last song and the preferred song are
+	 * never set to a private chart, so they need no restoring. */
 	void RestoreAfterPlay();
-
-	/** Puts the profile's last song back to what it was before StartChart, so
-	 * the saved profile does not name a chart the wheel cannot show. Does
-	 * nothing when StartChart did not start a play. Called by
-	 * StageStats::FinalizeScores after it writes the last song. */
-	void RestoreProfileLastSong(Profile& profile);
 
 	// Lua
 	void PushSelf(lua_State* L);
