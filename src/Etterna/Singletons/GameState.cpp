@@ -878,13 +878,15 @@ GameState::SwitchKeyMode(StepsType st) -> bool
 		}
 		CommonMetrics::STEPS_TYPES_TO_SHOW.Read();
 		CommonMetrics::DIFFICULTIES_TO_SHOW.Read();
-		if (IsPlayerEnabled(PLAYER_1) && PROFILEMAN != nullptr &&
-			m_pPlayerState != nullptr) {
-			if (const Profile* pProfile = PROFILEMAN->GetProfile(PLAYER_1)) {
-				std::string sModifiers;
-				if (pProfile->GetDefaultModifiers(targetGame, sModifiers)) {
-					m_pPlayerState->m_PlayerOptions.FromString(
-					  ModsLevel_Preferred, sModifiers);
+		if (m_pPlayerState != nullptr) {
+			ResetPlayerOptions(PLAYER_1);
+			if (IsPlayerEnabled(PLAYER_1) && PROFILEMAN != nullptr) {
+				if (const Profile* pProfile =
+					  PROFILEMAN->GetProfile(PLAYER_1)) {
+					std::string sModifiers;
+					if (pProfile->GetDefaultModifiers(targetGame, sModifiers)) {
+						ApplyPreferredModifiers(PLAYER_1, sModifiers);
+					}
 				}
 			}
 		}
