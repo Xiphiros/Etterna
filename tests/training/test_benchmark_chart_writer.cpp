@@ -2,7 +2,8 @@
 // sources: src/Etterna/Models/Training/BenchmarkChartWriter.cpp
 //
 // Standalone test of the benchmark chart writer: the header text, and the note
-// rows of all 539 charts against tests/training/benchmark_keys.tsv. Run from
+// rows of all 735 charts against tests/training/benchmark_keys.tsv and
+// tests/training/benchmark_keys_added.tsv. Run from
 // the repository root.
 
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
@@ -51,10 +52,12 @@ struct FixtureRow
 };
 
 auto
-loadFixture() -> std::map<Key, FixtureRow>
+loadFixtureFile(const std::string& path, std::map<Key, FixtureRow>& rows)
+  -> size_t
 {
-	std::map<Key, FixtureRow> rows;
-	std::ifstream in("tests/training/benchmark_keys.tsv");
+	const auto before = rows.size();
+	std::ifstream in(path);
+	check(in.is_open(), "fixture opens: " + path);
 	std::string line;
 	while (std::getline(in, line)) {
 		if (line.empty() || line[0] == '#') {
@@ -75,7 +78,7 @@ loadFixture() -> std::map<Key, FixtureRow>
 		row.noteLines = std::stoi(fields[5]);
 		rows[Key(fields[0], fields[1], std::stoi(fields[2]))] = row;
 	}
-	return rows;
+	return rows.size() - before;
 }
 
 auto
@@ -242,8 +245,15 @@ main()
 	testNoteRows();
 	testBadInput();
 
-	const auto fixture = loadFixture();
-	checkEqual(fixture.size(), size_t(539), "fixture row count");
+	std::map<Key, FixtureRow> fixture;
+	checkEqual(loadFixtureFile("tests/training/benchmark_keys.tsv", fixture),
+			   size_t(539),
+			   "rows of the first reference file");
+	checkEqual(
+	  loadFixtureFile("tests/training/benchmark_keys_added.tsv", fixture),
+	  size_t(196),
+	  "rows of the second reference file");
+	checkEqual(fixture.size(), size_t(735), "fixture row count");
 
 	Benchmark::ChartFileOptions options;
 	options.artist = "Artist";
@@ -252,7 +262,7 @@ main()
 	options.description = "Desc";
 
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(539), "catalog size");
+	checkEqual(catalog.size(), size_t(735), "catalog size");
 	for (const auto& chart : catalog) {
 		const auto sm = Benchmark::writeChartFile(chart, options);
 		check(sm == Benchmark::writeChartFile(chart, options),
