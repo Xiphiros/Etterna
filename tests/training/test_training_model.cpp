@@ -1,0 +1,2323 @@
+// sources: src/Etterna/Models/Training/TrainingModel.cpp
+//
+// Standalone test of the training rules: when a hand moves up or down, how
+// far one hand may lead the other, and the overall rating. It holds fixed
+// scenarios with every result field spelled out, the exact edges of each
+// threshold, and seeded property runs over random attempt streams. Run from
+// the repository root.
+
+#include "Etterna/Models/Training/TrainingModel.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace Training;
+
+namespace {
+
+int failures = 0;
+
+void
+check(bool ok, const std::string& what)
+{
+	if (!ok) {
+		++failures;
+		std::printf("FAIL: %s\n", what.c_str());
+	}
+}
+
+template<typename A, typename B>
+void
+checkEqual(const A& got, const B& want, const std::string& what)
+{
+	if (!(got == want)) {
+		++failures;
+		std::ostringstream out;
+		out << "FAIL: " << what << ": got [" << got << "] want [" << want
+			<< "]";
+		std::printf("%s\n", out.str().c_str());
+	}
+}
+
+// Bit-exact comparison, so NaN equals NaN and a last-bit rounding difference
+// fails.
+void
+checkBits(double got, double want, const std::string& what)
+{
+	if (std::memcmp(&got, &want, sizeof got) != 0) {
+		++failures;
+		std::printf(
+		  "FAIL: %s: got [%.17g] want [%.17g]\n", what.c_str(), got, want);
+	}
+}
+
+template<typename E>
+void
+checkEnum(E got, E want, const std::string& what)
+{
+	checkEqual(static_cast<int>(got), static_cast<int>(want), what);
+}
+
+std::string
+sformat(const char* format, ...) __attribute__((format(printf, 1, 2)));
+
+std::string
+sformat(const char* format, ...)
+{
+	char buf[1024];
+	std::va_list args;
+	va_start(args, format);
+	std::vsnprintf(buf, sizeof buf, format, args);
+	va_end(args);
+	return buf;
+}
+
+const double qnan = std::numeric_limits<double>::quiet_NaN();
+const double pinf = std::numeric_limits<double>::infinity();
+
+// SplitMix64: a fixed, portable generator, so a failing run replays exactly
+// on every platform. The standard distributions are not portable.
+struct Rng
+{
+	std::uint64_t state;
+	explicit Rng(std::uint64_t seed)
+	  : state(seed)
+	{
+	}
+	std::uint64_t next()
+	{
+		state += 0x9E3779B97F4A7C15ULL;
+		std::uint64_t z = state;
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+		return z ^ (z >> 31);
+	}
+	// Uniform in [0, n).
+	int intn(int n)
+	{
+		return static_cast<int>(next() % static_cast<std::uint64_t>(n));
+	}
+	// Uniform in [0, 1).
+	double unit()
+	{
+		return static_cast<double>(next() >> 11) * (1.0 / 9007199254740992.0);
+	}
+};
+
+// Days since 1970-01-01 of a civil date (proleptic Gregorian).
+std::int64_t
+daysFromCivil(std::int64_t y, int m, int d)
+{
+	y -= m <= 2;
+	const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
+	const std::int64_t yoe = y - era * 400;
+	const std::int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+	const std::int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return era * 146097 + doe - 719468;
+}
+
+void
+civilFromDays(std::int64_t z, std::int64_t& y, int& m, int& d)
+{
+	z += 719468;
+	const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+	const std::int64_t doe = z - era * 146097;
+	const std::int64_t yoe =
+	  (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	y = yoe + era * 400;
+	const std::int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	const std::int64_t mp = (5 * doy + 2) / 153;
+	d = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
+	m = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
+	y += m <= 2;
+}
+
+// Seconds since 1970-01-01 00:00:00 of a UTC time.
+std::int64_t
+epochSeconds(int y, int mo, int d, int h, int mi, int s)
+{
+	return daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s;
+}
+
+std::string
+formatTime(std::int64_t secs)
+{
+	std::int64_t days = secs / 86400;
+	std::int64_t rem = secs % 86400;
+	if (rem < 0) {
+		rem += 86400;
+		--days;
+	}
+	std::int64_t y = 0;
+	int m = 0;
+	int d = 0;
+	civilFromDays(days, y, m, d);
+	return sformat("%04d-%02d-%02d %02d:%02d:%02d",
+				   static_cast<int>(y),
+				   m,
+				   d,
+				   static_cast<int>(rem / 3600),
+				   static_cast<int>(rem % 3600 / 60),
+				   static_cast<int>(rem % 60));
+}
+
+int
+absInt(int x)
+{
+	return x < 0 ? -x : x;
+}
+
+ScoreAttempt
+makeAttempt(std::string_view pillar,
+			std::string_view hand,
+			int bpm,
+			const std::string& dateTime,
+			const std::string& key,
+			double wife)
+{
+	ScoreAttempt a;
+	a.scoreKey = key;
+	a.chartKey = sformat("X_%s_%s_%d",
+						 std::string(pillar).c_str(),
+						 std::string(hand).c_str(),
+						 bpm);
+	a.pillarId = std::string(pillar);
+	a.hand = std::string(hand);
+	a.bpm = bpm;
+	a.dateTime = dateTime;
+	a.overallWife = wife;
+	a.xmlWife = wife;
+	a.rate = 1.0;
+	a.judgeScale = 1.0;
+	a.etternaValid = true;
+	a.grade = "Tier03";
+	a.completion = 1.0;
+	a.hasReplay = true;
+	a.half1.half = 1;
+	a.half1.wifePercent = wife;
+	a.half2.half = 2;
+	a.half2.wifePercent = wife;
+	return a;
+}
+
+const PillarSummary&
+pillarById(const EvaluationResult& r, std::string_view id)
+{
+	for (const PillarSummary& p : r.pillars) {
+		if (p.id == id) {
+			return p;
+		}
+	}
+	check(false, "pillar not found: " + std::string(id));
+	return r.pillars.front();
+}
+
+const std::vector<ScoreAttempt>&
+attemptsOf(const EvaluationResult& r, std::string_view id)
+{
+	static const std::vector<ScoreAttempt> none;
+	const auto it = r.attemptsByPillar.find(std::string(id));
+	if (it == r.attemptsByPillar.end()) {
+		check(false, "attempt list not found: " + std::string(id));
+		return none;
+	}
+	return it->second;
+}
+
+// What a hand's progress must be, every field. Defaults are the state of a
+// hand that has not been touched.
+struct HandWant
+{
+	int working = minBpm;
+	int peak = minBpm;
+	bool capped = false;
+	int epoch = 0;
+	std::string startedAt;
+	std::vector<std::string> days;
+	double progress = 0.0;
+	NextGateKind gate = NextGateKind::PassDays;
+	double latestHalf1 = 0.0;
+	double latestHalf2 = 0.0;
+	double latestGap = 0.0;
+	std::size_t events = 0;
+};
+
+void
+checkHand(const HandProgress& h,
+		  const char* hand,
+		  const HandWant& w,
+		  const std::string& what)
+{
+	const std::string p = what + " " + hand + ": ";
+	checkEqual(h.hand, std::string(hand), p + "hand");
+	checkEqual(h.workingBpm, w.working, p + "workingBpm");
+	checkEqual(h.peakVerifiedBpm, w.peak, p + "peakVerifiedBpm");
+	checkEqual(h.cappedByOtherHand, w.capped, p + "cappedByOtherHand");
+	checkEqual(h.currentEpoch, w.epoch, p + "currentEpoch");
+	checkEqual(h.epochStartedAt, w.startedAt, p + "epochStartedAt");
+	check(h.passDaysAtWorking == w.days, p + "passDaysAtWorking");
+	checkBits(h.progressToNext, w.progress, p + "progressToNext");
+	checkEnum(h.nextGate, w.gate, p + "nextGate");
+	checkBits(h.latestHalf1Wife, w.latestHalf1, p + "latestHalf1Wife");
+	checkBits(h.latestHalf2Wife, w.latestHalf2, p + "latestHalf2Wife");
+	checkBits(h.latestSpreadGapMs, w.latestGap, p + "latestSpreadGapMs");
+	checkEqual(h.epochs.size(), w.events, p + "epoch count");
+}
+
+void
+checkEvent(const HandProgress& h,
+		   std::size_t index,
+		   int epochIndex,
+		   const std::string& startedAt,
+		   int fromBpm,
+		   int toBpm,
+		   EpochEventType type,
+		   const std::string& scoreKey,
+		   EpochCause cause,
+		   const std::string& causeHand,
+		   int causeBpm,
+		   const std::string& what)
+{
+	if (index >= h.epochs.size()) {
+		check(false, what + ": missing epoch event");
+		return;
+	}
+	const EpochEvent& e = h.epochs[index];
+	checkEqual(e.epochIndex, epochIndex, what + " epochIndex");
+	checkEqual(e.startedAt, startedAt, what + " startedAt");
+	checkEqual(e.fromBpm, fromBpm, what + " fromBpm");
+	checkEqual(e.toBpm, toBpm, what + " toBpm");
+	checkEnum(e.type, type, what + " type");
+	checkEqual(e.scoreKey, scoreKey, what + " scoreKey");
+	checkEnum(e.cause, cause, what + " cause");
+	checkEqual(e.causeHand, causeHand, what + " causeHand");
+	checkEqual(e.causeBpm, causeBpm, what + " causeBpm");
+}
+
+// Every verdict field, with the defaults of fields the kind does not use.
+void
+checkVerdict(const ScoreAttempt& a,
+			 bool pass,
+			 bool demote,
+			 VerdictKind kind,
+			 const std::string& what,
+			 PassCheck passCheck = PassCheck::CleanPass,
+			 EpochCause cause = EpochCause::FastTrack,
+			 int workingBpm = 0,
+			 int passDays = 0,
+			 const std::string& otherHand = std::string(),
+			 int otherHandBpm = 0)
+{
+	checkEqual(a.qualifiesPass, pass, what + " qualifiesPass");
+	checkEqual(a.triggersDemote, demote, what + " triggersDemote");
+	checkEnum(a.verdict.kind, kind, what + " verdict kind");
+	checkEnum(a.verdict.passCheck, passCheck, what + " verdict passCheck");
+	checkEnum(a.verdict.cause, cause, what + " verdict cause");
+	checkEqual(a.verdict.workingBpm, workingBpm, what + " verdict workingBpm");
+	checkEqual(a.verdict.passDays, passDays, what + " verdict passDays");
+	checkEqual(a.verdict.otherHand, otherHand, what + " verdict otherHand");
+	checkEqual(
+	  a.verdict.otherHandBpm, otherHandBpm, what + " verdict otherHandBpm");
+}
+
+// ---------------------------------------------------------------------------
+// Fixed scenarios.
+
+void
+testAdvanceAndCrossHandAutoUnlock()
+{
+	std::vector<ScoreAttempt> attempts = {
+		// Two passes on the same day at 97.5% do not advance.
+		makeAttempt(
+		  pillarTrill, handLeft, 60, "2026-11-01 10:00:00", "S1", 97.5),
+		makeAttempt(
+		  pillarTrill, handLeft, 60, "2026-11-01 11:00:00", "S2", 97.8),
+		// A second distinct day advances Left 60 -> 65.
+		makeAttempt(
+		  pillarTrill, handLeft, 60, "2026-11-02 10:00:00", "S3", 97.4),
+		// A fast-track 98.6% on Left at 65 is capped because Right is still 60.
+		makeAttempt(
+		  pillarTrill, handLeft, 65, "2026-11-02 10:05:00", "S4", 98.6),
+	};
+
+	EvaluationResult r = evaluateAll(attempts);
+	const PillarSummary& trill = pillarById(r, pillarTrill);
+	check(trill.left.workingBpm == 65 && trill.left.cappedByOtherHand,
+		  "advance: Left capped at 65");
+	check(trill.right.workingBpm == 60 && trill.unlockedWorkingBpm == 60,
+		  "advance: Right 60 and unlocked 60");
+
+	// Right fast-tracks 60 -> 65; Left promotes 65 -> 70 at once.
+	attempts.push_back(makeAttempt(
+	  pillarTrill, handRight, 60, "2026-11-02 10:10:00", "S5", 98.7));
+	r = evaluateAll(attempts);
+	const PillarSummary& trill2 = pillarById(r, pillarTrill);
+	checkEqual(trill2.right.workingBpm, 65, "unlock: Right working");
+	check(trill2.left.workingBpm == 70 && !trill2.left.cappedByOtherHand,
+		  "unlock: Left promoted to 70 and uncapped");
+	check(trill2.unlockedWorkingBpm == 65 && trill2.left.peakVerifiedBpm == 70,
+		  "unlock: unlocked 65 and Left peak 70");
+}
+
+void
+testDemoteAndConsecutiveSoftFail()
+{
+	// Advance Left and Right to 65 first.
+	ScoreAttempt a1 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-01 10:00:00", "S1", 98.8);
+	ScoreAttempt a2 = makeAttempt(
+	  pillarDouble, handRight, 60, "2026-11-01 10:01:00", "S2", 98.8);
+	// One pass day on Left at 65, then one tension failure: not a demotion yet.
+	ScoreAttempt a3 = makeAttempt(
+	  pillarDouble, handLeft, 65, "2026-11-01 10:05:00", "S3", 97.4);
+	ScoreAttempt a4 = makeAttempt(
+	  pillarDouble, handLeft, 65, "2026-11-01 10:06:00", "S4", 97.6);
+	a4.tensionFlagged = true;
+	// An incomplete play does not break the streak and does not demote.
+	ScoreAttempt a5 = makeAttempt(
+	  pillarDouble, handLeft, 65, "2026-11-01 10:07:00", "S5", 80.0);
+	a5.completion = 0.50;
+	// The second tension or spread-gap failure in a row demotes 65 -> 60.
+	ScoreAttempt a6 = makeAttempt(
+	  pillarDouble, handLeft, 65, "2026-11-01 10:08:00", "S6", 97.6);
+	a6.fingerSpreadGapMs = 3.5;
+	// Right takes a hard demotion through two order swaps.
+	ScoreAttempt a7 = makeAttempt(
+	  pillarDouble, handRight, 65, "2026-11-01 10:09:00", "S7", 97.6);
+	a7.orderSwaps = 2;
+
+	const EvaluationResult r = evaluateAll({ a1, a2, a3, a4, a5, a6, a7 });
+	const PillarSummary& dbl = pillarById(r, pillarDouble);
+	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+
+	check(dbl.left.workingBpm == 60 && dbl.left.peakVerifiedBpm == 65 &&
+			dbl.left.currentEpoch == 1,
+		  "demote: Left after demotion");
+	check(dbl.left.passDaysAtWorking.empty(), "demote: pass days cleared");
+	check(dbl.right.workingBpm == 60 && dbl.right.peakVerifiedBpm == 65 &&
+			dbl.right.currentEpoch == 1,
+		  "demote: Right after demotion");
+	if (list.size() == 7) {
+		check(list[5].triggersDemote && list[6].triggersDemote,
+			  "demote: S6 and S7 mark triggersDemote");
+		checkVerdict(list[3],
+					 false,
+					 false,
+					 VerdictKind::SoftFailWarning,
+					 "demote: S4",
+					 PassCheck::TensionFlagged);
+		checkVerdict(list[4],
+					 false,
+					 false,
+					 VerdictKind::IncompleteIgnored,
+					 "demote: S5",
+					 PassCheck::CleanPass);
+		checkVerdict(list[5],
+					 false,
+					 true,
+					 VerdictKind::Demoted,
+					 "demote: S6",
+					 PassCheck::CleanPass,
+					 EpochCause::SoftFailStreak);
+		checkVerdict(list[6],
+					 false,
+					 true,
+					 VerdictKind::Demoted,
+					 "demote: S7",
+					 PassCheck::CleanPass,
+					 EpochCause::OrderSwaps);
+	} else {
+		check(false, "demote: expected 7 annotated attempts");
+	}
+}
+
+void
+testRatingAndRanks()
+{
+	check(std::fabs(bpmToRating(60) - 100.0) <= 1e-9, "bpmToRating(60) is 100");
+	check(std::fabs(bpmToRating(300) - 1200.0) <= 1e-9,
+		  "bpmToRating(300) is 1200");
+
+	// The result of the mapping to the last bit.
+	checkBits(bpmToRating(60), 100.0, "bpmToRating(60) bits");
+	checkBits(bpmToRating(65), 122.91666666666666, "bpmToRating(65) bits");
+	checkBits(bpmToRating(100), 283.33333333333331, "bpmToRating(100) bits");
+	checkBits(bpmToRating(150), 512.5, "bpmToRating(150) bits");
+	checkBits(
+	  bpmToRating(299.5), 1197.7083333333333, "bpmToRating(299.5) bits");
+	checkBits(bpmToRating(300), 1200.0, "bpmToRating(300) bits");
+	checkBits(bpmToRating(59), 100.0, "bpmToRating below the first anchor");
+	checkBits(bpmToRating(400), 1200.0, "bpmToRating above the last anchor");
+	check(std::isnan(bpmToRating(qnan)), "bpmToRating(NaN) is NaN");
+
+	struct TierCheck
+	{
+		double rating;
+		const char* want;
+	};
+	const TierCheck tiers[] = {
+		{ 100, "Iron" },	   { 200, "Bronze" },	{ 300, "Silver" },
+		{ 450, "Gold" },	   { 600, "Platinum" }, { 750, "Diamond" },
+		{ 900, "Jade" },	   { 1025, "Master" },	{ 1125, "Grandmaster" },
+		{ 1200, "Celestial" },
+	};
+	for (const TierCheck& t : tiers) {
+		const RankPosition pos = rankForRating(t.rating);
+		checkEqual(
+		  std::string(rankTiers[static_cast<std::size_t>(pos.index)].name),
+		  std::string(t.want),
+		  sformat("rank at %g", t.rating));
+	}
+
+	RankPosition pos = rankForRating(199.99);
+	checkEqual(pos.index, 0, "rank 199.99 index");
+	checkEqual(pos.nextIndex, 1, "rank 199.99 next");
+	checkBits(pos.nextRating, 200.0, "rank 199.99 next rating");
+	checkBits(pos.progress, 0.99990000000000012, "rank 199.99 progress");
+	pos = rankForRating(250);
+	checkBits(pos.progress, 0.5, "rank 250 progress");
+	pos = rankForRating(1199);
+	checkEqual(pos.index, 8, "rank 1199 index");
+	checkBits(pos.progress, 0.98666666666666669, "rank 1199 progress");
+	pos = rankForRating(1500);
+	checkEqual(pos.index, 9, "rank 1500 index");
+	checkEqual(pos.nextIndex, 9, "rank 1500 next is itself");
+	checkBits(pos.nextRating, 1200.0, "rank 1500 next rating");
+	checkBits(pos.progress, 1.0, "rank 1500 progress");
+	pos = rankForRating(50);
+	checkEqual(pos.index, 0, "rank below the floor is the first");
+	checkBits(pos.progress, 0.0, "rank below the floor progress");
+	pos = rankForRating(qnan);
+	checkEqual(pos.index, 0, "rank of NaN is the first");
+	check(std::isnan(pos.progress), "rank of NaN has NaN progress");
+
+	// 5 pillars at 120 BPM + 1 at 60 BPM: harmonic tempo 6 / (5/120 + 1/60).
+	std::vector<PillarSummary> pillars(6);
+	for (int i = 0; i < 5; ++i) {
+		pillars[static_cast<std::size_t>(i)].unlockedWorkingBpm = 120;
+		pillars[static_cast<std::size_t>(i)].peakVerifiedBpm = 180;
+	}
+	pillars[5].unlockedWorkingBpm = 60;
+	pillars[5].peakVerifiedBpm = 60;
+	const RatingSummary es = computeRatingSummary(pillars);
+	check(std::fabs(es.workingHarmonicBpm - 720.0 / 7.0) <= 1e-9,
+		  "harmonic working tempo is 720/7");
+	check(es.peakRating >= es.workingRating, "peak rating is at least working");
+
+	const RatingSummary empty = computeRatingSummary({});
+	checkBits(empty.workingRating, 100.0, "empty working rating");
+	checkBits(empty.peakRating, 100.0, "empty peak rating");
+	checkBits(empty.workingHarmonicBpm, 60.0, "empty working tempo");
+	checkBits(empty.peakHarmonicBpm, 60.0, "empty peak tempo");
+	checkEqual(empty.rankIndex, 0, "empty rank");
+	checkEqual(empty.nextRankIndex, 1, "empty next rank");
+	checkBits(empty.nextRankRating, 200.0, "empty next rank rating");
+	checkBits(empty.progressToNextRank, 0.0, "empty progress");
+
+	// The mapping and the rank table are consistent: ranks ascend and the
+	// first rank starts at the floor of the mapping.
+	checkBits(rankTiers.front().minRating,
+			  ratingAnchors.front().rating,
+			  "first rank starts at the mapping floor");
+	for (std::size_t i = 1; i < rankTiers.size(); ++i) {
+		check(rankTiers[i].minRating > rankTiers[i - 1].minRating,
+			  "ranks ascend");
+	}
+}
+
+void
+testDemoteClampsOtherHandCrossHandLock()
+{
+	// Left climbs to 70 while Right is 65, then Right demotes 65 -> 60.
+	const std::vector<ScoreAttempt> attempts = {
+		makeAttempt(
+		  pillarTrill, handLeft, 60, "2026-01-01 10:00:00", "S1", 99.0),
+		makeAttempt(
+		  pillarTrill, handRight, 60, "2026-01-01 10:01:00", "S2", 99.0),
+		makeAttempt(
+		  pillarTrill, handLeft, 65, "2026-01-01 10:02:00", "S3", 99.0),
+		makeAttempt(
+		  pillarTrill, handRight, 65, "2026-01-01 10:03:00", "S4", 90.0),
+	};
+
+	const EvaluationResult r = evaluateAll(attempts);
+	const PillarSummary& trill = pillarById(r, pillarTrill);
+	check(trill.right.workingBpm == 60 && trill.left.workingBpm == 65,
+		  "clamp: Left 65 and Right 60");
+	check(trill.left.currentEpoch == 1 &&
+			trill.left.epochStartedAt == "2026-01-01 10:03:00",
+		  "clamp: Left epoch incremented on the clamp");
+	check(!trill.left.epochs.empty() &&
+			trill.left.epochs.back().type == EpochEventType::Demote,
+		  "clamp: Left has a demote event");
+	checkEqual(trill.left.peakVerifiedBpm, 70, "clamp: Left peak preserved");
+}
+
+void
+testNonFiniteMetricsRejected()
+{
+	ScoreAttempt nanAttempt = makeAttempt(
+	  pillarTrill, handLeft, 60, "2026-01-01 10:00:00", "S_nan", qnan);
+	nanAttempt.half1.wifePercent = qnan;
+	nanAttempt.fingerSpreadGapMs = pinf;
+
+	ScoreAttempt infComp = makeAttempt(
+	  pillarTrill, handLeft, 60, "2026-01-01 10:01:00", "S_inf", 99.0);
+	infComp.completion = qnan;
+
+	const EvaluationResult r = evaluateAll({ nanAttempt, infComp });
+	const PillarSummary& trill = pillarById(r, pillarTrill);
+	check(trill.left.workingBpm == 60 && trill.left.passDaysAtWorking.empty(),
+		  "non-finite attempts changed the working state");
+	check(!std::isnan(trill.left.latestHalf1Wife) &&
+			!std::isinf(trill.left.latestSpreadGapMs),
+		  "non-finite metrics leaked into the hand progress");
+	for (const ScoreAttempt& a : attemptsOf(r, pillarTrill)) {
+		check(!a.qualifiesPass && !a.triggersDemote,
+			  "non-finite attempt " + a.scoreKey + " must not pass or demote");
+		checkEnum(a.verdict.kind,
+				  VerdictKind::NonFiniteIgnored,
+				  "non-finite attempt " + a.scoreKey + " verdict");
+	}
+}
+
+void
+testSpreadGapMarvelousSdCeilingGuard()
+{
+	// Left 60 BPM with both fingers at or under 16.0 ms passes and fast-tracks
+	// 60 -> 65 despite a 3.13 ms gap.
+	ScoreAttempt leftClean = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "S_LD_CLEAN", 99.48);
+	leftClean.half1.wifePercent = 99.51;
+	leftClean.half2.wifePercent = 99.46;
+	leftClean.columns[0].col = 0;
+	leftClean.columns[0].hits = 512;
+	leftClean.columns[0].sdMs = 15.63;
+	leftClean.columns[1].col = 1;
+	leftClean.columns[1].hits = 512;
+	leftClean.columns[1].sdMs = 12.50;
+	leftClean.fingerSpreadGapMs = 3.13;
+
+	// Right uses columns 2 and 3.
+	ScoreAttempt rightClean = makeAttempt(
+	  pillarDouble, handRight, 60, "2026-11-10 10:02:00", "S_RD_CLEAN", 99.48);
+	rightClean.half1.wifePercent = 99.51;
+	rightClean.half2.wifePercent = 99.46;
+	rightClean.columns[2].col = 2;
+	rightClean.columns[2].hits = 512;
+	rightClean.columns[2].sdMs = 12.50;
+	rightClean.columns[3].col = 3;
+	rightClean.columns[3].hits = 512;
+	rightClean.columns[3].sdMs = 15.63;
+	rightClean.fingerSpreadGapMs = 3.13;
+
+	EvaluationResult r = evaluateAll({ leftClean, rightClean });
+	PillarSummary dbl = pillarById(r, pillarDouble);
+	check(dbl.left.workingBpm == 65 && dbl.right.workingBpm == 65,
+		  "spread: both hands fast-tracked to 65");
+	for (const ScoreAttempt& a : attemptsOf(r, pillarDouble)) {
+		check(a.qualifiesPass && !a.triggersDemote,
+			  "spread: sub-16 ms play " + a.scoreKey + " passes");
+	}
+
+	// A 19.5 ms finger with a 4.5 ms gap fails the gate; the second failure in
+	// a row demotes.
+	ScoreAttempt bad1 = makeAttempt(
+	  pillarDouble, handLeft, 65, "2026-11-10 10:05:00", "S_LD_BAD1", 98.9);
+	bad1.columns[0].col = 0;
+	bad1.columns[0].hits = 512;
+	bad1.columns[0].sdMs = 19.5;
+	bad1.columns[1].col = 1;
+	bad1.columns[1].hits = 512;
+	bad1.columns[1].sdMs = 15.0;
+	bad1.fingerSpreadGapMs = 4.5;
+
+	ScoreAttempt bad2 = makeAttempt(
+	  pillarDouble, handLeft, 65, "2026-11-10 10:06:00", "S_LD_BAD2", 98.9);
+	bad2.columns[0].col = 0;
+	bad2.columns[0].hits = 512;
+	bad2.columns[0].sdMs = 19.5;
+	bad2.columns[1].col = 1;
+	bad2.columns[1].hits = 512;
+	bad2.columns[1].sdMs = 15.0;
+	bad2.fingerSpreadGapMs = 4.5;
+
+	// A NaN deviation on a column with hits is rejected.
+	ScoreAttempt nanCol = makeAttempt(
+	  pillarDouble, handRight, 65, "2026-11-10 10:07:00", "S_RD_NANCOL", 99.2);
+	nanCol.columns[2].col = 2;
+	nanCol.columns[2].hits = 512;
+	nanCol.columns[2].sdMs = qnan;
+	nanCol.columns[3].col = 3;
+	nanCol.columns[3].hits = 512;
+	nanCol.columns[3].sdMs = 12.0;
+	nanCol.fingerSpreadGapMs = 3.5;
+
+	r = evaluateAll({ leftClean, rightClean, bad1, bad2, nanCol });
+	dbl = pillarById(r, pillarDouble);
+	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+	check(dbl.left.workingBpm == 60 && dbl.left.currentEpoch == 1,
+		  "spread: Left demoted 65 -> 60 after two high-SD failures");
+	if (list.size() == 5) {
+		check(!list[2].qualifiesPass && !list[2].triggersDemote,
+			  "spread: first high-SD failure does not demote");
+		check(!list[3].qualifiesPass && list[3].triggersDemote,
+			  "spread: second high-SD failure demotes");
+		check(dbl.right.workingBpm == 65 && !list[4].qualifiesPass,
+			  "spread: NaN column deviation rejected");
+	} else {
+		check(false, "spread: expected 5 annotated attempts");
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios with every field spelled out.
+
+// A zero-hit column may carry a NaN deviation. The spread gate takes the larger
+// of the two deviations, which is then NaN and never above the ceiling, so such
+// a play is not failed on the gap even beside a 20 ms finger.
+void
+testSpreadGateWithNanZeroHitColumn()
+{
+	ScoreAttempt a = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "G1a", 99.0);
+	a.fingerSpreadGapMs = 5.0;
+	a.columns[0].hits = 512;
+	a.columns[0].sdMs = 20;
+	a.columns[1].hits = 0;
+	a.columns[1].sdMs = qnan;
+	ScoreAttempt b = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:01:00", "G1b", 99.0);
+	b.fingerSpreadGapMs = 5.0;
+	b.columns[0].hits = 512;
+	b.columns[0].sdMs = 20;
+	b.columns[1].hits = 0;
+	b.columns[1].sdMs = 10;
+
+	const EvaluationResult r = evaluateAll({ b, a });
+	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+	if (list.size() != 2) {
+		check(false, "G1: expected 2 attempts");
+		return;
+	}
+	checkVerdict(list[0],
+				 true,
+				 false,
+				 VerdictKind::Advanced,
+				 "G1 a",
+				 PassCheck::CleanPass,
+				 EpochCause::FastTrack,
+				 65);
+	// b is checked after the hand moved to 65, so it is off the working tempo;
+	// its pass check fails on the spread gate because its second finger is a
+	// real 10 ms.
+	checkVerdict(list[1],
+				 false,
+				 false,
+				 VerdictKind::OffWorkingBpm,
+				 "G1 b",
+				 PassCheck::SpreadGapExceeded,
+				 EpochCause::FastTrack,
+				 65);
+
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	HandWant left;
+	left.working = 65;
+	left.peak = 65;
+	left.latestHalf1 = 99.0;
+	left.latestHalf2 = 99.0;
+	left.latestGap = 5.0;
+	left.events = 1;
+	checkHand(p.left, "left", left, "G1");
+	checkEvent(p.left,
+			   0,
+			   0,
+			   "2026-11-10 10:00:00",
+			   60,
+			   65,
+			   EpochEventType::Advance,
+			   "G1a",
+			   EpochCause::FastTrack,
+			   "",
+			   0,
+			   "G1 event");
+	checkHand(p.right, "right", HandWant(), "G1");
+	checkEqual(p.unlockedWorkingBpm, 60, "G1 unlocked");
+	checkEqual(p.peakVerifiedBpm, 60, "G1 peak");
+	checkEnum(p.gating, GatingKind::RightPacing, "G1 gating");
+	checkEqual(p.totalAttempts, 2, "G1 total");
+	checkBits(p.workingRating, 100.0, "G1 working rating");
+	checkBits(r.rating.workingRating, 100.00000000000003, "G1 overall rating");
+	checkBits(
+	  r.rating.workingHarmonicBpm, 60.000000000000007, "G1 harmonic tempo");
+	checkBits(r.rating.progressToNextRank,
+			  2.8421709430404008e-16,
+			  "G1 progress to the next rank");
+
+	// Without the NaN column, the 20 ms finger decides and the gap fails the
+	// play.
+	const EvaluationResult r2 = evaluateAll({ b });
+	checkVerdict(attemptsOf(r2, pillarDouble)[0],
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "G1 b alone",
+				 PassCheck::SpreadGapExceeded);
+}
+
+// Grade text is compared after trimming white space and ignoring case. Failed
+// and invalid plays withhold a pass but never demote, and any play at the
+// working tempo that is not a soft failure resets the soft-fail streak.
+void
+testFailedGradeInvalidAndStreakReset()
+{
+	ScoreAttempt f1 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "G2a", 99.0);
+	f1.grade = " failed ";
+	ScoreAttempt t1 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:01:00", "G2b", 97.5);
+	t1.tensionFlagged = true;
+	ScoreAttempt f2 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:02:00", "G2c", 99.0);
+	f2.grade = "FAILED\xC2\xA0";
+	ScoreAttempt t2 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:03:00", "G2d", 97.5);
+	t2.tensionFlagged = true;
+	ScoreAttempt inv = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:04:00", "G2e", 99.0);
+	inv.etternaValid = false;
+	ScoreAttempt t3 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:05:00", "G2f", 97.5);
+	t3.tensionFlagged = true;
+	ScoreAttempt t4 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:06:00", "G2g", 97.5);
+	t4.tensionFlagged = true;
+
+	const EvaluationResult r = evaluateAll({ f1, t1, f2, t2, inv, t3, t4 });
+	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+	if (list.size() != 7) {
+		check(false, "G2: expected 7 attempts");
+		return;
+	}
+	checkVerdict(list[0],
+				 false,
+				 false,
+				 VerdictKind::NotPassed,
+				 "G2 a",
+				 PassCheck::FailedGrade);
+	checkVerdict(list[1],
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "G2 b",
+				 PassCheck::TensionFlagged);
+	checkVerdict(list[2],
+				 false,
+				 false,
+				 VerdictKind::NotPassed,
+				 "G2 c",
+				 PassCheck::FailedGrade);
+	checkVerdict(list[3],
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "G2 d",
+				 PassCheck::TensionFlagged);
+	checkVerdict(list[4],
+				 false,
+				 false,
+				 VerdictKind::NotPassed,
+				 "G2 e",
+				 PassCheck::InvalidatedScore);
+	checkVerdict(list[5],
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "G2 f",
+				 PassCheck::TensionFlagged);
+	checkVerdict(list[6],
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "G2 g",
+				 PassCheck::CleanPass,
+				 EpochCause::SoftFailStreak);
+
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	HandWant left;
+	left.epoch = 1;
+	left.startedAt = "2026-11-10 10:06:00";
+	left.latestHalf1 = 97.5;
+	left.latestHalf2 = 97.5;
+	left.events = 1;
+	checkHand(p.left, "left", left, "G2");
+	// A demotion at the floor still counts as an epoch and logs 60 -> 60.
+	checkEvent(p.left,
+			   0,
+			   1,
+			   "2026-11-10 10:06:00",
+			   60,
+			   60,
+			   EpochEventType::Demote,
+			   "G2g",
+			   EpochCause::SoftFailStreak,
+			   "",
+			   0,
+			   "G2 event");
+	checkHand(p.right, "right", HandWant(), "G2");
+	checkEnum(p.gating, GatingKind::Balanced, "G2 gating");
+	checkEqual(p.totalAttempts, 7, "G2 total");
+}
+
+// A hand other than "right" is the left hand. Attempts equal on date and key
+// are ordered by hand text.
+void
+testBothHandAndTieOrder()
+{
+	ScoreAttempt x1 = makeAttempt(
+	  pillarDouble, handBoth, 60, "2026-11-10 10:00:00", "G3a", 99.0);
+	ScoreAttempt x2 = makeAttempt(
+	  pillarDouble, handRight, 60, "2026-11-10 10:00:00", "G3b", 99.0);
+	ScoreAttempt x3 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "G3b", 97.0);
+	x3.half1.wifePercent = 96.99;
+
+	const EvaluationResult r = evaluateAll({ x2, x3, x1 });
+	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+	if (list.size() != 3) {
+		check(false, "G3: expected 3 attempts");
+		return;
+	}
+	checkEqual(list[0].scoreKey, std::string("G3a"), "G3 order 0");
+	checkEqual(list[1].scoreKey, std::string("G3b"), "G3 order 1 key");
+	checkEqual(list[1].hand, std::string("left"), "G3 order 1 hand");
+	checkEqual(list[2].hand, std::string("right"), "G3 order 2 hand");
+	checkEqual(list[0].hand, std::string("both"), "G3 hand is echoed");
+	checkVerdict(list[0],
+				 true,
+				 false,
+				 VerdictKind::Advanced,
+				 "G3 a",
+				 PassCheck::CleanPass,
+				 EpochCause::FastTrack,
+				 65);
+	checkVerdict(list[1],
+				 false,
+				 false,
+				 VerdictKind::OffWorkingBpm,
+				 "G3 b left",
+				 PassCheck::BelowWifeFloor,
+				 EpochCause::FastTrack,
+				 65);
+	checkVerdict(list[2],
+				 true,
+				 false,
+				 VerdictKind::Advanced,
+				 "G3 b right",
+				 PassCheck::CleanPass,
+				 EpochCause::FastTrack,
+				 65);
+
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	HandWant left;
+	left.working = 65;
+	left.peak = 65;
+	left.latestHalf1 = 96.99;
+	left.latestHalf2 = 97.0;
+	left.events = 1;
+	checkHand(p.left, "left", left, "G3");
+	HandWant right;
+	right.working = 65;
+	right.peak = 65;
+	right.latestHalf1 = 99.0;
+	right.latestHalf2 = 99.0;
+	right.events = 1;
+	checkHand(p.right, "right", right, "G3");
+	checkEnum(p.gating, GatingKind::Balanced, "G3 gating");
+	checkBits(p.workingRating, 122.91666666666666, "G3 pillar rating");
+	checkBits(r.rating.workingRating, 103.57142857142857, "G3 overall rating");
+	checkBits(
+	  r.rating.workingHarmonicBpm, 60.779220779220779, "G3 harmonic tempo");
+	checkBits(r.rating.progressToNextRank,
+			  0.035714285714285691,
+			  "G3 progress to the next rank");
+}
+
+struct EdgeCase
+{
+	const char* name;
+	std::function<void(ScoreAttempt&)> change;
+	bool pass;
+	bool demote;
+	VerdictKind kind;
+	PassCheck passCheck;
+	EpochCause cause;
+	int verdictWorking;
+	int verdictPassDays;
+	int leftWorking;
+	int leftEpoch;
+	std::size_t leftDays;
+};
+
+// Each threshold at its exact edge, on a single 97.0% play at 60 BPM.
+void
+testThresholdEdges()
+{
+	const PassCheck cp = PassCheck::CleanPass;
+	const EpochCause ft = EpochCause::FastTrack;
+	const VerdictKind progress = VerdictKind::CleanPassProgress;
+	const VerdictKind notPassed = VerdictKind::NotPassed;
+	const VerdictKind soft = VerdictKind::SoftFailWarning;
+	const VerdictKind demoted = VerdictKind::Demoted;
+	const auto setWife = [](double overall, double h1, double h2) {
+		return [=](ScoreAttempt& a) {
+			a.overallWife = overall;
+			a.half1.wifePercent = h1;
+			a.half2.wifePercent = h2;
+		};
+	};
+
+	const std::vector<EdgeCase> cases = {
+		{ "wife 97.0",
+		  setWife(97.0, 97.0, 97.0),
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "wife 96.99",
+		  setWife(96.99, 97.0, 97.0),
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::BelowWifeFloor,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "wife 98.5",
+		  setWife(98.5, 98.5, 98.5),
+		  true,
+		  false,
+		  VerdictKind::Advanced,
+		  cp,
+		  ft,
+		  65,
+		  0,
+		  65,
+		  0,
+		  0 },
+		{ "half 98.49",
+		  setWife(98.5, 98.49, 98.5),
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "overall 95.5",
+		  setWife(95.5, 97.0, 97.0),
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::BelowWifeFloor,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "overall 95.49",
+		  setWife(95.49, 97.0, 97.0),
+		  false,
+		  true,
+		  demoted,
+		  cp,
+		  EpochCause::OverallWifeLow,
+		  0,
+		  0,
+		  60,
+		  1,
+		  0 },
+		{ "half1 95.0",
+		  setWife(97.0, 95.0, 97.0),
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::BelowWifeFloor,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "half2 94.99",
+		  setWife(97.0, 97.0, 94.99),
+		  false,
+		  true,
+		  demoted,
+		  cp,
+		  EpochCause::Half2WifeLow,
+		  0,
+		  0,
+		  60,
+		  1,
+		  0 },
+		{ "half1 94.99",
+		  setWife(97.0, 94.99, 97.0),
+		  false,
+		  true,
+		  demoted,
+		  cp,
+		  EpochCause::Half1WifeLow,
+		  0,
+		  0,
+		  60,
+		  1,
+		  0 },
+		{ "cb 1.5",
+		  [](ScoreAttempt& a) { a.maxFingerCbShare = 1.5; },
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::CbShareExceeded,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "cb 1.49",
+		  [](ScoreAttempt& a) { a.maxFingerCbShare = 1.49; },
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "cb 3.0",
+		  [](ScoreAttempt& a) { a.maxFingerCbShare = 3.0; },
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::CbShareExceeded,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "cb 3.01",
+		  [](ScoreAttempt& a) { a.maxFingerCbShare = 3.01; },
+		  false,
+		  true,
+		  demoted,
+		  cp,
+		  EpochCause::CbShareHigh,
+		  0,
+		  0,
+		  60,
+		  1,
+		  0 },
+		{ "swaps 1",
+		  [](ScoreAttempt& a) { a.orderSwaps = 1; },
+		  false,
+		  false,
+		  notPassed,
+		  PassCheck::OrderSwapsDetected,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "swaps 2",
+		  [](ScoreAttempt& a) { a.orderSwaps = 2; },
+		  false,
+		  true,
+		  demoted,
+		  cp,
+		  EpochCause::OrderSwaps,
+		  0,
+		  0,
+		  60,
+		  1,
+		  0 },
+		{ "gap 3.0 sd 20",
+		  [](ScoreAttempt& a) {
+			  a.fingerSpreadGapMs = 3.0;
+			  a.columns[0].hits = 9;
+			  a.columns[0].sdMs = 20;
+		  },
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "gap 3.01 sd 20",
+		  [](ScoreAttempt& a) {
+			  a.fingerSpreadGapMs = 3.01;
+			  a.columns[0].hits = 9;
+			  a.columns[0].sdMs = 20;
+		  },
+		  false,
+		  false,
+		  soft,
+		  PassCheck::SpreadGapExceeded,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "gap 3.01 sd 16.0",
+		  [](ScoreAttempt& a) {
+			  a.fingerSpreadGapMs = 3.01;
+			  a.columns[0].hits = 9;
+			  a.columns[0].sdMs = 16.0;
+		  },
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "gap 3.01 no hits",
+		  [](ScoreAttempt& a) { a.fingerSpreadGapMs = 3.01; },
+		  false,
+		  false,
+		  soft,
+		  PassCheck::SpreadGapExceeded,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "completion 0.75",
+		  [](ScoreAttempt& a) { a.completion = 0.75; },
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "completion 0.74",
+		  [](ScoreAttempt& a) { a.completion = 0.74; },
+		  false,
+		  false,
+		  VerdictKind::IncompleteIgnored,
+		  cp,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+		{ "no replay ignores finger fields",
+		  [](ScoreAttempt& a) {
+			  a.hasReplay = false;
+			  a.orderSwaps = 5;
+			  a.maxFingerCbShare = 9;
+			  a.fingerSpreadGapMs = 9;
+		  },
+		  true,
+		  false,
+		  progress,
+		  cp,
+		  ft,
+		  60,
+		  1,
+		  60,
+		  0,
+		  1 },
+		{ "no replay keeps tension",
+		  [](ScoreAttempt& a) {
+			  a.hasReplay = false;
+			  a.tensionFlagged = true;
+		  },
+		  false,
+		  false,
+		  soft,
+		  PassCheck::TensionFlagged,
+		  ft,
+		  0,
+		  0,
+		  60,
+		  0,
+		  0 },
+	};
+
+	for (const EdgeCase& c : cases) {
+		ScoreAttempt a = makeAttempt(
+		  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "T", 97.0);
+		c.change(a);
+		const EvaluationResult r = evaluateAll({ a });
+		const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+		const std::string what = std::string("edge ") + c.name;
+		if (list.size() != 1) {
+			check(false, what + ": expected 1 attempt");
+			continue;
+		}
+		checkVerdict(list[0],
+					 c.pass,
+					 c.demote,
+					 c.kind,
+					 what,
+					 c.passCheck,
+					 c.cause,
+					 c.verdictWorking,
+					 c.verdictPassDays);
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		checkEqual(p.left.workingBpm, c.leftWorking, what + " left working");
+		checkEqual(p.left.currentEpoch, c.leftEpoch, what + " left epoch");
+		checkEqual(p.left.passDaysAtWorking.size(), c.leftDays, what + " days");
+		checkEqual(p.right.currentEpoch, 0, what + " right epoch");
+	}
+}
+
+void
+testDemoteAtFloorLogsEvent()
+{
+	const EvaluationResult r = evaluateAll({ makeAttempt(
+	  pillarDouble, handRight, 60, "2026-11-10 10:00:00", "G6", 90.0) });
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	checkHand(p.left, "left", HandWant(), "G6");
+	HandWant right;
+	right.epoch = 1;
+	right.startedAt = "2026-11-10 10:00:00";
+	right.latestHalf1 = 90.0;
+	right.latestHalf2 = 90.0;
+	right.events = 1;
+	checkHand(p.right, "right", right, "G6");
+	checkEvent(p.right,
+			   0,
+			   1,
+			   "2026-11-10 10:00:00",
+			   60,
+			   60,
+			   EpochEventType::Demote,
+			   "G6",
+			   EpochCause::OverallWifeLow,
+			   "",
+			   0,
+			   "G6 event");
+	checkVerdict(attemptsOf(r, pillarDouble)[0],
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "G6",
+				 PassCheck::CleanPass,
+				 EpochCause::OverallWifeLow);
+}
+
+// A pass day is the first ten bytes of the trimmed date text, but attempts are
+// ordered by the untrimmed text: a leading space sorts first, a leading
+// no-break space sorts after every digit.
+void
+testPassDayExtraction()
+{
+	ScoreAttempt q1 = makeAttempt(pillarDouble,
+								  handLeft,
+								  60,
+								  " \xC2\xA0"
+								  "2026-03-04 09:00:00",
+								  "G7d",
+								  97.5);
+	ScoreAttempt q2 = makeAttempt(
+	  pillarDouble, handLeft, 60, "2026-03-04 10:00:00", "G7e", 97.5);
+	ScoreAttempt q3 =
+	  makeAttempt(pillarDouble, handLeft, 60, "2026-03-05", "G7f", 97.5);
+
+	EvaluationResult r = evaluateAll({ q3, q2, q1 });
+	std::vector<ScoreAttempt> list = attemptsOf(r, pillarDouble);
+	if (list.size() == 3) {
+		checkEqual(list[0].scoreKey, std::string("G7d"), "G7 order 0");
+		checkVerdict(list[0],
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "G7 d",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 60,
+					 1);
+		checkVerdict(list[1],
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "G7 e",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 60,
+					 1);
+		checkVerdict(list[2],
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "G7 f",
+					 PassCheck::CleanPass,
+					 EpochCause::TwoPassDays,
+					 65);
+	} else {
+		check(false, "G7: expected 3 attempts");
+	}
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	checkEvent(p.left,
+			   0,
+			   0,
+			   "2026-03-05",
+			   60,
+			   65,
+			   EpochEventType::Advance,
+			   "G7f",
+			   EpochCause::TwoPassDays,
+			   "",
+			   0,
+			   "G7 event");
+
+	// A leading no-break space sorts last, so the same attempt arrives after
+	// the hand has moved on.
+	ScoreAttempt n1 = makeAttempt(pillarDouble,
+								  handLeft,
+								  60,
+								  "\xC2\xA0"
+								  "2026-03-04 09:00:00",
+								  "G7a",
+								  97.5);
+	r = evaluateAll({ n1, q2, q3 });
+	list = attemptsOf(r, pillarDouble);
+	if (list.size() == 3) {
+		checkEqual(list[2].scoreKey, std::string("G7a"), "G7 nbsp sorts last");
+		checkVerdict(list[2],
+					 true,
+					 false,
+					 VerdictKind::OffWorkingBpm,
+					 "G7 a",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 65);
+	} else {
+		check(false, "G7: expected 3 attempts in the second run");
+	}
+}
+
+// A hand that earned its step while the other hand is behind keeps waiting;
+// when the other hand advances, the waiting hand takes its step at once with
+// a cause that names the other hand.
+void
+testWaitingHandIsReleased()
+{
+	const std::vector<ScoreAttempt> attempts = {
+		makeAttempt(
+		  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "G8a", 99.0),
+		makeAttempt(
+		  pillarDouble, handLeft, 65, "2026-11-10 10:01:00", "G8b", 99.0),
+		makeAttempt(
+		  pillarDouble, handLeft, 65, "2026-11-11 10:01:00", "G8c", 97.5),
+		makeAttempt(
+		  pillarDouble, handRight, 60, "2026-11-12 10:01:00", "G8d", 97.5),
+		makeAttempt(
+		  pillarDouble, handRight, 60, "2026-11-13 10:01:00", "G8e", 97.5),
+	};
+	const EvaluationResult r = evaluateAll(attempts);
+	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+	if (list.size() != 5) {
+		check(false, "G8: expected 5 attempts");
+		return;
+	}
+	checkVerdict(list[0],
+				 true,
+				 false,
+				 VerdictKind::Advanced,
+				 "G8 a",
+				 PassCheck::CleanPass,
+				 EpochCause::FastTrack,
+				 65);
+	checkVerdict(list[1],
+				 true,
+				 false,
+				 VerdictKind::CappedByOtherHand,
+				 "G8 b",
+				 PassCheck::CleanPass,
+				 EpochCause::FastTrack,
+				 65,
+				 0,
+				 "right",
+				 60);
+	checkVerdict(list[2],
+				 true,
+				 false,
+				 VerdictKind::CappedByOtherHand,
+				 "G8 c",
+				 PassCheck::CleanPass,
+				 EpochCause::FastTrack,
+				 65,
+				 0,
+				 "right",
+				 60);
+	checkVerdict(list[3],
+				 true,
+				 false,
+				 VerdictKind::CleanPassProgress,
+				 "G8 d",
+				 PassCheck::CleanPass,
+				 EpochCause::FastTrack,
+				 60,
+				 1);
+	checkVerdict(list[4],
+				 true,
+				 false,
+				 VerdictKind::Advanced,
+				 "G8 e",
+				 PassCheck::CleanPass,
+				 EpochCause::TwoPassDays,
+				 65);
+
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	HandWant left;
+	left.working = 70;
+	left.peak = 70;
+	left.latestHalf1 = 97.5;
+	left.latestHalf2 = 97.5;
+	left.events = 2;
+	checkHand(p.left, "left", left, "G8");
+	checkEvent(p.left,
+			   0,
+			   0,
+			   "2026-11-10 10:00:00",
+			   60,
+			   65,
+			   EpochEventType::Advance,
+			   "G8a",
+			   EpochCause::FastTrack,
+			   "",
+			   0,
+			   "G8 left event 0");
+	checkEvent(p.left,
+			   1,
+			   0,
+			   "2026-11-13 10:01:00",
+			   65,
+			   70,
+			   EpochEventType::Advance,
+			   "G8e",
+			   EpochCause::OtherHandAdvanced,
+			   "right",
+			   65,
+			   "G8 left event 1");
+	HandWant right;
+	right.working = 65;
+	right.peak = 65;
+	right.latestHalf1 = 97.5;
+	right.latestHalf2 = 97.5;
+	right.events = 1;
+	checkHand(p.right, "right", right, "G8");
+	checkEvent(p.right,
+			   0,
+			   0,
+			   "2026-11-13 10:01:00",
+			   60,
+			   65,
+			   EpochEventType::Advance,
+			   "G8e",
+			   EpochCause::TwoPassDays,
+			   "",
+			   0,
+			   "G8 right event");
+	checkEqual(p.unlockedWorkingBpm, 65, "G8 unlocked");
+	checkEqual(p.peakVerifiedBpm, 65, "G8 peak");
+	checkEnum(p.gating, GatingKind::RightPacing, "G8 gating");
+	checkBits(p.workingRating, 122.91666666666666, "G8 working rating");
+	checkBits(p.peakRating, 122.91666666666666, "G8 peak rating");
+}
+
+// The cap mid-climb: the gating and the waiting state before release.
+void
+testCappedStateBeforeRelease()
+{
+	const EvaluationResult r = evaluateAll(
+	  { makeAttempt(
+		  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "C1", 99.0),
+		makeAttempt(
+		  pillarDouble, handLeft, 65, "2026-11-10 10:01:00", "C2", 99.0) });
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	HandWant left;
+	left.working = 65;
+	left.peak = 65;
+	left.capped = true;
+	left.days = { "2026-11-10" };
+	left.progress = 1.0;
+	left.gate = NextGateKind::LockedByOtherHand;
+	left.latestHalf1 = 99.0;
+	left.latestHalf2 = 99.0;
+	left.events = 1;
+	checkHand(p.left, "left", left, "capped");
+	checkEnum(p.gating, GatingKind::LeftCapped, "capped gating");
+	checkEqual(p.unlockedWorkingBpm, 60, "capped unlocked");
+}
+
+void
+testClimbToTheTopAndMastery()
+{
+	std::vector<ScoreAttempt> climb;
+	for (int s = 0; s <= 48; ++s) {
+		const int bpm = minBpm + s * bpmStep;
+		climb.push_back(makeAttempt(
+		  pillarDouble,
+		  handLeft,
+		  bpm,
+		  sformat("2026-%02d-%02d 10:00:00", 1 + s / 28, 1 + s % 28),
+		  sformat("C%02dL", s),
+		  99.0));
+		climb.push_back(makeAttempt(
+		  pillarDouble,
+		  handRight,
+		  bpm,
+		  sformat("2026-%02d-%02d 11:00:00", 1 + s / 28, 1 + s % 28),
+		  sformat("C%02dR", s),
+		  99.0));
+	}
+	const EvaluationResult r = evaluateAll(climb);
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	checkEqual(p.left.workingBpm, 300, "climb Left top");
+	checkEqual(p.right.workingBpm, 300, "climb Right top");
+	check(!p.left.cappedByOtherHand && !p.right.cappedByOtherHand,
+		  "climb: nothing capped at the top");
+	checkEqual(
+	  p.left.epochs.size(), static_cast<std::size_t>(48), "climb Left events");
+	checkEqual(p.right.epochs.size(),
+			   static_cast<std::size_t>(48),
+			   "climb Right events");
+	checkEnum(p.left.nextGate, NextGateKind::Mastered, "climb Left gate");
+	checkEnum(p.right.nextGate, NextGateKind::Mastered, "climb Right gate");
+	checkBits(p.left.progressToNext, 1.0, "climb Left progress");
+	checkEnum(p.gating, GatingKind::BothMastered, "climb gating");
+	checkEqual(p.totalAttempts, 98, "climb total");
+	checkBits(p.workingRating, 1200.0, "climb pillar rating");
+	checkBits(p.peakRating, 1200.0, "climb pillar peak rating");
+	checkEqual(p.rankIndex, 9, "climb pillar rank");
+	checkBits(
+	  r.rating.workingRating, 142.30769230769235, "climb overall rating");
+	checkBits(
+	  r.rating.workingHarmonicBpm, 69.230769230769241, "climb harmonic tempo");
+	checkEqual(r.rating.rankIndex, 0, "climb overall rank");
+
+	const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+	if (list.size() == 98) {
+		checkVerdict(list[92],
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "climb 295",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 295);
+		checkVerdict(list[94],
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "climb 300",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 300);
+		checkVerdict(list[96],
+					 true,
+					 false,
+					 VerdictKind::CleanPassAtMaxBpm,
+					 "climb max Left");
+		checkVerdict(list[97],
+					 true,
+					 false,
+					 VerdictKind::CleanPassAtMaxBpm,
+					 "climb max Right");
+	} else {
+		check(false, "climb: expected 98 attempts");
+	}
+
+	// The input order does not matter.
+	std::vector<ScoreAttempt> reversed(climb.rbegin(), climb.rend());
+	const EvaluationResult r2 = evaluateAll(reversed);
+	check(pillarById(r2, pillarDouble).left.epochs.size() == 48 &&
+			pillarById(r2, pillarDouble).right.workingBpm == 300,
+		  "climb: reversed input gives the same result");
+
+	// All six pillars at the top give the top rating and rank.
+	std::vector<ScoreAttempt> all;
+	for (std::string_view id : pillarIds) {
+		for (ScoreAttempt a : climb) {
+			a.pillarId = std::string(id);
+			a.scoreKey = std::string(id) + a.scoreKey;
+			all.push_back(a);
+		}
+	}
+	const EvaluationResult full = evaluateAll(all);
+	checkBits(full.rating.workingRating, 1200.0, "all top: rating");
+	checkBits(full.rating.peakRating, 1200.0, "all top: peak rating");
+	checkBits(full.rating.workingHarmonicBpm, 300.0, "all top: tempo");
+	checkEqual(full.rating.rankIndex, 9, "all top: rank");
+	checkEqual(full.rating.nextRankIndex, 9, "all top: next rank");
+	checkBits(full.rating.nextRankRating, 1200.0, "all top: next rating");
+	checkBits(full.rating.progressToNextRank, 1.0, "all top: progress");
+}
+
+void
+testResultShapeAndOverwrittenFields()
+{
+	// Attempts of an unknown pillar are dropped; every known pillar is present.
+	const EvaluationResult r = evaluateAll({ makeAttempt(
+	  "nope", handLeft, 60, "2026-11-10 10:00:00", "G10", 99.0) });
+	checkEqual(r.pillars.size(), pillarIds.size(), "G10 pillar count");
+	checkEqual(r.attemptsByPillar.size(), pillarIds.size(), "G10 list count");
+	for (std::size_t i = 0; i < pillarIds.size(); ++i) {
+		checkEqual(r.pillars[i].id, std::string(pillarIds[i]), "pillar order");
+		checkEqual(r.pillars[i].totalAttempts, 0, "G10 no attempts");
+		checkEnum(r.pillars[i].gating, GatingKind::Balanced, "G10 gating");
+	}
+	checkBits(r.rating.workingRating, 100.00000000000003, "G10 rating");
+
+	const EvaluationResult none = evaluateAll({});
+	checkEqual(
+	  none.pillars.size(), pillarIds.size(), "empty input pillar count");
+
+	// The verdict fields of the input never survive.
+	ScoreAttempt a =
+	  makeAttempt(pillarTrill, handLeft, 60, "2026-11-10 10:00:00", "S", qnan);
+	a.qualifiesPass = true;
+	a.triggersDemote = true;
+	a.verdict.kind = VerdictKind::Advanced;
+	a.verdict.workingBpm = 99;
+	a.verdict.otherHand = "right";
+	const EvaluationResult r2 = evaluateAll({ a });
+	checkVerdict(attemptsOf(r2, pillarTrill)[0],
+				 false,
+				 false,
+				 VerdictKind::NonFiniteIgnored,
+				 "overwritten verdict");
+	// The input vector is not modified.
+	check(a.qualifiesPass && a.triggersDemote, "input attempt is unchanged");
+}
+
+// Sorting by text: padded numbers order as text, so "K10" comes before "K2".
+void
+testSortOrder()
+{
+	std::vector<ScoreAttempt> v;
+	v.push_back(
+	  makeAttempt(pillarTrill, handLeft, 60, "2026-01-02 00:00:00", "A", 99));
+	v.push_back(
+	  makeAttempt(pillarTrill, handLeft, 60, "2026-01-01 00:00:00", "K2", 99));
+	v.push_back(
+	  makeAttempt(pillarTrill, handLeft, 60, "2026-01-01 00:00:00", "K10", 99));
+	v.push_back(makeAttempt(
+	  pillarTrill, handRight, 60, "2026-01-01 00:00:00", "K10", 99));
+	v.push_back(
+	  makeAttempt(pillarTrill, handBoth, 60, "2026-01-01 00:00:00", "K10", 99));
+	sortAttemptsChronologically(v);
+	const char* wantKeys[] = { "K10", "K10", "K10", "K2", "A" };
+	const char* wantHands[] = { "both", "left", "right", "left", "left" };
+	for (std::size_t i = 0; i < v.size(); ++i) {
+		checkEqual(
+		  v[i].scoreKey, std::string(wantKeys[i]), sformat("sort key %zu", i));
+		checkEqual(
+		  v[i].hand, std::string(wantHands[i]), sformat("sort hand %zu", i));
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Property runs over seeded random streams.
+
+std::vector<std::string>
+pillarIdStrings()
+{
+	std::vector<std::string> out;
+	for (std::string_view id : pillarIds) {
+		out.emplace_back(id);
+	}
+	return out;
+}
+
+void
+testEpochRatchetInvariantsProperty()
+{
+	Rng rng(42);
+	const std::vector<std::string> ids = pillarIdStrings();
+	const std::string hands[] = { std::string(handLeft),
+								  std::string(handRight) };
+
+	for (int trial = 0; trial < 40; ++trial) {
+		const int n = 10 + rng.intn(80);
+		std::vector<ScoreAttempt> attempts;
+		for (int i = 0; i < n; ++i) {
+			const std::string& pid = ids[static_cast<std::size_t>(rng.intn(6))];
+			const std::string& hand = hands[rng.intn(2)];
+			const int bpm = minBpm + rng.intn(10) * bpmStep;
+			const int day = 1 + rng.intn(25);
+			const std::string dt = sformat("2026-11-%02d %02d:%02d:%02d",
+										   day,
+										   i % 24,
+										   (i * 3) % 60,
+										   (i * 7) % 60);
+			const double wife = 93.0 + rng.unit() * 6.8;
+			ScoreAttempt a = makeAttempt(
+			  pid, hand, bpm, dt, sformat("S_%d_%d", trial, i), wife);
+			a.half1.wifePercent = 93.0 + rng.unit() * 6.8;
+			a.half2.wifePercent = 93.0 + rng.unit() * 6.8;
+			a.fingerSpreadGapMs = rng.unit() * 4.5;
+			a.maxFingerCbShare = rng.unit() * 4.0;
+			a.orderSwaps = rng.intn(3);
+			a.tensionFlagged = rng.intn(6) == 0;
+			if (rng.intn(8) == 0) {
+				a.completion = 0.4;
+			}
+			attempts.push_back(a);
+		}
+
+		const EvaluationResult r = evaluateAll(attempts);
+		const std::string t = sformat("trial %d: ", trial);
+		if (r.pillars.size() != 6) {
+			check(false, t + "expected 6 pillars");
+			continue;
+		}
+		const RatingSummary& rs = r.rating;
+		check(!(rs.workingRating < 100.0 || rs.workingRating > 1200.0 ||
+				rs.peakRating < rs.workingRating),
+			  t + "invalid rating summary");
+		for (const PillarSummary& p : r.pillars) {
+			const std::string tp = t + p.id + ": ";
+			check(p.left.workingBpm >= minBpm && p.left.workingBpm <= maxBpm &&
+					p.right.workingBpm >= minBpm &&
+					p.right.workingBpm <= maxBpm,
+				  tp + "tempo out of bounds");
+			check(p.left.peakVerifiedBpm >= p.left.workingBpm &&
+					p.right.peakVerifiedBpm >= p.right.workingBpm,
+				  tp + "peak below working");
+			check(absInt(p.left.workingBpm - p.right.workingBpm) <= bpmStep,
+				  tp + "cross-hand gap exceeds one step");
+			check(p.unlockedWorkingBpm ==
+					std::min(p.left.workingBpm, p.right.workingBpm),
+				  tp + "unlocked tempo mismatch");
+			check(r.attemptsByPillar.count(p.id) == 1,
+				  tp + "missing attempt list");
+		}
+	}
+}
+
+bool
+ratingBoundsHold(double workE, double peakE)
+{
+	return std::isfinite(workE) && std::isfinite(peakE) &&
+		   workE >= 100.0 - 1e-9 && peakE <= 1200.0 + 1e-9 &&
+		   workE <= peakE + 1e-9;
+}
+
+bool
+validBpmGrid(int bpm)
+{
+	return bpm >= minBpm && bpm <= maxBpm && (bpm - minBpm) % bpmStep == 0;
+}
+
+const HandProgress&
+handForAttempt(const PillarSummary& p, const std::string& hand)
+{
+	return hand == handRight ? p.right : p.left;
+}
+
+std::string
+verifyTransitionInvariants(std::size_t idx,
+						   const ScoreAttempt& lastEval,
+						   const PillarSummary& pPrev,
+						   const PillarSummary& pCur,
+						   const std::vector<ScoreAttempt>& prefix)
+{
+	const HandProgress& hPrev = handForAttempt(pPrev, lastEval.hand);
+	const HandProgress& hCur = handForAttempt(pCur, lastEval.hand);
+	const std::string at =
+	  sformat("step %zu (%s): ", idx, lastEval.scoreKey.c_str());
+
+	if (lastEval.tensionFlagged) {
+		if (lastEval.qualifiesPass) {
+			return at + "tension-flagged run marked qualifiesPass";
+		}
+		if (hCur.workingBpm > hPrev.workingBpm) {
+			return at + sformat("tension-flagged run promoted %d -> %d",
+								hPrev.workingBpm,
+								hCur.workingBpm);
+		}
+		if (hCur.passDaysAtWorking.size() > hPrev.passDaysAtWorking.size()) {
+			return at + "tension-flagged run added a pass day";
+		}
+		if (!hPrev.cappedByOtherHand && hCur.cappedByOtherHand) {
+			return at + "tension-flagged run armed the cap";
+		}
+	}
+
+	if (hCur.workingBpm < hPrev.workingBpm) {
+		const int wantBpm = std::max(minBpm, hPrev.workingBpm - bpmStep);
+		if (hCur.workingBpm != wantBpm) {
+			return at + sformat("demoted %d -> %d, want %d",
+								hPrev.workingBpm,
+								hCur.workingBpm,
+								wantBpm);
+		}
+		if (!hCur.passDaysAtWorking.empty() || hCur.cappedByOtherHand) {
+			return at + "demotion retained pass days or the cap";
+		}
+		// One non-fast-track pass at the lower tempo after a demotion must not
+		// combine with passes from before it.
+		const ScoreAttempt probe = makeAttempt(lastEval.pillarId,
+											   lastEval.hand,
+											   wantBpm,
+											   "2026-12-31 23:59:59",
+											   lastEval.scoreKey + "_probe",
+											   97.4);
+		std::vector<ScoreAttempt> withProbe = prefix;
+		withProbe.push_back(probe);
+		const EvaluationResult probeResult = evaluateAll(withProbe);
+		for (const PillarSummary& pp : probeResult.pillars) {
+			if (pp.id == lastEval.pillarId) {
+				const HandProgress& hp = handForAttempt(pp, lastEval.hand);
+				if (hp.workingBpm != wantBpm) {
+					return at + sformat("a single 97.4%% pass after demotion "
+										"re-promoted %d -> %d",
+										wantBpm,
+										hp.workingBpm);
+				}
+			}
+		}
+	}
+	return std::string();
+}
+
+// Empty when every invariant holds for every prefix of the stream.
+std::string
+verifyAttemptStreamInvariants(const std::vector<ScoreAttempt>& stream)
+{
+	std::vector<ScoreAttempt> sorted = stream;
+	sortAttemptsChronologically(sorted);
+
+	std::map<std::string, PillarSummary> prevPillars;
+	bool havePrev = false;
+	for (std::size_t step = 1; step <= sorted.size(); ++step) {
+		const std::vector<ScoreAttempt> prefix(
+		  sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(step));
+		const EvaluationResult r = evaluateAll(prefix);
+		const std::string at = sformat("step %zu: ", step - 1);
+		if (!ratingBoundsHold(r.rating.workingRating, r.rating.peakRating)) {
+			return at + sformat("invalid overall rating work=%.4f peak=%.4f",
+								r.rating.workingRating,
+								r.rating.peakRating);
+		}
+
+		std::map<std::string, PillarSummary> curMap;
+		for (const PillarSummary& p : r.pillars) {
+			curMap[p.id] = p;
+			const std::string ap = at + "(" + p.id + "): ";
+			if (!validBpmGrid(p.left.workingBpm) ||
+				!validBpmGrid(p.right.workingBpm)) {
+				return ap + "off-grid working tempo";
+			}
+			if (!validBpmGrid(p.left.peakVerifiedBpm) ||
+				!validBpmGrid(p.right.peakVerifiedBpm)) {
+				return ap + "off-grid peak tempo";
+			}
+			if (absInt(p.left.workingBpm - p.right.workingBpm) > bpmStep) {
+				return ap + sformat("cross-hand gap above one step (%d, %d)",
+									p.left.workingBpm,
+									p.right.workingBpm);
+			}
+			if (p.unlockedWorkingBpm !=
+				std::min(p.left.workingBpm, p.right.workingBpm)) {
+				return ap + "unlocked tempo is not the minimum";
+			}
+			if (!ratingBoundsHold(p.workingRating, p.peakRating)) {
+				return ap + sformat("invalid pillar rating work=%.4f peak=%.4f",
+									p.workingRating,
+									p.peakRating);
+			}
+		}
+
+		const ScoreAttempt& last = sorted[step - 1];
+		const auto cur = curMap.find(last.pillarId);
+		if (cur != curMap.end() && havePrev) {
+			const PillarSummary& pPrev = prevPillars[last.pillarId];
+			const std::vector<ScoreAttempt>& annotated =
+			  r.attemptsByPillar.at(last.pillarId);
+			const std::string msg = verifyTransitionInvariants(
+			  step - 1, annotated.back(), pPrev, cur->second, prefix);
+			if (!msg.empty()) {
+				return msg;
+			}
+		}
+		prevPillars = curMap;
+		havePrev = true;
+	}
+	return std::string();
+}
+
+// Removes single attempts while the violation persists, so a failure prints a
+// minimal stream.
+std::vector<ScoreAttempt>
+shrinkAttemptStream(const std::vector<ScoreAttempt>& stream,
+					std::string& lastMsg)
+{
+	std::vector<ScoreAttempt> cur = stream;
+	lastMsg = verifyAttemptStreamInvariants(cur);
+	if (lastMsg.empty()) {
+		return cur;
+	}
+	bool changed = true;
+	while (changed && cur.size() > 1) {
+		changed = false;
+		for (std::size_t i = 0; i < cur.size(); ++i) {
+			std::vector<ScoreAttempt> cand = cur;
+			cand.erase(cand.begin() + static_cast<std::ptrdiff_t>(i));
+			const std::string msg = verifyAttemptStreamInvariants(cand);
+			if (!msg.empty()) {
+				cur = cand;
+				lastMsg = msg;
+				changed = true;
+				break;
+			}
+		}
+	}
+	return cur;
+}
+
+std::string
+formatStream(const std::vector<ScoreAttempt>& stream)
+{
+	std::string out;
+	for (std::size_t i = 0; i < stream.size(); ++i) {
+		const ScoreAttempt& a = stream[i];
+		out += sformat("  [%zu] key=%s pillar=%s hand=%s bpm=%d dt=\"%s\" "
+					   "wife=%.2f h1=%.2f h2=%.2f comp=%.2f tension=%d "
+					   "gap=%.2f cb=%.2f swaps=%d valid=%d grade=%s\n",
+					   i,
+					   a.scoreKey.c_str(),
+					   a.pillarId.c_str(),
+					   a.hand.c_str(),
+					   a.bpm,
+					   a.dateTime.c_str(),
+					   a.overallWife,
+					   a.half1.wifePercent,
+					   a.half2.wifePercent,
+					   a.completion,
+					   a.tensionFlagged ? 1 : 0,
+					   a.fingerSpreadGapMs,
+					   a.maxFingerCbShare,
+					   a.orderSwaps,
+					   a.etternaValid ? 1 : 0,
+					   a.grade.c_str());
+	}
+	return out;
+}
+
+std::vector<ScoreAttempt>
+generateMultiMonthStream(Rng& rng, int trial)
+{
+	const std::vector<std::string> ids = pillarIdStrings();
+	const std::string primaryPillar =
+	  ids[static_cast<std::size_t>(trial) % ids.size()];
+	const int count = 12 + rng.intn(9);
+	std::vector<ScoreAttempt> stream;
+
+	int approxBpm[2] = { minBpm, minBpm };
+	std::int64_t curTime = epochSeconds(2026, 1, 1, 9, 0, 0);
+
+	for (int i = 0; i < count; ++i) {
+		curTime += static_cast<std::int64_t>(12 + rng.intn(144)) * 3600;
+		const int handIdx = rng.intn(2);
+		const std::string hand =
+		  handIdx == 1 ? std::string(handRight) : std::string(handLeft);
+		std::string pid = primaryPillar;
+		if (rng.intn(8) == 0) {
+			pid = ids[static_cast<std::size_t>(rng.intn(6))];
+		}
+
+		int bpm = approxBpm[handIdx];
+		if (rng.intn(5) == 0) {
+			const int delta = (rng.intn(5) - 2) * bpmStep;
+			bpm = std::max(minBpm, std::min(maxBpm, bpm + delta));
+		}
+
+		const int mode = rng.intn(10);
+		double wife = 97.4 + rng.unit() * 0.9;
+		if (mode < 3) {
+			wife = 98.6 + rng.unit() * 1.3;
+		} else if (mode == 8) {
+			wife = 90.0 + rng.unit() * 5.2;
+		} else if (mode == 9) {
+			wife = 95.8 + rng.unit() * 1.0;
+		}
+
+		ScoreAttempt a = makeAttempt(pid,
+									 hand,
+									 bpm,
+									 formatTime(curTime),
+									 sformat("ADV_%d_%03d", trial, i),
+									 wife);
+		a.half1.wifePercent = std::max(85.0, wife + (rng.unit() - 0.5) * 0.8);
+		a.half2.wifePercent = std::max(85.0, wife + (rng.unit() - 0.5) * 0.8);
+		a.fingerSpreadGapMs = rng.unit() * 2.6;
+		a.maxFingerCbShare = rng.unit() * 1.2;
+		if (rng.intn(7) == 0) {
+			a.tensionFlagged = true;
+		}
+		if (rng.intn(9) == 0) {
+			a.fingerSpreadGapMs = 3.2 + rng.unit() * 2.0;
+		}
+		if (rng.intn(12) == 0) {
+			a.orderSwaps = 1 + rng.intn(3);
+		}
+		if (rng.intn(14) == 0) {
+			a.maxFingerCbShare = 3.2 + rng.unit() * 4.0;
+		}
+		if (rng.intn(16) == 0) {
+			a.completion = 0.45;
+		}
+
+		if (pid == primaryPillar && bpm == approxBpm[handIdx] &&
+			a.completion >= 0.75) {
+			if (wife >= 98.5 && !a.tensionFlagged &&
+				a.fingerSpreadGapMs <= 3.0 && a.orderSwaps == 0 &&
+				a.maxFingerCbShare < 1.5) {
+				if (approxBpm[handIdx] < approxBpm[1 - handIdx] + bpmStep) {
+					approxBpm[handIdx] =
+					  std::min(maxBpm, approxBpm[handIdx] + bpmStep);
+				}
+			} else if (wife < 95.5 || a.orderSwaps >= 2 ||
+					   a.maxFingerCbShare > 3.0) {
+				approxBpm[handIdx] =
+				  std::max(minBpm, approxBpm[handIdx] - bpmStep);
+				if (approxBpm[1 - handIdx] > approxBpm[handIdx] + bpmStep) {
+					approxBpm[1 - handIdx] = approxBpm[handIdx] + bpmStep;
+				}
+			}
+		}
+		stream.push_back(a);
+	}
+	return stream;
+}
+
+void
+testAdversarialMultiMonthStreamInvariants()
+{
+	Rng rng(20261127);
+	for (int trial = 0; trial < 1000; ++trial) {
+		const std::vector<ScoreAttempt> stream =
+		  generateMultiMonthStream(rng, trial);
+		const std::string msg = verifyAttemptStreamInvariants(stream);
+		if (!msg.empty()) {
+			std::string shrunkMsg;
+			const std::vector<ScoreAttempt> shrunk =
+			  shrinkAttemptStream(stream, shrunkMsg);
+			check(false,
+				  sformat(
+					"multi-month trial %d invariant violated: %s\n"
+					"minimal shrunk counterexample (%zu/%zu attempts): %s\n%s",
+					trial,
+					msg.c_str(),
+					shrunk.size(),
+					stream.size(),
+					shrunkMsg.c_str(),
+					formatStream(shrunk).c_str()));
+			return;
+		}
+	}
+}
+
+void
+testAdversarialDemotionEpochAndTensionChaos()
+{
+	Rng rng(9918273);
+	const std::vector<std::string> ids = pillarIdStrings();
+
+	for (int trial = 0; trial < 1000; ++trial) {
+		const std::string& pid =
+		  ids[static_cast<std::size_t>(trial) % ids.size()];
+		const int stepsUp = 1 + rng.intn(48);
+		std::vector<ScoreAttempt> stream;
+		std::int64_t curDate = epochSeconds(2026, 1, 1, 10, 0, 0);
+		const std::int64_t day = 24 * 3600;
+		const std::string t = sformat("chaos trial %d: ", trial);
+
+		if (trial % 2 == 0) {
+			for (int s = 0; s < stepsUp; ++s) {
+				const int bpm = minBpm + s * bpmStep;
+				// Two distinct pass days at the target tempo before advancing.
+				if (s == stepsUp - 1) {
+					const std::string d1 = formatTime(curDate);
+					curDate += day;
+					const std::string d2 = formatTime(curDate);
+					stream.push_back(makeAttempt(
+					  pid, handLeft, bpm, d1, sformat("P_%d_L1", trial), 97.6));
+					stream.push_back(makeAttempt(
+					  pid, handLeft, bpm, d2, sformat("P_%d_L2", trial), 97.7));
+					stream.push_back(makeAttempt(
+					  pid, handRight, bpm, d2, sformat("P_%d_R", trial), 99.1));
+				} else {
+					const std::string dt = formatTime(curDate);
+					stream.push_back(makeAttempt(pid,
+												 handLeft,
+												 bpm,
+												 dt,
+												 sformat("C_%d_%d_L", trial, s),
+												 99.2));
+					stream.push_back(makeAttempt(pid,
+												 handRight,
+												 bpm,
+												 dt,
+												 sformat("C_%d_%d_R", trial, s),
+												 99.2));
+				}
+				curDate += day;
+			}
+			const int topBpm = minBpm + stepsUp * bpmStep;
+			const int prevBpm = topBpm - bpmStep;
+			// Extra off-tempo passes at the lower tempo, then a demotion, then
+			// one pass at the lower tempo.
+			stream.push_back(makeAttempt(pid,
+										 handLeft,
+										 prevBpm,
+										 formatTime(curDate),
+										 sformat("OFF_%d", trial),
+										 99.5));
+			curDate += day;
+			const ScoreAttempt dem = makeAttempt(pid,
+												 handLeft,
+												 topBpm,
+												 formatTime(curDate),
+												 sformat("DEM_%d", trial),
+												 92.0);
+			curDate += day;
+			const ScoreAttempt repass = makeAttempt(pid,
+													handLeft,
+													prevBpm,
+													formatTime(curDate),
+													sformat("REP_%d", trial),
+													97.6);
+			stream.push_back(dem);
+			stream.push_back(repass);
+
+			const EvaluationResult r = evaluateAll(stream);
+			const PillarSummary& p = pillarById(r, pid);
+			if (p.left.workingBpm != prevBpm ||
+				p.left.passDaysAtWorking.size() != 1 ||
+				!ratingBoundsHold(r.rating.workingRating,
+								  r.rating.peakRating)) {
+				check(false,
+					  t +
+						sformat("stepsUp=%d expected Left=%d with one pass day "
+								"after the demotion, got Left=%d with %zu days",
+								stepsUp,
+								prevBpm,
+								p.left.workingBpm,
+								p.left.passDaysAtWorking.size()));
+				return;
+			}
+		} else {
+			// Tension-flagged and non-finite plays never promote above the
+			// floor.
+			for (int k = 0; k < 12; ++k) {
+				ScoreAttempt a = makeAttempt(pid,
+											 handLeft,
+											 minBpm,
+											 formatTime(curDate),
+											 sformat("T_%d_%d", trial, k),
+											 99.9);
+				if (k % 4 == 3) {
+					a.overallWife = qnan;
+				} else {
+					a.tensionFlagged = true;
+				}
+				stream.push_back(a);
+				curDate += day;
+			}
+			const EvaluationResult r = evaluateAll(stream);
+			const PillarSummary& p = pillarById(r, pid);
+			if (p.left.workingBpm != minBpm ||
+				!p.left.passDaysAtWorking.empty() ||
+				!ratingBoundsHold(r.rating.workingRating,
+								  r.rating.peakRating)) {
+				check(
+				  false,
+				  t + "tension and NaN stream promoted or corrupted the state");
+				return;
+			}
+		}
+	}
+}
+
+} // namespace
+
+int
+main()
+{
+	testAdvanceAndCrossHandAutoUnlock();
+	testDemoteAndConsecutiveSoftFail();
+	testRatingAndRanks();
+	testDemoteClampsOtherHandCrossHandLock();
+	testNonFiniteMetricsRejected();
+	testSpreadGapMarvelousSdCeilingGuard();
+	testSpreadGateWithNanZeroHitColumn();
+	testFailedGradeInvalidAndStreakReset();
+	testBothHandAndTieOrder();
+	testThresholdEdges();
+	testDemoteAtFloorLogsEvent();
+	testPassDayExtraction();
+	testWaitingHandIsReleased();
+	testCappedStateBeforeRelease();
+	testClimbToTheTopAndMastery();
+	testResultShapeAndOverwrittenFields();
+	testSortOrder();
+	testEpochRatchetInvariantsProperty();
+	testAdversarialMultiMonthStreamInvariants();
+	testAdversarialDemotionEpochAndTensionChaos();
+
+	if (failures > 0) {
+		std::printf("%d check(s) failed\n", failures);
+		return 1;
+	}
+	std::printf("all checks passed\n");
+	return 0;
+}
