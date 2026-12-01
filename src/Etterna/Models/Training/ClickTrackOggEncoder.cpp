@@ -18,6 +18,9 @@ constexpr std::size_t kChunkFrames = 4096;
 
 constexpr float kInt16ToUnit = 1.0F / 32768.0F;
 
+// Room for the three headers and the end-of-stream page beyond the audio.
+constexpr std::size_t kReserveSlackBytes = 8192;
+
 // Owns the libvorbis and libogg state of one encode. Each member is cleared
 // only if its init call ran, in the reverse order of initialisation, so every
 // early return leaves nothing leaked and nothing freed twice. The structs have
@@ -170,14 +173,18 @@ encodeOggVorbis(const std::vector<std::int16_t>& samples,
 				int sampleRate,
 				float quality) -> std::vector<std::uint8_t>
 {
-	// libvorbis clamps an out-of-range quality instead of refusing it, which
-	// would hide a caller bug behind a different bitrate.
-	if (sampleRate <= 0 || !std::isfinite(quality) || quality < kMinQuality ||
-		quality > kMaxQuality)
+	// libvorbis clamps a quality above 1 instead of refusing it, which would
+	// hide a caller bug behind a different bitrate, and a NaN quality passes
+	// its range checks.
+	if (sampleRate < kMinSampleRate || !std::isfinite(quality) ||
+		quality < kMinQuality || quality > kMaxQuality)
 		return {};
 
 	std::vector<std::uint8_t> out;
 	try {
+		// Typical click tracks encode to about one byte per ten samples, so
+		// one byte per eight samples plus the slack avoids regrowth.
+		out.reserve(samples.size() / 8 + kReserveSlackBytes);
 		Encoder encoder;
 		if (!encoder.run(samples, sampleRate, quality, out))
 			return {};
