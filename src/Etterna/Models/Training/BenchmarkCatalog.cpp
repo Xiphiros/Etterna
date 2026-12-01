@@ -290,7 +290,10 @@ indexCatalog(std::vector<Chart> charts) -> CatalogIndex
 	index.charts = std::move(charts);
 	index.byKey.reserve(index.charts.size());
 	for (std::size_t i = 0; i < index.charts.size(); ++i) {
-		index.byKey.emplace(index.charts[i].chartKey, i);
+		// A chart built without a hash function has no key to be found by.
+		if (!index.charts[i].chartKey.empty()) {
+			index.byKey.emplace(index.charts[i].chartKey, i);
+		}
 	}
 	return index;
 }
