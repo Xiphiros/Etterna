@@ -535,9 +535,8 @@ testRatingAndRanks()
 	}
 }
 
-// A tempo whose rating is exactly a rank edge must land in that rank, which
-// holds only if the mapping rounds the product before the add. A fused
-// multiply-add rounds once and can give 449.99999999999994, one rank lower.
+// Ratings at rank edges, pinned to the last bit: an edge tempo lands in its
+// rank and a rating one unit in the last place below an edge does not.
 void
 testRankBoundaryRounding()
 {
