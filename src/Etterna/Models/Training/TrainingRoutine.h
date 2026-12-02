@@ -115,11 +115,12 @@ struct RoutineSummary
  * A step's tempo is the working tempo of its hand; a both-hands step uses the
  * slower hand's, the tempo at which the pillar counts as unlocked.
  *
- * localDate is the player's local day as "YYYY-MM-DD". An attempt is from
- * today when its dateTime, trimmed of white space at both ends as the rules
- * trim it, starts with it, so the caller formats both with the same clock. A
- * malformed localDate (anything but ten characters of digits and
- * dashes in that shape) gives steps with nothing played.
+ * playDay is the current play day as "YYYY-MM-DD", which the caller takes from
+ * playDayOf() on the current local date-time text with the same dayStartHour.
+ * An attempt is from today when playDayOf(attempt.dateTime, dayStartHour)
+ * equals it, the call the rules use for pass days. A dayStartHour of 0 counts
+ * calendar days. A malformed playDay (anything but ten characters of digits
+ * and dashes in that shape) gives steps with nothing played.
  *
  * A step is looked up by chart key, so an attempt counts for the step only at
  * the tempo of the chart. When a hand moves up during the day, the step shows
@@ -136,12 +137,13 @@ struct RoutineSummary
  * attempts qualifies. An attempt with an empty scoreKey passes on its own.
  *
  * result is the output of evaluateAll(), so the qualifying flags are filled.
- * Rebuild the steps after every change of the result, the catalog or the
- * local day. */
+ * Rebuild the steps after every change of the result, the catalog, the play
+ * day or the dayStartHour. */
 auto
 buildDailySteps(const EvaluationResult& result,
 				const Benchmark::CatalogIndex& catalog,
-				std::string_view localDate) -> std::vector<RoutineStep>;
+				std::string_view playDay,
+				int dayStartHour = 0) -> std::vector<RoutineStep>;
 
 /** The ids of the routines, in the order a screen lists them. */
 auto
