@@ -114,7 +114,10 @@ daysInMonth(int year, int month) -> int
 		31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
 	};
 	const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-	return month == 2 && leap ? 29 : lengths[static_cast<std::size_t>(month - 1)];
+	if (month == 2 && leap) {
+		return 29;
+	}
+	return lengths[static_cast<std::size_t>(month - 1)];
 }
 
 // "YYYY-MM-DD" of a year 0 to 9999, built byte by byte so the text cannot
