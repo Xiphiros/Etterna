@@ -1860,7 +1860,8 @@ testPassFollowedByAMoveDown()
 	check(verdictOf(r, pillarTrill, "D5", handLeft) == VerdictKind::Demoted,
 		  "move down: the later play demotes");
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
-	checkStep(steps, 0, pillarTrill, handLeft, 70, 65, true, true, "move down");
+	// The play at 90.0 fails hard and is not below 90.0: two steps, 70 to 60.
+	checkStep(steps, 0, pillarTrill, handLeft, 70, 60, true, true, "move down");
 	if (steps.size() != 15) {
 		check(false, "move down: expected 15 steps");
 		return;
@@ -1885,8 +1886,8 @@ testPassFollowedByAMoveDown()
 			  0,
 			  pillarTrill,
 			  handLeft,
-			  65,
-			  65,
+			  60,
+			  60,
 			  false,
 			  false,
 			  "move down next day");
