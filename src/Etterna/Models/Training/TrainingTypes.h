@@ -253,7 +253,8 @@ struct HandProgress
 	/** The dateTime of the attempt that began the current epoch; empty before
 	 * the first demotion. */
 	std::string epochStartedAt;
-	/** Distinct play days with a clean pass at the working tempo, oldest first. */
+	/** Distinct play days with a clean pass at the working tempo, oldest
+	 * first. */
 	std::vector<std::string> passDaysAtWorking;
 	/** Fraction of the gate to the next step, 0 to 1. */
 	double progressToNext = 0.0;
