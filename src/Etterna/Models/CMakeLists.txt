@@ -217,7 +217,8 @@ list(APPEND TRAINING_SRC
 	"Training/ClickTrackOggEncoder.cpp"
 	"Training/ClickTrackSynth.cpp"
 	"Training/TrainingAttemptEvaluator.cpp"
-	"Training/TrainingModel.cpp")
+	"Training/TrainingModel.cpp"
+	"Training/TrainingRoutine.cpp")
 list(APPEND TRAINING_HPP
 	"Training/BenchmarkCatalog.h"
 	"Training/BenchmarkChartWriter.h"
@@ -227,7 +228,9 @@ list(APPEND TRAINING_HPP
 	"Training/PrivateChartRoot.h"
 	"Training/SavedNumberText.h"
 	"Training/TrainingAttemptEvaluator.h"
+	"Training/TrainingIds.h"
 	"Training/TrainingModel.h"
+	"Training/TrainingRoutine.h"
 	"Training/TrainingTypes.h")
 
 list(APPEND ALL_DATA_SRC
