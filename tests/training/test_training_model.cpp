@@ -2393,6 +2393,18 @@ handForAttempt(const PillarSummary& p, const std::string& hand)
 	return hand == handRight ? p.right : p.left;
 }
 
+// The steps a demoted attempt moves its hand down, written from the rule and
+// not from the engine's constants: one for a soft-fail streak, two for a hard
+// failure, three for a hard failure under 90.0 overall.
+int
+expectedDemoteSteps(const ScoreAttempt& demoted)
+{
+	if (demoted.verdict.cause == EpochCause::SoftFailStreak) {
+		return 1;
+	}
+	return demoted.overallWife < 90.0 ? 3 : 2;
+}
+
 std::string
 verifyTransitionInvariants(std::size_t idx,
 						   const ScoreAttempt& lastEval,
@@ -2423,7 +2435,11 @@ verifyTransitionInvariants(std::size_t idx,
 	}
 
 	if (hCur.workingBpm < hPrev.workingBpm) {
-		const int wantBpm = std::max(minBpm, hPrev.workingBpm - bpmStep);
+		if (lastEval.verdict.kind != VerdictKind::Demoted) {
+			return at + "a hand moved down without a demoted verdict";
+		}
+		const int wantBpm = std::max(
+		  minBpm, hPrev.workingBpm - expectedDemoteSteps(lastEval) * bpmStep);
 		if (hCur.workingBpm != wantBpm) {
 			return at + sformat("demoted %d -> %d, want %d",
 								hPrev.workingBpm,
@@ -2659,8 +2675,9 @@ generateMultiMonthStream(Rng& rng, int trial)
 				}
 			} else if (wife < 95.5 || a.orderSwaps >= 2 ||
 					   a.maxFingerCbShare > 3.0) {
+				const int downSteps = wife < 90.0 ? 3 : 2;
 				approxBpm[handIdx] =
-				  std::max(minBpm, approxBpm[handIdx] - bpmStep);
+				  std::max(minBpm, approxBpm[handIdx] - downSteps * bpmStep);
 				if (approxBpm[1 - handIdx] > approxBpm[handIdx] + bpmStep) {
 					approxBpm[1 - handIdx] = approxBpm[handIdx] + bpmStep;
 				}
@@ -2750,12 +2767,14 @@ testAdversarialDemotionEpochAndTensionChaos()
 				curDate += day;
 			}
 			const int topBpm = minBpm + stepsUp * bpmStep;
-			const int prevBpm = topBpm - bpmStep;
-			// Extra off-tempo passes at the lower tempo, then a demotion, then
-			// one pass at the lower tempo.
+			// A play at 92.0 fails hard but is not very rough: two steps down,
+			// and not below the lowest tempo.
+			const int downBpm = std::max(minBpm, topBpm - 2 * bpmStep);
+			// Extra off-tempo passes at the tempo the hand moves down to, then
+			// a demotion, then one pass at that tempo.
 			stream.push_back(makeAttempt(pid,
 										 handLeft,
-										 prevBpm,
+										 downBpm,
 										 formatTime(curDate),
 										 sformat("OFF_%d", trial),
 										 99.5));
@@ -2769,7 +2788,7 @@ testAdversarialDemotionEpochAndTensionChaos()
 			curDate += day;
 			const ScoreAttempt repass = makeAttempt(pid,
 													handLeft,
-													prevBpm,
+													downBpm,
 													formatTime(curDate),
 													sformat("REP_%d", trial),
 													97.6);
@@ -2778,7 +2797,7 @@ testAdversarialDemotionEpochAndTensionChaos()
 
 			const EvaluationResult r = evaluateAll(stream);
 			const PillarSummary& p = pillarById(r, pid);
-			if (p.left.workingBpm != prevBpm ||
+			if (p.left.workingBpm != downBpm ||
 				p.left.passDaysAtWorking.size() != 1 ||
 				!ratingBoundsHold(r.rating.workingRating,
 								  r.rating.peakRating)) {
@@ -2787,7 +2806,7 @@ testAdversarialDemotionEpochAndTensionChaos()
 						sformat("stepsUp=%d expected Left=%d with one pass day "
 								"after the demotion, got Left=%d with %zu days",
 								stepsUp,
-								prevBpm,
+								downBpm,
 								p.left.workingBpm,
 								p.left.passDaysAtWorking.size()));
 				return;
@@ -2825,6 +2844,610 @@ testAdversarialDemotionEpochAndTensionChaos()
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Move-down sizes: two steps for a hard failure, three when its overall score
+// is below 90.0, one for a soft-fail streak, never below the lowest tempo.
+
+// A script of plays on one pillar, one second apart, on one play day until
+// nextDay() is called.
+struct Script
+{
+	std::vector<ScoreAttempt> plays;
+	std::int64_t at = epochSeconds(2026, 3, 1, 10, 0, 0);
+
+	// Appends a play and returns it so the caller can set more fields. The
+	// reference is valid until the next call.
+	ScoreAttempt& play(std::string_view hand,
+					   int bpm,
+					   double wife,
+					   const std::string& key)
+	{
+		plays.push_back(
+		  makeAttempt(pillarDouble, hand, bpm, formatTime(at), key, wife));
+		at += 1;
+		return plays.back();
+	}
+
+	void nextDay() { at += 24 * 3600; }
+
+	// Both hands climb from the lowest tempo to bpm, one fast-track play each
+	// per step, so each hand ends with stepsFromFloor(bpm) advance events.
+	void climbTo(int bpm)
+	{
+		for (int b = minBpm; b < bpm; b += bpmStep) {
+			play(handLeft, b, 99.0, sformat("UL%d", b));
+			play(handRight, b, 99.0, sformat("UR%d", b));
+		}
+	}
+};
+
+int
+stepsFromFloor(int bpm)
+{
+	return (bpm - minBpm) / bpmStep;
+}
+
+const ScoreAttempt&
+playByKey(const EvaluationResult& r, const std::string& key)
+{
+	static const ScoreAttempt none;
+	for (const ScoreAttempt& a : attemptsOf(r, pillarDouble)) {
+		if (a.scoreKey == key) {
+			return a;
+		}
+	}
+	check(false, "play not found: " + key);
+	return none;
+}
+
+void
+checkHandMoves(const HandProgress& h,
+			   int working,
+			   int peak,
+			   int epoch,
+			   int events,
+			   const std::string& what)
+{
+	checkEqual(h.workingBpm, working, what + " working");
+	checkEqual(h.peakVerifiedBpm, peak, what + " peak");
+	checkEqual(h.currentEpoch, epoch, what + " epoch");
+	checkEqual(static_cast<int>(h.epochs.size()), events, what + " events");
+}
+
+struct MoveDownCase
+{
+	const char* name;
+	std::function<void(ScoreAttempt&)> change;
+	// 0 when the play does not fail hard.
+	int steps;
+	EpochCause cause;
+};
+
+// Both hands work at 100 BPM; the left hand then plays one failing play. Every
+// cause of a hard failure moves it down two steps, three when the overall
+// score is below 90.0, and the right hand ends one step above it.
+void
+testMoveDownSizeByCause()
+{
+	const auto setWife = [](double overall, double h1, double h2) {
+		return [=](ScoreAttempt& a) {
+			a.overallWife = overall;
+			a.half1.wifePercent = h1;
+			a.half2.wifePercent = h2;
+		};
+	};
+	const EpochCause unused = EpochCause::FastTrack;
+
+	const std::vector<MoveDownCase> cases = {
+		{ "overall 95.5", setWife(95.5, 97.0, 97.0), 0, unused },
+		{ "overall 95.49",
+		  setWife(95.49, 97.0, 97.0),
+		  2,
+		  EpochCause::OverallWifeLow },
+		{ "overall 94.0",
+		  setWife(94.0, 97.0, 97.0),
+		  2,
+		  EpochCause::OverallWifeLow },
+		{ "overall 90.01",
+		  setWife(90.01, 97.0, 97.0),
+		  2,
+		  EpochCause::OverallWifeLow },
+		{ "overall 90.0",
+		  setWife(90.0, 97.0, 97.0),
+		  2,
+		  EpochCause::OverallWifeLow },
+		{ "overall 89.99",
+		  setWife(89.99, 97.0, 97.0),
+		  3,
+		  EpochCause::OverallWifeLow },
+		{ "overall 80.0",
+		  setWife(80.0, 97.0, 97.0),
+		  3,
+		  EpochCause::OverallWifeLow },
+		{ "half1 95.0", setWife(97.0, 95.0, 97.0), 0, unused },
+		{ "half1 94.99",
+		  setWife(97.0, 94.99, 97.0),
+		  2,
+		  EpochCause::Half1WifeLow },
+		{ "half1 85.0 with overall 97.0",
+		  setWife(97.0, 85.0, 97.0),
+		  2,
+		  EpochCause::Half1WifeLow },
+		{ "half2 95.0", setWife(97.0, 97.0, 95.0), 0, unused },
+		{ "half2 94.99",
+		  setWife(97.0, 97.0, 94.99),
+		  2,
+		  EpochCause::Half2WifeLow },
+		{ "half2 50.0 with overall 95.6",
+		  setWife(95.6, 97.0, 50.0),
+		  2,
+		  EpochCause::Half2WifeLow },
+		{ "swaps 1", [](ScoreAttempt& a) { a.orderSwaps = 1; }, 0, unused },
+		{ "swaps 2",
+		  [](ScoreAttempt& a) { a.orderSwaps = 2; },
+		  2,
+		  EpochCause::OrderSwaps },
+		{ "cb 3.0",
+		  [](ScoreAttempt& a) { a.maxFingerCbShare = 3.0; },
+		  0,
+		  unused },
+		{ "cb 3.01",
+		  [](ScoreAttempt& a) { a.maxFingerCbShare = 3.01; },
+		  2,
+		  EpochCause::CbShareHigh },
+		{ "swaps 2 with overall 90.0",
+		  [](ScoreAttempt& a) {
+			  a.overallWife = 90.0;
+			  a.orderSwaps = 2;
+		  },
+		  2,
+		  EpochCause::OverallWifeLow },
+		{ "every cause with overall 89.99",
+		  [](ScoreAttempt& a) {
+			  a.overallWife = 89.99;
+			  a.half1.wifePercent = 80.0;
+			  a.half2.wifePercent = 80.0;
+			  a.orderSwaps = 3;
+			  a.maxFingerCbShare = 9.0;
+		  },
+		  3,
+		  EpochCause::OverallWifeLow },
+	};
+
+	const int start = 100;
+	const int advances = stepsFromFloor(start);
+	for (const MoveDownCase& c : cases) {
+		Script s;
+		s.climbTo(start);
+		c.change(s.play(handLeft, start, 97.0, "F"));
+		const EvaluationResult r = evaluateAll(s.plays);
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		const ScoreAttempt& f = playByKey(r, "F");
+		const std::string what = std::string("move down ") + c.name;
+
+		if (c.steps == 0) {
+			check(!f.triggersDemote, what + ": no move down flag");
+			check(f.verdict.kind != VerdictKind::Demoted,
+				  what + ": no demoted verdict");
+			checkHandMoves(p.left, start, start, 0, advances, what + " left");
+			checkHandMoves(p.right, start, start, 0, advances, what + " right");
+			continue;
+		}
+
+		const int to = start - c.steps * bpmStep;
+		checkVerdict(f,
+					 false,
+					 true,
+					 VerdictKind::Demoted,
+					 what,
+					 PassCheck::CleanPass,
+					 c.cause);
+		checkHandMoves(p.left, to, start, 1, advances + 1, what + " left");
+		checkEqual(p.left.epochStartedAt, f.dateTime, what + " left started");
+		check(p.left.passDaysAtWorking.empty(), what + " left pass days");
+		checkEvent(p.left,
+				   static_cast<std::size_t>(advances),
+				   1,
+				   f.dateTime,
+				   start,
+				   to,
+				   EpochEventType::Demote,
+				   "F",
+				   c.cause,
+				   "",
+				   0,
+				   what + " left event");
+		checkHandMoves(
+		  p.right, to + bpmStep, start, 1, advances + 1, what + " right");
+		checkEvent(p.right,
+				   static_cast<std::size_t>(advances),
+				   1,
+				   f.dateTime,
+				   start,
+				   to + bpmStep,
+				   EpochEventType::Demote,
+				   "F",
+				   EpochCause::OtherHandDemoted,
+				   std::string(handLeft),
+				   to,
+				   what + " right event");
+	}
+}
+
+// The second soft failure in a row moves the hand down one step, whatever its
+// score, and the streak starts again after the move.
+void
+testSoftFailStreakMovesOneStep()
+{
+	const int start = 100;
+	const int advances = stepsFromFloor(start);
+	Script s;
+	s.climbTo(start);
+	s.play(handLeft, start, 97.5, "W1").tensionFlagged = true;
+	s.play(handLeft, start, 97.5, "W2").tensionFlagged = true;
+	s.play(handLeft, start - bpmStep, 97.5, "W3").tensionFlagged = true;
+	const EvaluationResult r = evaluateAll(s.plays);
+	const PillarSummary& p = pillarById(r, pillarDouble);
+
+	checkVerdict(playByKey(r, "W1"),
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "soft streak W1",
+				 PassCheck::TensionFlagged);
+	checkVerdict(playByKey(r, "W2"),
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "soft streak W2",
+				 PassCheck::CleanPass,
+				 EpochCause::SoftFailStreak);
+	checkVerdict(playByKey(r, "W3"),
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "soft streak W3",
+				 PassCheck::TensionFlagged);
+
+	// One step down: 100 to 95. The right hand is already within one step.
+	checkHandMoves(p.left, 95, start, 1, advances + 1, "soft streak left");
+	checkEvent(p.left,
+			   static_cast<std::size_t>(advances),
+			   1,
+			   playByKey(r, "W2").dateTime,
+			   100,
+			   95,
+			   EpochEventType::Demote,
+			   "W2",
+			   EpochCause::SoftFailStreak,
+			   "",
+			   0,
+			   "soft streak left event");
+	check(p.left.passDaysAtWorking.empty(), "soft streak left pass days");
+	checkHandMoves(p.right, 100, start, 0, advances, "soft streak right");
+}
+
+// From 60, 65 and 70 BPM a move down of either size ends at 60, with the real
+// tempos in the epoch event, and the right hand stays within one step.
+void
+testMoveDownStopsAtTheLowestTempo()
+{
+	for (const int start : { 60, 65, 70 }) {
+		for (const double overall : { 92.0, 85.0 }) {
+			const std::string what =
+			  sformat("floor from %d at %.1f", start, overall);
+			const int advances = stepsFromFloor(start);
+			Script s;
+			s.climbTo(start);
+			s.play(handLeft, start, overall, "F");
+			const EvaluationResult r = evaluateAll(s.plays);
+			const PillarSummary& p = pillarById(r, pillarDouble);
+			const ScoreAttempt& f = playByKey(r, "F");
+
+			checkVerdict(f,
+						 false,
+						 true,
+						 VerdictKind::Demoted,
+						 what,
+						 PassCheck::CleanPass,
+						 EpochCause::OverallWifeLow);
+			checkHandMoves(p.left, 60, start, 1, advances + 1, what + " left");
+			checkEvent(p.left,
+					   static_cast<std::size_t>(advances),
+					   1,
+					   f.dateTime,
+					   start,
+					   60,
+					   EpochEventType::Demote,
+					   "F",
+					   EpochCause::OverallWifeLow,
+					   "",
+					   0,
+					   what + " left event");
+
+			if (start == 70) {
+				checkHandMoves(
+				  p.right, 65, start, 1, advances + 1, what + " right");
+				checkEvent(p.right,
+						   static_cast<std::size_t>(advances),
+						   1,
+						   f.dateTime,
+						   70,
+						   65,
+						   EpochEventType::Demote,
+						   "F",
+						   EpochCause::OtherHandDemoted,
+						   std::string(handLeft),
+						   60,
+						   what + " right event");
+			} else {
+				checkHandMoves(
+				  p.right, start, start, 0, advances, what + " right");
+			}
+		}
+	}
+}
+
+// After a move down the other hand ends at most one step above the hand that
+// moved, whatever it was doing before.
+void
+testMoveDownPullsTheOtherHand()
+{
+	// The other hand is one step below the mover: nothing to pull.
+	{
+		Script s;
+		s.climbTo(95);
+		s.play(handLeft, 95, 99.0, "A1");
+		s.play(handLeft, 100, 92.0, "F");
+		const EvaluationResult r = evaluateAll(s.plays);
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		checkHandMoves(p.left, 90, 100, 1, 9, "below left");
+		checkHandMoves(p.right, 95, 95, 0, 7, "below right");
+	}
+
+	// The other hand advanced after the mover and is one step above it: it ends
+	// at the mover's new tempo plus one step, with its own event.
+	{
+		Script s;
+		s.climbTo(100);
+		s.play(handRight, 100, 99.0, "E1");
+		s.play(handLeft, 100, 85.0, "F");
+		const EvaluationResult r = evaluateAll(s.plays);
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		const ScoreAttempt& f = playByKey(r, "F");
+		checkHandMoves(p.left, 85, 100, 1, 9, "above left");
+		checkHandMoves(p.right, 90, 105, 1, 10, "above right");
+		checkEvent(p.right,
+				   9,
+				   1,
+				   f.dateTime,
+				   105,
+				   90,
+				   EpochEventType::Demote,
+				   "F",
+				   EpochCause::OtherHandDemoted,
+				   std::string(handLeft),
+				   85,
+				   "above right event");
+	}
+
+	// The other hand earned its step and waits behind the mover. The pull ends
+	// the wait: no cap, no pass days, no ready cause, so one clean play of
+	// 97.5 counts as the first pass day and does not advance it.
+	{
+		Script s;
+		s.climbTo(100);
+		s.play(handRight, 100, 99.0, "C1");
+		s.play(handRight, 105, 99.0, "C2");
+		s.play(handLeft, 100, 92.0, "F");
+		s.play(handRight, 95, 97.5, "C3");
+		const EvaluationResult r = evaluateAll(s.plays);
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		const ScoreAttempt& f = playByKey(r, "F");
+		checkVerdict(playByKey(r, "C2"),
+					 true,
+					 false,
+					 VerdictKind::CappedByOtherHand,
+					 "waiting C2",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 105,
+					 0,
+					 std::string(handLeft),
+					 100);
+		checkHandMoves(p.left, 90, 100, 1, 9, "waiting left");
+		checkHandMoves(p.right, 95, 105, 1, 10, "waiting right");
+		checkEvent(p.right,
+				   9,
+				   1,
+				   f.dateTime,
+				   105,
+				   95,
+				   EpochEventType::Demote,
+				   "F",
+				   EpochCause::OtherHandDemoted,
+				   std::string(handLeft),
+				   90,
+				   "waiting right event");
+		check(!p.right.cappedByOtherHand, "waiting right is not capped");
+		checkVerdict(playByKey(r, "C3"),
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "waiting C3",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 95,
+					 1);
+		check(p.right.passDaysAtWorking.size() == 1,
+			  "waiting right has one pass day");
+	}
+}
+
+// After a move down the pass days and the soft-fail streak are empty, and the
+// hand climbs one step per counted pass as before.
+void
+testMoveDownThenClimb()
+{
+	const int start = 100;
+	const int advances = stepsFromFloor(start);
+
+	// A pass day and one soft failure before the move down do not carry over.
+	{
+		Script s;
+		s.climbTo(start);
+		s.play(handLeft, start, 97.5, "P1");
+		s.play(handLeft, start, 97.5, "S1").tensionFlagged = true;
+		const std::vector<ScoreAttempt> beforeMove = s.plays;
+		s.play(handLeft, start, 92.0, "F");
+		const std::vector<ScoreAttempt> atMove = s.plays;
+		s.play(handLeft, 90, 97.5, "S2").tensionFlagged = true;
+		s.play(handLeft, 90, 99.0, "U1");
+		s.play(handLeft, 95, 99.0, "U2");
+		s.play(handLeft, 100, 99.0, "U3");
+
+		const EvaluationResult before = evaluateAll(beforeMove);
+		check(pillarById(before, pillarDouble).left.passDaysAtWorking.size() ==
+				1,
+			  "climb: one pass day before the move down");
+
+		const EvaluationResult at = evaluateAll(atMove);
+		const PillarSummary& moved = pillarById(at, pillarDouble);
+		checkHandMoves(
+		  moved.left, 90, start, 1, advances + 1, "climb moved left");
+		check(moved.left.passDaysAtWorking.empty(),
+			  "climb: no pass days after the move down");
+		checkHandMoves(
+		  moved.right, 95, start, 1, advances + 1, "climb moved right");
+
+		const EvaluationResult r = evaluateAll(s.plays);
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		checkVerdict(playByKey(r, "S2"),
+					 false,
+					 false,
+					 VerdictKind::SoftFailWarning,
+					 "climb S2",
+					 PassCheck::TensionFlagged);
+		checkVerdict(playByKey(r, "U1"),
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "climb U1",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 95);
+		checkVerdict(playByKey(r, "U2"),
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "climb U2",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 100);
+		checkVerdict(playByKey(r, "U3"),
+					 true,
+					 false,
+					 VerdictKind::CappedByOtherHand,
+					 "climb U3",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 100,
+					 0,
+					 std::string(handRight),
+					 95);
+		checkEqual(p.left.workingBpm, 100, "climb left back at 100");
+		check(p.left.cappedByOtherHand, "climb left waits for the right hand");
+	}
+
+	// Two clean plays on one day count as one pass day; the next day's play
+	// is the second and moves the hand up one step.
+	{
+		Script s;
+		s.climbTo(start);
+		s.play(handLeft, start, 92.0, "F");
+		s.play(handLeft, 90, 97.5, "T1");
+		s.play(handLeft, 90, 97.5, "T2");
+		s.nextDay();
+		s.play(handLeft, 90, 97.5, "T3");
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "T1"),
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "days T1",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 90,
+					 1);
+		checkVerdict(playByKey(r, "T2"),
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "days T2",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 90,
+					 1);
+		checkVerdict(playByKey(r, "T3"),
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "days T3",
+					 PassCheck::CleanPass,
+					 EpochCause::TwoPassDays,
+					 95);
+		checkEqual(
+		  pillarById(r, pillarDouble).left.workingBpm, 95, "days: left at 95");
+	}
+}
+
+// A play at another tempo, or with less than the least share of the chart
+// played, moves nothing; a play with exactly the least share counts.
+void
+testMoveDownIgnoresOtherTemposAndShortPlays()
+{
+	const int start = 100;
+	const int advances = stepsFromFloor(start);
+	Script s;
+	s.climbTo(start);
+	s.play(handLeft, 95, 80.0, "O1");
+	s.play(handLeft, start, 80.0, "O2").completion = 0.74;
+	s.play(handRight, 105, 80.0, "O3");
+	const std::vector<ScoreAttempt> ignored = s.plays;
+	s.play(handLeft, start, 85.0, "O4").completion = 0.75;
+
+	const EvaluationResult r = evaluateAll(ignored);
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	checkVerdict(playByKey(r, "O1"),
+				 false,
+				 false,
+				 VerdictKind::OffWorkingBpm,
+				 "ignored O1",
+				 PassCheck::BelowWifeFloor,
+				 EpochCause::FastTrack,
+				 100);
+	check(!playByKey(r, "O2").triggersDemote &&
+			playByKey(r, "O2").verdict.kind == VerdictKind::IncompleteIgnored,
+		  "ignored O2: a short play is left out");
+	check(!playByKey(r, "O3").triggersDemote &&
+			playByKey(r, "O3").verdict.kind == VerdictKind::OffWorkingBpm,
+		  "ignored O3: a play at another tempo is left out");
+	checkHandMoves(p.left, start, start, 0, advances, "ignored left");
+	checkHandMoves(p.right, start, start, 0, advances, "ignored right");
+
+	const EvaluationResult r2 = evaluateAll(s.plays);
+	const PillarSummary& q = pillarById(r2, pillarDouble);
+	checkVerdict(playByKey(r2, "O4"),
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "counted O4",
+				 PassCheck::CleanPass,
+				 EpochCause::OverallWifeLow);
+	checkHandMoves(q.left, 85, start, 1, advances + 1, "counted left");
+	checkHandMoves(q.right, 90, start, 1, advances + 1, "counted right");
+}
+
 } // namespace
 
 int
@@ -2859,6 +3482,12 @@ main()
 	testEpochRatchetInvariantsProperty();
 	testAdversarialMultiMonthStreamInvariants();
 	testAdversarialDemotionEpochAndTensionChaos();
+	testMoveDownSizeByCause();
+	testSoftFailStreakMovesOneStep();
+	testMoveDownStopsAtTheLowestTempo();
+	testMoveDownPullsTheOtherHand();
+	testMoveDownThenClimb();
+	testMoveDownIgnoresOtherTemposAndShortPlays();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
