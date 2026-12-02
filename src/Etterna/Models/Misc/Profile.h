@@ -6,6 +6,7 @@
 #include "Etterna/Models/Misc/Grade.h"
 #include "Etterna/Models/HighScore/HighScore.h"
 #include "Etterna/Models/Lua/LuaReference.h"
+#include "Etterna/Models/Training/TrainingModel.h"
 #include "Etterna/Models/Songs/SongUtil.h"			 // for SongID
 #include "Etterna/Models/StepsAndStyles/StepsUtil.h" // for StepsID
 #include "Etterna/Models/StepsAndStyles/StyleUtil.h" // for StyleID
@@ -217,6 +218,9 @@ class Profile
 	int m_iTotalLifts{ 0 };
 	float m_fPlayerRating;
 	float m_fPlayerSkillsets[NUM_Skillset]{};
+	/** The hour of the day, 0 to 23, at which a play day starts for this
+	 * profile. */
+	int m_iDayStartHour{ Training::defaultDayStartHour };
 	/** @brief Is this a brand new profile? */
 	bool m_bNewProfile{ false };
 
