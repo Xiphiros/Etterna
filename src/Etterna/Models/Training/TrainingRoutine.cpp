@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <utility>
 
 namespace Training {
 
@@ -13,8 +14,9 @@ constexpr std::string_view groupSpeed = "speed";
 constexpr std::string_view groupControl = "control";
 constexpr std::string_view groupTwoHands = "twohands";
 
-// A chart is a loop of bars of beatsPerBar beats, followed by a tail of
-// tailBeats beats before the song ends.
+// A chart's audio is its click track: whole bars of beatsPerBar beats, then
+// tailBeats beats of tail. Both values must match the click track's defaults
+// in ClickTrackSynth.h, or the durations stop matching the audio.
 constexpr int beatsPerBar = 4;
 constexpr int tailBeats = 2;
 
@@ -101,35 +103,89 @@ isLocalDate(std::string_view s) -> bool
 	return true;
 }
 
+// Byte length of the Unicode white-space character that starts s, or 0. The
+// date text of an attempt is trimmed with the full Unicode White_Space set in
+// UTF-8, as the contract of ScoreAttempt::dateTime in TrainingTypes.h says, so
+// a day is read the same way here as by the progression rules. The set is
+// spelled out because the C library's answer depends on the locale.
 auto
-startsWith(const std::string& text, std::string_view prefix) -> bool
+leadingSpaceLength(std::string_view s) -> std::size_t
 {
-	return text.size() >= prefix.size() &&
-		   std::string_view(text).substr(0, prefix.size()) == prefix;
+	if (s.empty()) {
+		return 0;
+	}
+	const auto at = [&](std::size_t i) -> unsigned char {
+		return i < s.size() ? static_cast<unsigned char>(s[i]) : 0;
+	};
+	const unsigned char b0 = at(0);
+	if (b0 == ' ' || (b0 >= '\t' && b0 <= '\r')) {
+		return 1;
+	}
+	if (b0 == 0xC2) {
+		return (at(1) == 0x85 || at(1) == 0xA0) ? 2 : 0;
+	}
+	if (b0 == 0xE1) {
+		return (at(1) == 0x9A && at(2) == 0x80) ? 3 : 0;
+	}
+	if (b0 == 0xE2) {
+		if (at(1) == 0x80) {
+			const unsigned char b2 = at(2);
+			const bool space = (b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 ||
+							   b2 == 0xA9 || b2 == 0xAF;
+			return space ? 3 : 0;
+		}
+		return (at(1) == 0x81 && at(2) == 0x9F) ? 3 : 0;
+	}
+	if (b0 == 0xE3) {
+		return (at(1) == 0x80 && at(2) == 0x80) ? 3 : 0;
+	}
+	return 0;
 }
 
-// The length of a chart in seconds: its bars of beatsPerBar beats plus the
-// tail, at the chart's tempo. A chart without a layout has no bars.
+// Byte length of the white-space character that ends s, or 0.
+auto
+trailingSpaceLength(std::string_view s) -> std::size_t
+{
+	for (std::size_t len = 1; len <= 3 && len <= s.size(); ++len) {
+		if (leadingSpaceLength(s.substr(s.size() - len)) == len) {
+			return len;
+		}
+	}
+	return 0;
+}
+
+auto
+trimSpace(std::string_view s) -> std::string_view
+{
+	while (const std::size_t n = leadingSpaceLength(s)) {
+		s.remove_prefix(n);
+	}
+	while (const std::size_t n = trailingSpaceLength(s)) {
+		s.remove_suffix(n);
+	}
+	return s;
+}
+
+// True when the attempt's date text, trimmed of white space at both ends,
+// starts with the local day.
+auto
+isDatedOn(const std::string& dateTime, std::string_view day) -> bool
+{
+	const std::string_view text = trimSpace(dateTime);
+	return text.size() >= day.size() && text.substr(0, day.size()) == day;
+}
+
+// The length of a chart's click track in seconds: its rows rounded up to whole
+// bars, as ClickTrackSynth counts them, plus the tail. A chart without a layout
+// or rows is listed with no duration.
 auto
 chartDurationSec(const Benchmark::Chart& chart) -> double
 {
-	if (chart.bpm <= 0 || !chart.layout) {
+	if (chart.bpm <= 0 || !chart.layout || chart.layout->rows.empty()) {
 		return 0.0;
 	}
-	int bars =
-	  static_cast<int>(chart.layout->rows.size()) / Benchmark::rowsPerBar;
-	if (bars == 0) {
-		for (const Benchmark::SectionSpan& section : chart.layout->sections) {
-			const int endBar =
-			  (section.firstRow + section.rowCount) / Benchmark::rowsPerBar;
-			if (endBar > bars) {
-				bars = endBar;
-			}
-		}
-	}
-	if (bars == 0) {
-		return 0.0;
-	}
+	const int rows = static_cast<int>(chart.layout->rows.size());
+	const int bars = (rows + Benchmark::rowsPerBar - 1) / Benchmark::rowsPerBar;
 	const double beatSec = 60.0 / static_cast<double>(chart.bpm);
 	const double sec =
 	  static_cast<double>(bars * beatsPerBar + tailBeats) * beatSec;
@@ -191,7 +247,7 @@ todayStatusOfChart(const std::vector<ScoreAttempt>& attempts,
 
 	if (stepHand != handBoth) {
 		for (const ScoreAttempt& a : attempts) {
-			if (a.chartKey != chartKey || !startsWith(a.dateTime, today)) {
+			if (a.chartKey != chartKey || !isDatedOn(a.dateTime, today)) {
 				continue;
 			}
 			status.played = true;
@@ -207,7 +263,7 @@ todayStatusOfChart(const std::vector<ScoreAttempt>& attempts,
 
 	std::map<std::string, BothHandsPlay> plays;
 	for (const ScoreAttempt& a : attempts) {
-		if (a.chartKey != chartKey || !startsWith(a.dateTime, today)) {
+		if (a.chartKey != chartKey || !isDatedOn(a.dateTime, today)) {
 			continue;
 		}
 		status.played = true;
@@ -291,7 +347,7 @@ buildDailySteps(const EvaluationResult& result,
 {
 	const std::string_view today =
 	  isLocalDate(localDate) ? localDate : std::string_view();
-	static const std::vector<ScoreAttempt> noAttempts;
+	const std::vector<ScoreAttempt> noAttempts;
 
 	std::vector<RoutineStep> steps;
 	const auto addStep =
