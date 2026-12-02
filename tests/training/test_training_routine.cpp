@@ -409,9 +409,24 @@ testDurations()
 					  "a chart's own length equals its step's");
 		}
 	}
-	checkBits(chartDurationSec(Benchmark::Chart{}),
-			  0.0,
-			  "a chart without a layout has no length");
+	// One input missing at a time, so each guard is tested on its own.
+	if (!all.charts.empty()) {
+		Benchmark::Chart noTempo = all.charts[0];
+		noTempo.bpm = 0;
+		checkBits(chartDurationSec(noTempo),
+				  0.0,
+				  "a chart without a tempo has no length");
+		Benchmark::Chart noLayout = all.charts[0];
+		noLayout.layout = nullptr;
+		checkBits(chartDurationSec(noLayout),
+				  0.0,
+				  "a chart without a layout has no length");
+		Benchmark::Chart noRows = all.charts[0];
+		noRows.layout = std::make_shared<const Benchmark::Layout>();
+		checkBits(chartDurationSec(noRows),
+				  0.0,
+				  "a chart without rows has no length");
+	}
 
 	// The totals of a fresh player, summed from the hand-computed charts:
 	// 2 * (266 + 270 + 266 + 266 + 138 + 134) + 274 + 262 + 262.
