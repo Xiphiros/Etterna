@@ -68,8 +68,8 @@ struct RoutineStep
 	int bpm = 0;
 	/** The tempo the hand works at now: the hand's working tempo, or the slower
 	 * hand's for a both-hands step (PillarSummary::unlockedWorkingBpm). It
-	 * differs from bpm only when the step is done at another tempo: the pass
-	 * moved the hand up, or the hand moved down after it. */
+	 * differs from bpm only when the step is done and the hand's tempo has
+	 * moved, up or down, since that pass. */
 	int workingBpm = 0;
 	/** False when the catalog has no chart for this pillar, hand and tempo.
 	 * The step is still listed, with an empty key and title, no duration, and
