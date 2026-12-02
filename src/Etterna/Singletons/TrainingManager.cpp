@@ -288,8 +288,8 @@ TrainingManager::CheckDayChange(float deltaSeconds)
 	}
 	m_fSecondsSinceDayCheck = 0.F;
 	// A profile whose hour differs from the one the progress is evaluated with
-	// (its setting changed, or the profile did) has the progress evaluated again
-	// from the attempts it holds. That changes the revision, which Update
+	// (its setting changed, or the profile did) has the progress evaluated
+	// again from the attempts it holds. That changes the revision, which Update
 	// announces, so the day change below must not announce it a second time.
 	const auto hour = CurrentDayStartHour();
 	const auto hourChanged = hour != m_Progress.GetDayStartHour();
@@ -301,8 +301,8 @@ TrainingManager::CheckDayChange(float deltaSeconds)
 	// cache, because a read may already have rebuilt the steps for the new day.
 	// Nothing is announced before the first read builds the steps.
 	const auto date = CurrentPlayDay(hour);
-	const auto changed = (!m_sDayCheckDate.empty() && date != m_sDayCheckDate) ||
-						 hourChanged;
+	const auto dayChanged = !m_sDayCheckDate.empty() && date != m_sDayCheckDate;
+	const auto changed = dayChanged || hourChanged;
 	m_sDayCheckDate = date;
 	if (!changed || !m_bDailyStepsBuilt) {
 		return;
