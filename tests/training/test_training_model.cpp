@@ -1581,6 +1581,216 @@ testPassDayExtraction()
 	}
 }
 
+// The day of a text with the day starting at midnight, as a plain reading of
+// the rule: the first ten bytes of the trimmed text.
+std::string
+calendarDayOf(const std::string& text)
+{
+	return std::string(trimSpace(text).substr(0, 10));
+}
+
+void
+testPlayDayOfTable()
+{
+	struct Case
+	{
+		const char* name;
+		std::string text;
+		int hour;
+		std::string want;
+	};
+	const std::string nbsp = "\xC2\xA0";
+	const std::vector<Case> cases = {
+		{ "just before the start", "2026-03-15 03:59:59", 4, "2026-03-14" },
+		{ "at the start", "2026-03-15 04:00:00", 4, "2026-03-15" },
+		{ "midnight at hour 4", "2026-03-15 00:00:00", 4, "2026-03-14" },
+		{ "end of day at hour 4", "2026-03-15 23:59:59", 4, "2026-03-15" },
+		{ "hour 0 early", "2026-03-15 00:00:00", 0, "2026-03-15" },
+		{ "hour 0 late", "2026-03-15 23:59:59", 0, "2026-03-15" },
+		{ "hour 23 before", "2026-03-15 22:59:59", 23, "2026-03-14" },
+		{ "hour 23 at", "2026-03-15 23:00:00", 23, "2026-03-15" },
+		{ "first of a month", "2026-04-01 02:00:00", 4, "2026-03-31" },
+		{ "first of March, leap year", "2024-03-01 00:30:00", 4, "2024-02-29" },
+		{ "first of March, common year",
+		  "2026-03-01 00:30:00",
+		  4,
+		  "2026-02-28" },
+		{ "first of March, century", "1900-03-01 00:00:00", 4, "1900-02-28" },
+		{ "first of March, fourth century",
+		  "2000-03-01 00:00:00",
+		  4,
+		  "2000-02-29" },
+		{ "first of January", "2026-01-01 00:30:00", 4, "2025-12-31" },
+		{ "first of 0001", "0001-01-01 00:00:00", 4, "0000-12-31" },
+		{ "first of March 0000", "0000-03-01 01:00:00", 4, "0000-02-29" },
+		{ "first instant of 0000", "0000-01-01 01:00:00", 4, "0000-01-01" },
+		{ "hour -1 is 0", "2026-03-15 00:00:00", -1, "2026-03-15" },
+		{ "hour 24 is 23 before", "2026-03-15 22:59:59", 24, "2026-03-14" },
+		{ "hour 24 is 23 at", "2026-03-15 23:00:00", 24, "2026-03-15" },
+		{ "hour 1000 is 23", "2026-03-15 22:00:00", 1000, "2026-03-14" },
+		{ "padded with spaces", " \t2026-03-15 01:00:00 \n", 4, "2026-03-14" },
+		{ "padded with no-break spaces",
+		  nbsp + "2026-03-15 01:00:00" + nbsp,
+		  4,
+		  "2026-03-14" },
+		{ "hour only", "2026-03-15 01", 4, "2026-03-14" },
+		{ "date only", "2026-03-15", 4, "2026-03-15" },
+		{ "padded date only", "  2026-03-15  ", 4, "2026-03-15" },
+		{ "empty", "", 4, "" },
+		{ "white space only", " \t ", 4, "" },
+		{ "short text", "abc", 4, "abc" },
+		{ "single-digit month", "2026-3-15 01:00:00", 4, "2026-3-15 " },
+		{ "slashes", "2026/03/15 01:00:00", 4, "2026/03/15" },
+		{ "letter T separator", "2026-03-15T01:00:00", 4, "2026-03-15" },
+		{ "no hour digits", "2026-03-15 ab:00:00", 4, "2026-03-15" },
+		{ "one-digit hour", "2026-03-15 1:00:00", 4, "2026-03-15" },
+		{ "hour of 99", "2026-03-15 99:00:00", 4, "2026-03-15" },
+		{ "no date, only an hour", "xxxx-xx-xx 01:00:00", 4, "xxxx-xx-xx" },
+		{ "day 30 of February", "2026-02-30 01:00:00", 4, "2026-02-30" },
+		{ "day 29 of February, common year",
+		  "2026-02-29 01:00:00",
+		  4,
+		  "2026-02-29" },
+		{ "month 13", "2026-13-01 01:00:00", 4, "2026-13-01" },
+		{ "month 00", "2026-00-10 01:00:00", 4, "2026-00-10" },
+		{ "day 00", "2026-03-00 01:00:00", 4, "2026-03-00" },
+		{ "text before the date", "x2026-03-15 01:00:00", 4, "x2026-03-1" },
+	};
+	for (const Case& c : cases) {
+		checkEqual(playDayOf(c.text, c.hour),
+				   c.want,
+				   std::string("playDayOf ") + c.name);
+	}
+}
+
+// With the day starting at midnight the play day is the first ten bytes of the
+// trimmed text, for every text. The generated texts start as valid date-times
+// and are then damaged, padded and cut, plus raw random bytes.
+void
+testPlayDayOfHourZeroIsCalendarDay()
+{
+	Rng rng(20261201);
+	const std::string padding[] = { "", " ", "\t\n", "\xC2\xA0", "\xE3\x80\x80",
+									"\xE2\x80\xAF" };
+	const char alphabet[] = "0123456789-: Tx/\t\n\xC2\xA0";
+	for (int run = 0; run < 20000; ++run) {
+		std::string text = formatTime(
+		  static_cast<std::int64_t>(rng.next() % 4102444800ULL));
+		const int damage = rng.intn(4);
+		for (int k = 0; k < damage; ++k) {
+			const std::size_t at =
+			  static_cast<std::size_t>(rng.intn(static_cast<int>(text.size())));
+			text[at] = alphabet[rng.intn(static_cast<int>(sizeof alphabet) - 1)];
+		}
+		if (rng.intn(3) == 0) {
+			text.resize(static_cast<std::size_t>(
+			  rng.intn(static_cast<int>(text.size()) + 1)));
+		}
+		text = padding[rng.intn(6)] + text + padding[rng.intn(6)];
+		if (run % 10 == 0) {
+			text.clear();
+			const int length = rng.intn(24);
+			for (int i = 0; i < length; ++i) {
+				text.push_back(static_cast<char>(rng.next() & 0xFF));
+			}
+		}
+		const std::string want = calendarDayOf(text);
+		if (playDayOf(text, 0) != want) {
+			check(false,
+				  sformat("hour 0 differs from the calendar day at run %d", run));
+			return;
+		}
+	}
+}
+
+// For every valid date-time and every start hour, the play day is the calendar
+// date of the instant a start-hour-sized shift earlier: one day back when the
+// hour of the text is below the start hour. The reference is the independent
+// civil-date arithmetic of this file.
+void
+testPlayDayOfAgainstCivilArithmetic()
+{
+	Rng rng(731);
+	for (int run = 0; run < 20000; ++run) {
+		const std::int64_t secs =
+		  static_cast<std::int64_t>(rng.next() % 4102444800ULL);
+		const int startHour = rng.intn(24);
+		const std::string text = formatTime(secs);
+		const int hourOfText = static_cast<int>(secs % 86400 / 3600);
+		const std::int64_t shifted = hourOfText < startHour ? secs - 86400 : secs;
+		const std::string want = formatTime(shifted).substr(0, 10);
+		if (playDayOf(text, startHour) != want) {
+			check(false,
+				  sformat("play day of %s at hour %d differs from the civil "
+						  "date %s",
+						  text.c_str(),
+						  startHour,
+						  want.c_str()));
+			return;
+		}
+	}
+}
+
+// Two clean passes at 23:50 and 00:10 of the next date are one pass day when
+// the day starts at 4 and two when it starts at midnight; two passes at 03:00
+// and 05:00 of one date are two pass days at 4 and one at midnight.
+void
+testPassDaysFollowThePlayDay()
+{
+	const auto run = [](const std::string& first,
+						const std::string& second,
+						int hour,
+						bool useDefault) {
+		const std::vector<ScoreAttempt> attempts = {
+			makeAttempt(pillarDouble, handLeft, 60, first, "H1", 97.5),
+			makeAttempt(pillarDouble, handLeft, 60, second, "H2", 97.5),
+		};
+		return useDefault ? evaluateAll(attempts)
+						  : evaluateAll(attempts, hour);
+	};
+
+	const std::string late = "2026-03-10 23:50:00";
+	const std::string early = "2026-03-11 00:10:00";
+
+	EvaluationResult r = run(late, early, 4, false);
+	checkEqual(pillarById(r, pillarDouble).left.workingBpm,
+			   60,
+			   "night play at hour 4 stays at the working tempo");
+	check(pillarById(r, pillarDouble).left.passDaysAtWorking ==
+			std::vector<std::string>{ "2026-03-10" },
+		  "night play at hour 4 is one pass day");
+	checkEnum(attemptsOf(r, pillarDouble)[1].verdict.kind,
+			  VerdictKind::CleanPassProgress,
+			  "night play at hour 4: the second pass has not advanced");
+
+	r = run(late, early, 0, false);
+	checkEqual(pillarById(r, pillarDouble).left.workingBpm,
+			   65,
+			   "night play at hour 0 advances");
+	checkEnum(attemptsOf(r, pillarDouble)[1].verdict.kind,
+			  VerdictKind::Advanced,
+			  "night play at hour 0: the second pass advances");
+
+	r = run(late, early, 0, true);
+	checkEqual(pillarById(r, pillarDouble).left.workingBpm,
+			   65,
+			   "no hour given counts calendar days");
+
+	const std::string three = "2026-03-11 03:00:00";
+	const std::string five = "2026-03-11 05:00:00";
+	r = run(three, five, 4, false);
+	checkEqual(pillarById(r, pillarDouble).left.workingBpm,
+			   65,
+			   "03:00 and 05:00 at hour 4 are two pass days");
+	r = run(three, five, 0, false);
+	checkEqual(pillarById(r, pillarDouble).left.workingBpm,
+			   60,
+			   "03:00 and 05:00 at hour 0 are one pass day");
+	check(pillarById(r, pillarDouble).left.passDaysAtWorking ==
+			std::vector<std::string>{ "2026-03-11" },
+		  "03:00 and 05:00 at hour 0 share one pass day");
+}
+
 // The plays of the waiting-hand scenario on one pillar: Left fast-tracks, then
 // passes twice at 65 while Right is still at 60, then Right advances on its
 // second pass day. The keys are keyPrefix followed by a to e.
@@ -2617,6 +2827,10 @@ main()
 	testThresholdEdges();
 	testDemoteAtFloorLogsEvent();
 	testPassDayExtraction();
+	testPlayDayOfTable();
+	testPlayDayOfHourZeroIsCalendarDay();
+	testPlayDayOfAgainstCivilArithmetic();
+	testPassDaysFollowThePlayDay();
 	testWaitingHandIsReleased();
 	testPillarIdList();
 	testUnplayedPillarsAndUnchangedOriginals();
