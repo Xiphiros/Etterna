@@ -29,6 +29,37 @@ const string ETT_XML_GZ = "Etterna.xml.gz";
 const string DONT_SHARE_SIG = "DontShare.sig";
 static Preference<bool> g_bProfileDataCompress("ProfileDataCompress", false);
 
+namespace {
+
+// Accepts only an optional sign followed by digits and clamps the value into
+// 0..23; any other text, an empty one included, gives fallback.
+auto
+ParseDayStartHour(const string& text, int fallback) -> int
+{
+	std::size_t at = 0;
+	const auto negative = !text.empty() && text[0] == '-';
+	if (!text.empty() && (text[0] == '-' || text[0] == '+')) {
+		at = 1;
+	}
+	if (at == text.size()) {
+		return fallback;
+	}
+	// Digits past this bound cannot change the clamped result.
+	constexpr int bound = 1000;
+	int value = 0;
+	for (; at < text.size(); ++at) {
+		if (text[at] < '0' || text[at] > '9') {
+			return fallback;
+		}
+		if (value < bound) {
+			value = value * 10 + (text[at] - '0');
+		}
+	}
+	return Training::clampDayStartHour(negative ? -value : value);
+}
+
+} // namespace
+
 ProfileLoadResult
 XMLProfile::LoadEttFromDir(string dir)
 {
@@ -486,9 +517,11 @@ XMLProfile::LoadEttGeneralDataFromNode(const XNode* pNode)
 	pNode->GetChildValue("TotalLifts", loadingProfile->m_iTotalLifts);
 	pNode->GetChildValue("PlayerRating", loadingProfile->m_fPlayerRating);
 	// A profile saved without the node keeps the default set by InitAll.
-	pNode->GetChildValue("DayStartHour", loadingProfile->m_iDayStartHour);
-	loadingProfile->m_iDayStartHour =
-	  Training::clampDayStartHour(loadingProfile->m_iDayStartHour);
+	string dayStartHourText;
+	if (pNode->GetChildValue("DayStartHour", dayStartHourText)) {
+		loadingProfile->m_iDayStartHour = ParseDayStartHour(
+		  dayStartHourText, loadingProfile->m_iDayStartHour);
+	}
 
 	{
 		auto pDefaultModifiers = pNode->GetChild("DefaultModifiers");
