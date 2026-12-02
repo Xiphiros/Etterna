@@ -69,11 +69,12 @@ replayFromSavedFile(const HighScore& score) -> std::optional<Replay>;
 
 /** True when the saved modifier text of a play holds a modifier that changes
  * which notes the player hits: any turn (mirror included, which swaps the
- * hands), any insert or remove transform, and invert. Such a play is not a play
- * of the chart as written. The text is read as the engine reads the modifiers
- * of a saved score; speed, appearance and similar modifiers do not count.
- * Hold, roll and mine removal are not counted: the benchmark charts hold only
- * taps, so they change nothing there. */
+ * hands), invert, and any transform that inserts, removes or moves taps or
+ * turns taps into holds. Such a play is not a play of the chart as written.
+ * The text is read as the engine reads the modifiers of a saved score; speed,
+ * appearance and similar modifiers do not count. Transforms that only remove
+ * or retype holds, rolls, mines, lifts or fakes do not count: the benchmark
+ * charts hold only taps, so they change nothing there. */
 auto
 modifiersChangeNotes(const std::string& modifiers) -> bool;
 
