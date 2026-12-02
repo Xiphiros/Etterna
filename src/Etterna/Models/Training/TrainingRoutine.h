@@ -130,10 +130,10 @@ struct RoutineSummary
  * with its earlier passes, so it is done.
  *
  * A one-hand step is passed when an attempt on its chart qualifies. A
- * both-hands step is passed when one play (attempts sharing a scoreKey) has a
- * left and a right attempt that both qualify; a play with only one hand's
- * attempt, or with an attempt of another hand, passes when that attempt
- * qualifies; an attempt with an empty scoreKey passes on its own.
+ * both-hands step is passed by one play (attempts sharing a scoreKey): a play
+ * with a left and a right attempt passes when a left and a right attempt both
+ * qualify, whatever its other attempts; any other play passes when one of its
+ * attempts qualifies. An attempt with an empty scoreKey passes on its own.
  *
  * result is the output of evaluateAll(), so the qualifying flags are filled.
  * Rebuild the steps after every change of the result, the catalog or the
