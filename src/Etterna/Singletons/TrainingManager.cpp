@@ -2,6 +2,8 @@
 #include "TrainingManager.h"
 
 #include "Core/Services/Locator.hpp"
+#include "Etterna/Models/HighScore/HighScore.h"
+#include "Etterna/Models/Misc/Profile.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/Songs/SongCacheIndex.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
@@ -10,11 +12,15 @@
 #include "Etterna/Models/Training/ClickTrackOggEncoder.h"
 #include "Etterna/Models/Training/ClickTrackSynth.h"
 #include "Etterna/Models/Training/PrivateChartRoot.h"
+#include "Etterna/Models/Training/TrainingIds.h"
 #include "Etterna/Screen/Network/ScreenNetSelectMusic.h"
 #include "Etterna/Screen/Others/ScreenSelectMusic.h"
 #include "Etterna/Singletons/CryptManager.h"
+#include "Etterna/Singletons/DownloadManager.h"
 #include "Etterna/Singletons/GameState.h"
 #include "Etterna/Singletons/MessageManager.h"
+#include "Etterna/Singletons/ProfileManager.h"
+#include "Etterna/Singletons/ScoreManager.h"
 #include "Etterna/Singletons/ScreenManager.h"
 #include "Etterna/Singletons/SongManager.h"
 #include "RageUtil/File/RageFile.h"
@@ -22,12 +28,50 @@
 #include "RageUtil/Utils/RageUtil.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <string_view>
 #include <vector>
 
 TrainingManager* TRAININGMAN = nullptr;
 
 namespace {
+
+/** The time one frame may spend measuring saved scores. */
+constexpr double kProgressStepBudgetSeconds = 0.004;
+
+/** The id ScoreManager files the current player's scores under: the same
+ * default its score functions use. Empty when no profile is loaded. */
+auto
+CurrentProfileId() -> std::string
+{
+	if (PROFILEMAN == nullptr ||
+		PROFILEMAN->GetProfileDir(ProfileSlot_Player1).empty()) {
+		return {};
+	}
+	const auto* profile = PROFILEMAN->GetProfile(PLAYER_1);
+	return profile == nullptr ? std::string{} : profile->m_sProfileID;
+}
+
+/** The engine's own flag for a song being played; ScreenGameplay sets it on
+ * entry and clears it on exit. */
+auto
+IsGameplayRunning() -> bool
+{
+	return DLMAN != nullptr && DLMAN->InGameplay();
+}
+
+/** Whether the top screen is a gameplay screen, by name as GameState does. */
+auto
+IsGameplayScreenOnTop() -> bool
+{
+	if (SCREENMAN == nullptr) {
+		return false;
+	}
+	const auto* top = SCREENMAN->GetTopScreen();
+	return top != nullptr &&
+		   top->GetName().find("ScreenGameplay") != std::string::npos;
+}
 
 /** Names inside one chart folder. */
 const std::string kChartFileName = "chart.sm";
@@ -159,9 +203,91 @@ TrainingManager::~TrainingManager()
 }
 
 void
+TrainingManager::UpdateProgressBinding()
+{
+	// All local profiles and their scores, rescored where needed, are loaded
+	// before the profile slot names a profile (ProfileManager::LoadProfile and
+	// RefreshLocalProfilesFromDisk run to completion on the main thread), so a
+	// profile id seen here has final scores.
+	const auto profileId = CurrentProfileId();
+	if (profileId == m_sProgressProfileId) {
+		return;
+	}
+	m_sProgressProfileId = profileId;
+	if (profileId.empty()) {
+		m_Progress.Reset();
+		return;
+	}
+	m_Progress.StartRebuild(profileId, GetCatalog());
+}
+
+void
+TrainingManager::BroadcastProgressIfChanged()
+{
+	const auto revision = m_Progress.GetRevision();
+	if (revision == m_uBroadcastRevision) {
+		return;
+	}
+	m_uBroadcastRevision = revision;
+	if (MESSAGEMAN != nullptr) {
+		MESSAGEMAN->Broadcast("TrainingProgressChanged");
+	}
+}
+
+void
 TrainingManager::Update(float /* fDeltaTime */)
 {
-	// Installation is synchronous, so nothing is pending between frames.
+	UpdateProgressBinding();
+	if (m_Progress.IsRebuilding() && !IsGameplayRunning()) {
+		m_Progress.StepRebuild(kProgressStepBudgetSeconds);
+		++m_uProgressSteps;
+		// The counter checks the guard against a second fact, the top screen,
+		// so a wrong guard shows up instead of hiding behind itself.
+		if (IsGameplayScreenOnTop()) {
+			++m_uStepsDuringGameplay;
+		}
+	}
+	BroadcastProgressIfChanged();
+}
+
+void
+TrainingManager::OnScoreFinalized(const HighScore& finished)
+{
+	const auto& chartKey = finished.GetChartKey();
+	if (!Benchmark::IsBenchmarkChart(chartKey)) {
+		return;
+	}
+	const auto profileId = CurrentProfileId();
+	if (profileId.empty() || profileId != m_sProgressProfileId) {
+		return;
+	}
+	const auto& scoreKey = finished.GetScoreKey();
+	// lround of a non-finite rate has no defined result.
+	if (SCOREMAN == nullptr || scoreKey.empty() ||
+		!std::isfinite(finished.GetMusicRate()) ||
+		!SCOREMAN->KeyHasScores(chartKey, profileId)) {
+		LogError("ERR_TRAINING_SCORE_NOT_STORED", scoreKey);
+		return;
+	}
+	// The object the score manager stores, never the stage's copy of the play.
+	auto* group = SCOREMAN->GetScoresForChart(chartKey, profileId);
+	auto* atRate = group == nullptr
+					 ? nullptr
+					 : group->GetScoresAtRate(
+						 ScoresForChart::RateToKey(finished.GetMusicRate()));
+	HighScore* stored = nullptr;
+	if (atRate != nullptr) {
+		const auto found = atRate->scores.find(scoreKey);
+		if (found != atRate->scores.end()) {
+			stored = &found->second;
+		}
+	}
+	if (stored == nullptr) {
+		LogError("ERR_TRAINING_SCORE_NOT_STORED", scoreKey);
+		return;
+	}
+	m_Progress.AddFinalizedScore(*stored);
+	BroadcastProgressIfChanged();
 }
 
 auto
@@ -435,6 +561,163 @@ TrainingManager::RestoreAfterPlay()
 // lua start
 #include "Etterna/Models/Lua/LuaBinding.h"
 
+namespace {
+
+void
+SetString(lua_State* L, const char* key, std::string_view value)
+{
+	lua_pushlstring(L, value.data(), value.size());
+	lua_setfield(L, -2, key);
+}
+
+void
+SetNumber(lua_State* L, const char* key, double value)
+{
+	lua_pushnumber(L, value);
+	lua_setfield(L, -2, key);
+}
+
+void
+SetInteger(lua_State* L, const char* key, std::int64_t value)
+{
+	lua_pushinteger(L, static_cast<lua_Integer>(value));
+	lua_setfield(L, -2, key);
+}
+
+void
+SetBool(lua_State* L, const char* key, bool value)
+{
+	lua_pushboolean(L, value ? 1 : 0);
+	lua_setfield(L, -2, key);
+}
+
+/** The rank id at a zero-based index of the rank table. */
+auto
+RankIdAt(int index) -> std::string_view
+{
+	return index >= 0 &&
+			   static_cast<std::size_t>(index) < Training::rankTiers.size()
+			 ? Training::rankTiers[static_cast<std::size_t>(index)].name
+			 : Training::unknownId;
+}
+
+/** The evaluation of no attempts: nine pillars at the starting tempo. */
+auto
+StartingResult() -> const Training::EvaluationResult&
+{
+	static const auto result = Training::evaluateAll({});
+	return result;
+}
+
+void
+PushHand(lua_State* L, const Training::HandProgress& hand)
+{
+	lua_createtable(L, 0, 12);
+	SetString(L, "hand", hand.hand);
+	SetInteger(L, "workingBpm", hand.workingBpm);
+	SetInteger(L, "peakBpm", hand.peakVerifiedBpm);
+	SetBool(L, "capped", hand.cappedByOtherHand);
+	SetInteger(L, "epoch", hand.currentEpoch);
+	SetInteger(
+	  L, "passDays", static_cast<std::int64_t>(hand.passDaysAtWorking.size()));
+	SetInteger(L, "passDaysNeeded", Training::passDaysToAdvance);
+	SetNumber(L, "progressToNext", hand.progressToNext);
+	SetString(L, "nextGate", Training::nextGateId(hand.nextGate));
+	SetNumber(L, "latestHalf1Wife", hand.latestHalf1Wife);
+	SetNumber(L, "latestHalf2Wife", hand.latestHalf2Wife);
+	SetNumber(L, "latestSpreadGapMs", hand.latestSpreadGapMs);
+}
+
+void
+PushPillar(lua_State* L, const Training::PillarSummary& pillar)
+{
+	lua_createtable(L, 0, 11);
+	SetString(L, "id", pillar.id);
+	SetInteger(L, "unlockedBpm", pillar.unlockedWorkingBpm);
+	SetInteger(L, "peakBpm", pillar.peakVerifiedBpm);
+	SetNumber(L, "rating", pillar.workingRating);
+	SetNumber(L, "peakRating", pillar.peakRating);
+	SetInteger(L, "rankIndex", pillar.rankIndex + 1);
+	SetString(L, "rankId", RankIdAt(pillar.rankIndex));
+	SetString(L, "gating", Training::gatingId(pillar.gating));
+	SetInteger(L, "attempts", pillar.totalAttempts);
+	PushHand(L, pillar.left);
+	lua_setfield(L, -2, "left");
+	PushHand(L, pillar.right);
+	lua_setfield(L, -2, "right");
+}
+
+void
+PushHalf(lua_State* L, const char* key, const Training::HalfMetric& half)
+{
+	lua_createtable(L, 0, 4);
+	SetInteger(L, "half", half.half);
+	SetInteger(L, "totalNotes", half.totalNotes);
+	SetInteger(L, "hits", half.hits);
+	SetNumber(L, "wifePercent", half.wifePercent);
+	lua_setfield(L, -2, key);
+}
+
+void
+PushColumn(lua_State* L, const Training::ColumnMetric& column)
+{
+	lua_createtable(L, 0, 7);
+	SetInteger(L, "col", column.col);
+	SetInteger(L, "hits", column.hits);
+	SetInteger(L, "misses", column.misses);
+	SetNumber(L, "meanMs", column.meanMs);
+	SetNumber(L, "sdMs", column.sdMs);
+	SetInteger(L, "cbCount", column.cbCount);
+	SetNumber(L, "cbShare", column.cbShare);
+}
+
+void
+PushAttempt(lua_State* L, const Training::ScoreAttempt& attempt)
+{
+	lua_createtable(L, 0, 32);
+	SetString(L, "scoreKey", attempt.scoreKey);
+	SetString(L, "chartKey", attempt.chartKey);
+	SetString(L, "pillarId", attempt.pillarId);
+	SetString(L, "familyName", attempt.familyName);
+	SetString(L, "hand", attempt.hand);
+	SetInteger(L, "bpm", attempt.bpm);
+	SetString(L, "dateTime", attempt.dateTime);
+	SetNumber(L, "overallWife", attempt.overallWife);
+	SetNumber(L, "xmlWife", attempt.xmlWife);
+	SetNumber(L, "rate", attempt.rate);
+	SetNumber(L, "judgeScale", attempt.judgeScale);
+	SetBool(L, "etternaValid", attempt.etternaValid);
+	SetString(L, "grade", attempt.grade);
+	SetNumber(L, "completion", attempt.completion);
+	SetBool(L, "hasReplay", attempt.hasReplay);
+	PushHalf(L, "half1", attempt.half1);
+	PushHalf(L, "half2", attempt.half2);
+	lua_createtable(L, static_cast<int>(attempt.columns.size()), 0);
+	int index = 1;
+	for (const auto& column : attempt.columns) {
+		PushColumn(L, column);
+		lua_rawseti(L, -2, index);
+		++index;
+	}
+	lua_setfield(L, -2, "columns");
+	SetNumber(L, "fingerSpreadGapMs", attempt.fingerSpreadGapMs);
+	SetNumber(L, "maxFingerCbShare", attempt.maxFingerCbShare);
+	SetInteger(L, "orderSwaps", attempt.orderSwaps);
+	SetBool(L, "tensionFlagged", attempt.tensionFlagged);
+	SetBool(L, "qualifiesPass", attempt.qualifiesPass);
+	SetBool(L, "triggersDemote", attempt.triggersDemote);
+	SetString(L, "verdictId", Training::verdictKindId(attempt.verdict.kind));
+	SetString(
+	  L, "verdictCheck", Training::passCheckId(attempt.verdict.passCheck));
+	SetString(L, "verdictCause", Training::epochCauseId(attempt.verdict.cause));
+	SetInteger(L, "verdictBpm", attempt.verdict.workingBpm);
+	SetInteger(L, "verdictPassDays", attempt.verdict.passDays);
+	SetString(L, "verdictOtherHand", attempt.verdict.otherHand);
+	SetInteger(L, "verdictOtherHandBpm", attempt.verdict.otherHandBpm);
+}
+
+} // namespace
+
 class LunaTrainingManager : public Luna<TrainingManager>
 {
   public:
@@ -504,17 +787,96 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
-	// The next three answer "nothing yet", which a theme reads as no rating and
-	// no routine: GetRatingSummary a table whose rating is 0, GetDailyRoutine
-	// nil, StartDailyRoutine false. They exist so theme calls never fail.
-	static int GetRatingSummary(T* /* p */, lua_State* L)
+	static int GetProgressStatus(T* p, lua_State* L)
 	{
-		lua_createtable(L, 0, 1);
-		lua_pushnumber(L, 0);
-		lua_setfield(L, -2, "rating");
+		const auto& progress = p->GetProgress();
+		lua_createtable(L, 0, 7);
+		SetBool(L, "ready", progress.HasResult());
+		SetBool(L, "rebuilding", progress.IsRebuilding());
+		SetInteger(L, "done", progress.GetScoresDone());
+		SetInteger(L, "total", progress.GetScoresTotal());
+		SetInteger(L, "revision", progress.GetRevision());
+		SetInteger(L, "steps", p->GetProgressSteps());
+		SetInteger(L, "stepsDuringGameplay", p->GetStepsDuringGameplay());
 		return 1;
 	}
 
+	static int GetPillars(T* p, lua_State* L)
+	{
+		const auto& progress = p->GetProgress();
+		const auto& result =
+		  progress.HasResult() ? progress.GetResult() : StartingResult();
+		lua_createtable(L, static_cast<int>(result.pillars.size()), 0);
+		int index = 1;
+		for (const auto& pillar : result.pillars) {
+			PushPillar(L, pillar);
+			lua_rawseti(L, -2, index);
+			++index;
+		}
+		return 1;
+	}
+
+	static int GetRatingSummary(T* p, lua_State* L)
+	{
+		const auto& progress = p->GetProgress();
+		const auto ready = progress.HasResult();
+		const auto& rating =
+		  (ready ? progress.GetResult() : StartingResult()).rating;
+		lua_createtable(L, 0, 14);
+		SetNumber(L, "rating", ready ? rating.workingRating : 0.0);
+		SetNumber(L, "peakRating", ready ? rating.peakRating : 0.0);
+		SetNumber(L, "harmonicBpm", rating.workingHarmonicBpm);
+		SetNumber(L, "peakHarmonicBpm", rating.peakHarmonicBpm);
+		SetInteger(L, "rankIndex", rating.rankIndex + 1);
+		SetString(L, "rankId", RankIdAt(rating.rankIndex));
+		SetInteger(L, "nextRankIndex", rating.nextRankIndex + 1);
+		SetString(L, "nextRankId", RankIdAt(rating.nextRankIndex));
+		SetNumber(L, "nextRankRating", rating.nextRankRating);
+		SetNumber(L, "progress", rating.progressToNextRank);
+		lua_createtable(L, static_cast<int>(Training::rankTiers.size()), 0);
+		int index = 1;
+		for (const auto& tier : Training::rankTiers) {
+			lua_createtable(L, 0, 3);
+			SetInteger(L, "index", index);
+			SetString(L, "id", tier.name);
+			SetNumber(L, "minRating", tier.minRating);
+			lua_rawseti(L, -2, index);
+			++index;
+		}
+		lua_setfield(L, -2, "ranks");
+		SetInteger(L, "minBpm", Training::minBpm);
+		SetInteger(L, "maxBpm", Training::maxBpm);
+		SetBool(L, "ready", ready);
+		return 1;
+	}
+
+	static int GetAttempts(T* p, lua_State* L)
+	{
+		std::string pillarId;
+		const auto& progress = p->GetProgress();
+		const std::vector<Training::ScoreAttempt>* attempts = nullptr;
+		if (Lua_StringArg(L, 1, pillarId) && progress.HasResult()) {
+			const auto& byPillar = progress.GetResult().attemptsByPillar;
+			const auto found = byPillar.find(pillarId);
+			if (found != byPillar.end()) {
+				attempts = &found->second;
+			}
+		}
+		lua_createtable(
+		  L, attempts == nullptr ? 0 : static_cast<int>(attempts->size()), 0);
+		if (attempts != nullptr) {
+			int index = 1;
+			for (const auto& attempt : *attempts) {
+				PushAttempt(L, attempt);
+				lua_rawseti(L, -2, index);
+				++index;
+			}
+		}
+		return 1;
+	}
+
+	// The next two answer "nothing yet" (nil and false) until their feature
+	// exists. They are registered so a caller never fails on a missing method.
 	static int GetDailyRoutine(T* /* p */, lua_State* L)
 	{
 		lua_pushnil(L);
@@ -535,7 +897,10 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		ADD_METHOD(IsChartInstalled);
 		ADD_METHOD(GetChartCount);
 		ADD_METHOD(GetCharts);
+		ADD_METHOD(GetProgressStatus);
+		ADD_METHOD(GetPillars);
 		ADD_METHOD(GetRatingSummary);
+		ADD_METHOD(GetAttempts);
 		ADD_METHOD(GetDailyRoutine);
 		ADD_METHOD(StartDailyRoutine);
 	}
