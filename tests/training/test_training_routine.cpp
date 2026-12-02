@@ -397,6 +397,22 @@ testDurations()
 	checkBits(steps[13].durationSec, 262.0, "jumptrill at 60 BPM");
 	checkBits(steps[14].durationSec, 262.0, "two-hand trill at 60 BPM");
 
+	// A chart reports the same length on its own as its routine step does.
+	const Benchmark::CatalogIndex& all = catalog();
+	for (const std::size_t i :
+		 { std::size_t{ 0 }, std::size_t{ 3 }, std::size_t{ 12 } }) {
+		const auto found = all.byKey.find(steps[i].chartKey);
+		check(found != all.byKey.end(), "the step's chart is in the catalog");
+		if (found != all.byKey.end()) {
+			checkBits(chartDurationSec(all.charts[found->second]),
+					  steps[i].durationSec,
+					  "a chart's own length equals its step's");
+		}
+	}
+	checkBits(chartDurationSec(Benchmark::Chart{}),
+			  0.0,
+			  "a chart without a layout has no length");
+
 	// The totals of a fresh player, summed from the hand-computed charts:
 	// 2 * (266 + 270 + 266 + 266 + 138 + 134) + 274 + 262 + 262.
 	const std::vector<RoutineStep> fresh =
