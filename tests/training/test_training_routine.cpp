@@ -936,6 +936,60 @@ testPaddedDateText()
 	}
 }
 
+// With a day that starts at 4 o'clock, a play after midnight belongs to the
+// evening before, and an hour of 0 counts calendar days. The result is built
+// with the same hour, as the caller does.
+void
+testPlayDayStartHour()
+{
+	const ScoreAttempt afterMidnight = attempt(
+	  pillarTrill, handRight, 60, "2026-03-16 01:00:00", "D1", 97.5, false);
+	const ScoreAttempt beforeStart = attempt(
+	  pillarTrill, handLeft, 60, "2026-03-15 03:00:00", "D2", 97.5, false);
+	const ScoreAttempt atStart = attempt(
+	  pillarTrill, handLeft, 60, "2026-03-15 04:00:00", "D3", 97.5, false);
+
+	// Hour 4: the play after midnight is from today (2026-03-15), the one at
+	// 03:00 of the same calendar date is from the day before.
+	const EvaluationResult r4 = evaluateAll({ afterMidnight, beforeStart }, 4);
+	std::vector<RoutineStep> steps = buildDailySteps(r4, catalog(), today, 4);
+	if (steps.size() != 15) {
+		check(false, "start hour 4: expected 15 steps");
+		return;
+	}
+	check(steps[1].playedToday && steps[1].passedToday,
+		  "start hour 4: 01:00 of the next date is today");
+	check(!steps[0].playedToday && !steps[0].passedToday,
+		  "start hour 4: 03:00 is not today");
+	steps = buildDailySteps(r4, catalog(), "2026-03-14", 4);
+	check(steps[0].playedToday && steps[0].passedToday,
+		  "start hour 4: 03:00 is the day before");
+	check(!steps[1].playedToday, "start hour 4: 01:00 is not the day before");
+
+	// The start hour itself belongs to the new day.
+	const EvaluationResult rStart = evaluateAll({ atStart }, 4);
+	steps = buildDailySteps(rStart, catalog(), today, 4);
+	check(steps[0].playedToday, "start hour 4: 04:00 is today");
+
+	// Hour 0: calendar days, as before.
+	const EvaluationResult r0 = evaluateAll({ afterMidnight, beforeStart });
+	steps = buildDailySteps(r0, catalog(), today);
+	check(!steps[1].playedToday,
+		  "start hour 0: 01:00 of the next date is not today");
+	check(steps[0].playedToday && steps[0].passedToday,
+		  "start hour 0: 03:00 is today");
+	steps = buildDailySteps(r0, catalog(), today, 0);
+	check(!steps[1].playedToday && steps[0].playedToday,
+		  "start hour 0 given explicitly matches the default");
+
+	// An out-of-range hour is clamped, never an error: 99 acts as 23, so 04:00
+	// is the day before; -1 acts as 0, so 04:00 is its own calendar date.
+	steps = buildDailySteps(rStart, catalog(), "2026-03-14", 99);
+	check(steps[0].playedToday, "start hour 99 is clamped to 23");
+	steps = buildDailySteps(rStart, catalog(), today, -1);
+	check(steps[0].playedToday, "start hour -1 is clamped to 0");
+}
+
 // A step whose chart is not in the catalog stays in the list.
 void
 testCatalogWithoutAChart()
@@ -1471,6 +1525,7 @@ main()
 	testLiteralChartsOfLaterPillars();
 	testReturnToAnEarlierTempo();
 	testPaddedDateText();
+	testPlayDayStartHour();
 	testCatalogWithoutAChart();
 	testScenarioStepsAtDifferentTempos();
 	testScenarioStepsToday();
