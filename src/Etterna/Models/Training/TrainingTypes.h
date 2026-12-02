@@ -135,7 +135,8 @@ struct EpochEvent
  * quotes. Fields not named for a kind keep their defaults. workingBpm is the
  * working tempo of the hand the attempt was played with, and otherHand and
  * otherHandBpm name the other hand and its working tempo; each kind below says
- * which of them it fills and at what moment the tempo is read. */
+ * which of them it fills, and a kind that moves a hand reads it after the
+ * move. */
 enum class VerdictKind
 {
 	/** Not evaluated. */
