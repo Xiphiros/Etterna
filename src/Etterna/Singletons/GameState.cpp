@@ -764,6 +764,11 @@ GameState::SetCompatibleStylesForPlayers()
 		}
 		const Style* style =
 		  GAMEMAN->GetFirstCompatibleStyle(m_pCurGame, GetNumSidesJoined(), st);
+		// The current game may have no style for this steps type, for example
+		// right after a game switch with steps of the old game still selected.
+		// Keep the current style: callers read it without a null check.
+		if (style == nullptr)
+			return;
 		SetCurrentStyle(style, PLAYER_1);
 	}
 }
