@@ -145,6 +145,13 @@ buildDailySteps(const EvaluationResult& result,
 				std::string_view playDay,
 				int dayStartHour = 0) -> std::vector<RoutineStep>;
 
+/** The length of a chart's click track in seconds, rounded to hundredths: its
+ * rows rounded up to whole bars, as ClickTrackSynth counts them, plus the
+ * tail. A chart without a tempo, a layout or rows gives 0. A step's
+ * durationSec is this value of the step's chart. */
+auto
+chartDurationSec(const Benchmark::Chart& chart) -> double;
+
 /** The ids of the routines, in the order a screen lists them. */
 auto
 routineIds() -> std::vector<std::string_view>;
