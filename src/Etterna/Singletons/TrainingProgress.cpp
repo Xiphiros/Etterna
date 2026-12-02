@@ -175,6 +175,15 @@ modifiersChangeNotes(const std::string& modifiers) -> bool
 	for (int transform = PlayerOptions::TRANSFORM_LITTLE;
 		 transform < PlayerOptions::NUM_TRANSFORMS;
 		 ++transform) {
+		// These retype holds or remove lifts and fakes, which a chart of taps
+		// does not hold, so they leave the notes as written. AttackMines is
+		// parsed and saved but no note data transform applies it.
+		if (transform == PlayerOptions::TRANSFORM_HOLDROLLS ||
+			transform == PlayerOptions::TRANSFORM_NOLIFTS ||
+			transform == PlayerOptions::TRANSFORM_NOFAKES ||
+			transform == PlayerOptions::TRANSFORM_ATTACKMINES) {
+			continue;
+		}
 		if (options.m_bTransforms[transform]) {
 			return true;
 		}
