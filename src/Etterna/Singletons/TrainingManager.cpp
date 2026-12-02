@@ -863,7 +863,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		lua_createtable(L, static_cast<int>(charts.size()), 0);
 		int index = 1;
 		for (const auto& chart : charts) {
-			lua_createtable(L, 0, 6);
+			lua_createtable(L, 0, 7);
 			LuaHelpers::Push(L, chart.chartKey);
 			lua_setfield(L, -2, "chartKey");
 			LuaHelpers::Push(L, chart.pillarId);
@@ -874,6 +874,9 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			lua_setfield(L, -2, "bpm");
 			LuaHelpers::Push(L, chart.title);
 			lua_setfield(L, -2, "title");
+			// The same length a routine step of this chart reports.
+			lua_pushnumber(L, Training::chartDurationSec(chart));
+			lua_setfield(L, -2, "durationSec");
 			lua_pushboolean(L, p->IsChartInstalled(chart.chartKey));
 			lua_setfield(L, -2, "installed");
 			lua_rawseti(L, -2, index);
