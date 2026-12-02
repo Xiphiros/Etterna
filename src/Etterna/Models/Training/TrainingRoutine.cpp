@@ -113,23 +113,6 @@ isDatedOn(const std::string& dateTime, std::string_view day, int dayStartHour)
 	return playDayOf(dateTime, dayStartHour) == day;
 }
 
-// The length of a chart's click track in seconds: its rows rounded up to whole
-// bars, as ClickTrackSynth counts them, plus the tail. A chart without a layout
-// or rows is listed with no duration.
-auto
-chartDurationSec(const Benchmark::Chart& chart) -> double
-{
-	if (chart.bpm <= 0 || !chart.layout || chart.layout->rows.empty()) {
-		return 0.0;
-	}
-	const int rows = static_cast<int>(chart.layout->rows.size());
-	const int bars = (rows + Benchmark::rowsPerBar - 1) / Benchmark::rowsPerBar;
-	const double beatSec = 60.0 / static_cast<double>(chart.bpm);
-	const double sec =
-	  static_cast<double>(bars * beatsPerBar + tailBeats) * beatSec;
-	return roundToHundredths(sec);
-}
-
 auto
 findChartFor(const Benchmark::CatalogIndex& catalog,
 			 std::string_view pillar,
@@ -264,6 +247,20 @@ assignStates(std::vector<RoutineStep>& steps)
 }
 
 } // namespace
+
+auto
+chartDurationSec(const Benchmark::Chart& chart) -> double
+{
+	if (chart.bpm <= 0 || !chart.layout || chart.layout->rows.empty()) {
+		return 0.0;
+	}
+	const int rows = static_cast<int>(chart.layout->rows.size());
+	const int bars = (rows + Benchmark::rowsPerBar - 1) / Benchmark::rowsPerBar;
+	const double beatSec = 60.0 / static_cast<double>(chart.bpm);
+	const double sec =
+	  static_cast<double>(bars * beatsPerBar + tailBeats) * beatSec;
+	return roundToHundredths(sec);
+}
 
 auto
 stepStateId(StepState state) -> std::string_view
