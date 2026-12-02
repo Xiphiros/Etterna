@@ -139,10 +139,12 @@ NoteFieldPreview::UpdateYReversePixels(float YReverseOffsetPixels)
 		if (ndisplay.second == nullptr)
 			continue;
 		
-		for (auto c = 0;
-			 c < GAMESTATE->GetCurrentStyle(m_pPlayerState->m_PlayerNumber)
-				   ->m_iColsPerPlayer;
-			 c++)
+		// display[] holds as many entries as the style had columns when the
+		// skin was cached, which is the receptor row's count. The current
+		// style may have a different column count since then.
+		const auto cachedColumns =
+		  ndisplay.second->m_ReceptorArrowRow.GetReceptorCount();
+		for (auto c = 0; c < cachedColumns; c++)
 				ndisplay.second->display[c].m_fYReverseOffsetPixels =
 				  YReverseOffsetPixels;
 		
@@ -157,7 +159,7 @@ void
 NoteFieldPreview::LoadNoteData(NoteData* pNoteData)
 {
 	if (pNoteData == nullptr) {
-		Locator::getLogger()->warn("ERR_PREVIEW_NO_NOTEDATA");
+		Locator::getLogger()->warn("ERR_PREVIEW_NO_NOTEDATA null note data");
 		return;
 	}
 
@@ -169,7 +171,8 @@ NoteFieldPreview::LoadNoteData(NoteData* pNoteData)
 	// the current style, so mismatched data must never reach it.
 	const auto* style = attemptToEnsureStyle(m_pPlayerState);
 	if (style == nullptr) {
-		Locator::getLogger()->warn("ERR_PREVIEW_NO_STYLE");
+		Locator::getLogger()->warn(
+		  "ERR_PREVIEW_NO_STYLE no style for the current game");
 		return;
 	}
 	if (pNoteData->GetNumTracks() != style->m_iColsPerPlayer) {
@@ -216,7 +219,7 @@ void
 NoteFieldPreview::LoadNoteData(Steps* pSteps, bool bTransform)
 {
 	if (pSteps == nullptr) {
-		Locator::getLogger()->warn("ERR_PREVIEW_NO_STEPS");
+		Locator::getLogger()->warn("ERR_PREVIEW_NO_STEPS null steps");
 		LoadDummyNoteData();
 		return;
 	}
@@ -232,8 +235,9 @@ NoteFieldPreview::LoadNoteData(Steps* pSteps, bool bTransform)
 		style = GAMESTATE->GetCurrentStyle(m_pPlayerState->m_PlayerNumber);
 	}
 
-	// Steps of another key mode than the current style cannot be shown or
-	// transformed (both assert on the column count). Show the empty field.
+	// The chart's track count must equal the style's column count: with fewer
+	// tracks the transform below and NoteField::Load assert, and with more the
+	// transform silently drops tracks. Either way the empty field is shown.
 	// nd is not yet owned by p_NoteDataFromSteps, so it is freed here.
 	if (style == nullptr ||
 		nd->GetNumTracks() != style->m_iColsPerPlayer) {
@@ -282,7 +286,8 @@ NoteFieldPreview::LoadDummyNoteData()
 {
 	const auto* style = attemptToEnsureStyle(m_pPlayerState);
 	if (style == nullptr) {
-		Locator::getLogger()->warn("ERR_PREVIEW_NO_STYLE");
+		Locator::getLogger()->warn(
+		  "ERR_PREVIEW_NO_STYLE no style for the current game");
 		return;
 	}
 	if (p_dummyNoteData->GetNumTracks() != style->m_iColsPerPlayer) {
