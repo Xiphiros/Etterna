@@ -384,11 +384,12 @@ hardDemoteSteps(const ScoreAttempt& a) -> int
 
 // Demotes cur by the given number of steps, never below minBpm, and pulls
 // other down to within one step of it, so the hands never drift more than one
-// step apart.
+// step apart. The attempt's verdict states cur's tempo after the move, and
+// names other with its tempo after the pull only when other was pulled.
 void
 applyDemote(HandState& cur,
 			HandState& other,
-			const ScoreAttempt& a,
+			ScoreAttempt& a,
 			EpochCause cause,
 			int steps)
 {
@@ -396,6 +397,7 @@ applyDemote(HandState& cur,
 	const int toBpm = std::max(minBpm, fromBpm - steps * bpmStep);
 	resetHandOnDemote(
 	  cur, fromBpm, toBpm, a.dateTime, a.scoreKey, cause, std::string(), 0);
+	a.verdict.workingBpm = toBpm;
 
 	const int maxOther = toBpm + bpmStep;
 	if (other.progress.workingBpm > maxOther) {
@@ -407,6 +409,8 @@ applyDemote(HandState& cur,
 						  EpochCause::OtherHandDemoted,
 						  cur.progress.hand,
 						  toBpm);
+		a.verdict.otherHand = other.progress.hand;
+		a.verdict.otherHandBpm = other.progress.workingBpm;
 	}
 }
 
@@ -454,23 +458,23 @@ tryAdvance(HandState& cur,
 }
 
 // A hand that earned its step and waits behind the other hand takes it the
-// moment the other hand catches up.
-void
+// moment the other hand catches up. Returns whether the waiting hand moved up.
+auto
 unlockOtherHand(HandState& other,
 				const HandState& advanced,
 				const std::string& at,
-				const std::string& scoreKey)
+				const std::string& scoreKey) -> bool
 {
 	if (!other.readyCause || !other.progress.cappedByOtherHand) {
-		return;
+		return false;
 	}
-	tryAdvance(other,
-			   advanced,
-			   at,
-			   scoreKey,
-			   EpochCause::OtherHandAdvanced,
-			   advanced.progress.hand,
-			   advanced.progress.workingBpm);
+	return tryAdvance(other,
+					  advanced,
+					  at,
+					  scoreKey,
+					  EpochCause::OtherHandAdvanced,
+					  advanced.progress.hand,
+					  advanced.progress.workingBpm);
 }
 
 void
@@ -515,7 +519,10 @@ recordCleanPass(HandState& cur,
 		a.verdict.kind = VerdictKind::Advanced;
 		a.verdict.cause = cause;
 		a.verdict.workingBpm = cur.progress.workingBpm;
-		unlockOtherHand(other, cur, a.dateTime, a.scoreKey);
+		if (unlockOtherHand(other, cur, a.dateTime, a.scoreKey)) {
+			a.verdict.otherHand = other.progress.hand;
+			a.verdict.otherHandBpm = other.progress.workingBpm;
+		}
 		return;
 	}
 	a.verdict.kind = VerdictKind::CappedByOtherHand;
