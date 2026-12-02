@@ -156,17 +156,28 @@ NoteFieldPreview::UpdateYReversePixels(float YReverseOffsetPixels)
 void
 NoteFieldPreview::LoadNoteData(NoteData* pNoteData)
 {
+	if (pNoteData == nullptr) {
+		Locator::getLogger()->warn("ERR_PREVIEW_NO_NOTEDATA");
+		return;
+	}
+
 	// if the current and incoming NoteData pointers are the same, why load?
 	if (m_pNoteData == pNoteData)
 		return;
 
+	// NoteField::Load asserts that the track count equals the column count of
+	// the current style, so mismatched data must never reach it.
 	const auto* style = attemptToEnsureStyle(m_pPlayerState);
+	if (style == nullptr) {
+		Locator::getLogger()->warn("ERR_PREVIEW_NO_STYLE");
+		return;
+	}
 	if (pNoteData->GetNumTracks() != style->m_iColsPerPlayer) {
-		// this typically cannot happen
 		Locator::getLogger()->warn(
-		  "NoteFieldPreview issue: NoteData Tracks {} - Style Columns {}",
+		  "ERR_PREVIEW_TRACK_MISMATCH tracks={} columns={}",
 		  pNoteData->GetNumTracks(),
 		  style->m_iColsPerPlayer);
+		return;
 	}
 
 	// Running NoteSkin Recache will solve issues related to changing style as an end-all
@@ -204,6 +215,12 @@ NoteFieldPreview::LoadNoteData(NoteData* pNoteData)
 void
 NoteFieldPreview::LoadNoteData(Steps* pSteps, bool bTransform)
 {
+	if (pSteps == nullptr) {
+		Locator::getLogger()->warn("ERR_PREVIEW_NO_STEPS");
+		LoadDummyNoteData();
+		return;
+	}
+
 	auto* nd = new NoteData;
 	*nd = pSteps->GetNoteData();
 
@@ -213,6 +230,21 @@ NoteFieldPreview::LoadNoteData(Steps* pSteps, bool bTransform)
 		nd->GetNumTracks() != style->m_iColsPerPlayer) {
 		GAMESTATE->SetCompatibleStylesForPlayers();
 		style = GAMESTATE->GetCurrentStyle(m_pPlayerState->m_PlayerNumber);
+	}
+
+	// Steps of another key mode than the current style cannot be shown or
+	// transformed (both assert on the column count). Show the empty field.
+	// nd is not yet owned by p_NoteDataFromSteps, so it is freed here.
+	if (style == nullptr ||
+		nd->GetNumTracks() != style->m_iColsPerPlayer) {
+		if (style != nullptr)
+			Locator::getLogger()->warn(
+			  "ERR_PREVIEW_TRACK_MISMATCH tracks={} columns={}",
+			  nd->GetNumTracks(),
+			  style->m_iColsPerPlayer);
+		delete nd;
+		LoadDummyNoteData();
+		return;
 	}
 
 	// This says it transforms the NoteData but really all it does:
@@ -249,9 +281,18 @@ void
 NoteFieldPreview::LoadDummyNoteData()
 {
 	const auto* style = attemptToEnsureStyle(m_pPlayerState);
-	if (style != nullptr &&
-		p_dummyNoteData->GetNumTracks() != style->m_iColsPerPlayer)
+	if (style == nullptr) {
+		Locator::getLogger()->warn("ERR_PREVIEW_NO_STYLE");
+		return;
+	}
+	if (p_dummyNoteData->GetNumTracks() != style->m_iColsPerPlayer) {
 		p_dummyNoteData->SetNumTracks(style->m_iColsPerPlayer);
+		// The dummy is resized in place, so the field may still hold it with
+		// column renderers sized for the old track count. Clearing the pointer
+		// makes LoadNoteData rebuild them instead of returning early.
+		if (m_pNoteData == p_dummyNoteData)
+			m_pNoteData = nullptr;
+	}
 	LoadNoteData(p_dummyNoteData);
 }
 
@@ -360,7 +401,19 @@ NoteFieldPreview::DrawPrimitives()
 {
 	if (m_pCurDisplay == nullptr)
 		return;
-	
+
+	// NoteField::DrawPrimitives asserts that the track count equals the column
+	// count of the current style. The held NoteData keeps its old track count
+	// when the style changes, so the field stays empty until a load matches.
+	// The style is only read: drawing must not change game state.
+	if (m_pPlayerState == nullptr || m_pNoteData == nullptr)
+		return;
+	const auto* currentStyle =
+	  GAMESTATE->GetCurrentStyle(m_pPlayerState->m_PlayerNumber);
+	if (currentStyle == nullptr ||
+		m_pNoteData->GetNumTracks() != currentStyle->m_iColsPerPlayer)
+		return;
+
 	const auto original_y = GetY();
 	// Use the same logic of the PlayerNoteFieldPositioner here
 	// This will make the NoteField adapt to the PlayerState PlayerOptions
