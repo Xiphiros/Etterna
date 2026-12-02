@@ -15,8 +15,13 @@
  *
  * A hand moves up one step after clean passes on passDaysToAdvance distinct
  * play days at its working tempo, or one very clean play. It moves down on a
- * clearly bad play or on softFailStreakLimit tension or spread-gap failures in
- * a row. One hand never works more than one step above the other.
+ * hard failure or on softFailStreakLimit tension or spread-gap failures in a
+ * row. A hard failure moves it down demoteStepsHard steps, and
+ * demoteStepsVeryRough steps when the overall score is below
+ * demoteVeryRoughWifeMax; a soft-fail streak moves it down
+ * demoteStepsSoftStreak step. No move down goes below the lowest tempo. One
+ * hand never works more than one step above the other: a move down pulls the
+ * other hand down to within one step of the hand that moved.
  *
  * Every threshold is a named constant below, and the tempo-to-rating mapping
  * and the rank table are data, so tuning them is an edit of one table.
@@ -49,6 +54,25 @@ constexpr double demoteMaxCbShare = 3.0;
 constexpr int passDaysToAdvance = 2;
 /** This many tension or spread-gap failures in a row demote. */
 constexpr int softFailStreakLimit = 2;
+/** A hard failure moves the hand down this many tempo steps. */
+constexpr int demoteStepsHard = 2;
+/** A hard failure with an overall score below demoteVeryRoughWifeMax moves the
+ * hand down this many tempo steps. */
+constexpr int demoteStepsVeryRough = 3;
+/** A soft-fail streak moves the hand down this many tempo steps. */
+constexpr int demoteStepsSoftStreak = 1;
+/** An overall score below this percent is very rough. */
+constexpr double demoteVeryRoughWifeMax = 90.0;
+
+// A rougher failure never moves a hand down less than a milder one, and a very
+// rough play is always a hard failure.
+static_assert(demoteStepsSoftStreak >= 1 &&
+				demoteStepsHard >= demoteStepsSoftStreak &&
+				demoteStepsVeryRough >= demoteStepsHard,
+			  "move-down sizes must be at least one step and not shrink with "
+			  "the severity of the failure");
+static_assert(demoteVeryRoughWifeMax <= demoteOverallWifeMin,
+			  "a very rough overall score must also fail hard");
 
 /** One point of the tempo-to-rating mapping. Between two points the rating is
  * linear in the tempo; outside the first and last point it is flat. Points are
