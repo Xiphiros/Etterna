@@ -77,8 +77,8 @@ class TrainingManager
 	{
 		return m_Progress;
 	}
-	/** Rebuild steps run in total, and rebuild steps that ended while a song
-	 * a gameplay screen was on top. The second is expected to be 0. */
+	/** Rebuild steps run in total, and those that ended while a gameplay
+	 * screen was on top. The second is expected to be 0. */
 	[[nodiscard]] auto GetProgressSteps() const -> std::uint32_t
 	{
 		return m_uProgressSteps;
