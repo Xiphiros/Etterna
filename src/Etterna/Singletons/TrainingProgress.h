@@ -102,14 +102,23 @@ class TrainingProgress
 	TrainingProgress(const TrainingProgress&) = delete;
 	auto operator=(const TrainingProgress&) -> TrainingProgress& = delete;
 
-	/** Discards what is measured and published, binds the profile id and a copy
-	 * of the catalog, and queues every saved score of the profile on a catalog
-	 * chart. Returns false, after logging an ERR_TRAINING_* code, when the
-	 * score manager is not there or the profile id is empty; the object is then
-	 * left exactly as it was before the call. The result stays unavailable
+	/** Discards what is measured and published, binds the profile id, a copy
+	 * of the catalog and the hour at which the profile's play day starts
+	 * (clamped to 0..23), and queues every saved score of the profile on a
+	 * catalog chart. Returns false, after logging an ERR_TRAINING_* code, when
+	 * the score manager is not there or the profile id is empty; the object is
+	 * then left exactly as it was before the call. The result stays unavailable
 	 * until StepRebuild empties the queue. */
 	auto StartRebuild(const std::string& profileId,
-					  const Benchmark::CatalogIndex& catalog) -> bool;
+					  const Benchmark::CatalogIndex& catalog,
+					  int dayStartHour) -> bool;
+
+	/** Sets the hour at which a play day starts, clamped to 0..23. A published
+	 * result is evaluated again from the attempts already measured, without
+	 * reading any score or replay, and the revision changes. While a rebuild
+	 * runs or no result exists, only the hour is stored; the rebuild's result
+	 * uses it. Returns true when the revision changed. */
+	auto SetDayStartHour(int dayStartHour) -> bool;
 
 	/** Measures queued scores until budgetSeconds are spent, and at least one
 	 * score per call. A score that is gone from the score manager when its turn
@@ -135,9 +144,17 @@ class TrainingProgress
 	 * play's handle is valid here. */
 	auto AddFinalizedScore(HighScore& score) -> bool;
 
-	/** Forgets everything, including the bound profile, for when the profile is
+	/** Forgets everything, including the bound profile and the day start hour
+	 * (back to Training::defaultDayStartHour), for when the profile is
 	 * unloaded. The revision changes when a result was published. */
 	void Reset();
+
+	/** The hour at which a play day starts that the published result, and the
+	 * next one, are evaluated with. */
+	[[nodiscard]] auto GetDayStartHour() const -> int
+	{
+		return m_iDayStartHour;
+	}
 
 	[[nodiscard]] auto HasResult() const -> bool { return m_bHasResult; }
 	[[nodiscard]] auto IsRebuilding() const -> bool { return m_bRebuilding; }
@@ -198,6 +215,8 @@ class TrainingProgress
 	/** The attempts per score key, which a second measurement replaces. */
 	std::map<std::string, std::vector<Training::ScoreAttempt>> m_Attempts;
 	int m_ScoresDone = 0;
+
+	int m_iDayStartHour = Training::defaultDayStartHour;
 
 	bool m_bHasResult = false;
 	Training::EvaluationResult m_Result;
