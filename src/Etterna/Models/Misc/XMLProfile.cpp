@@ -385,6 +385,7 @@ XMLProfile::SaveEttGeneralDataCreateNode(const Profile* profile) const
 	pGeneralDataNode->AppendChild("TotalHands", profile->m_iTotalHands);
 	pGeneralDataNode->AppendChild("TotalLifts", profile->m_iTotalLifts);
 	pGeneralDataNode->AppendChild("PlayerRating", profile->m_fPlayerRating);
+	pGeneralDataNode->AppendChild("DayStartHour", profile->m_iDayStartHour);
 
 	// Keep declared variables in a very local scope so they aren't
 	// accidentally used where they're not intended.  There's a lot of
@@ -484,6 +485,10 @@ XMLProfile::LoadEttGeneralDataFromNode(const XNode* pNode)
 	pNode->GetChildValue("TotalHands", loadingProfile->m_iTotalHands);
 	pNode->GetChildValue("TotalLifts", loadingProfile->m_iTotalLifts);
 	pNode->GetChildValue("PlayerRating", loadingProfile->m_fPlayerRating);
+	// A profile saved without the node keeps the default set by InitAll.
+	pNode->GetChildValue("DayStartHour", loadingProfile->m_iDayStartHour);
+	loadingProfile->m_iDayStartHour =
+	  Training::clampDayStartHour(loadingProfile->m_iDayStartHour);
 
 	{
 		auto pDefaultModifiers = pNode->GetChild("DefaultModifiers");
