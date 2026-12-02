@@ -113,8 +113,9 @@ const std::string kChartFileName = "chart.sm";
 const std::string kMusicFileName = "click.ogg";
 /** Prefix of the staging folder next to the final one. */
 const std::string kStagingPrefix = "tmp-";
-/** Shown wherever the chart text carries an artist, credit or description. */
-const std::string kNeutralText = "Benchmark";
+/** The artist of a generated chart. The chart text names no author: its credit
+ * and its description stay empty. */
+const std::string kArtistText = "Benchmark";
 
 void
 LogError(const char* code, const std::string& detail)
@@ -467,9 +468,7 @@ TrainingManager::GenerateChartFolder(const Benchmark::Chart& chart,
 
 	// The chart text and the audio are built before anything touches the disk.
 	Benchmark::ChartFileOptions options;
-	options.artist = kNeutralText;
-	options.credit = kNeutralText;
-	options.description = kNeutralText;
+	options.artist = kArtistText;
 	options.musicFile = kMusicFileName;
 	const std::string chartText = Benchmark::writeChartFile(chart, options);
 
