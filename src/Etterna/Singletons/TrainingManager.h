@@ -2,11 +2,13 @@
 #define TRAINING_MANAGER_H
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
+#include "Etterna/Models/Training/TrainingRoutine.h"
 #include "Etterna/Singletons/TrainingProgress.h"
 
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 struct HighScore;
 struct lua_State;
@@ -88,6 +90,13 @@ class TrainingManager
 		return m_uStepsDuringGameplay;
 	}
 
+	/** The steps of the full routine for the local day, built from the
+	 * published result (the starting state before one exists). The list is
+	 * rebuilt on the first call after the progress revision or the local day
+	 * differs from the cached one; any other call returns the cache. The
+	 * reference is valid until the next call. */
+	auto GetDailySteps() -> const std::vector<Training::RoutineStep>&;
+
 	// Lua
 	void PushSelf(lua_State* L);
 
@@ -99,6 +108,10 @@ class TrainingManager
 	 * loaded. */
 	void UpdateProgressBinding();
 	void BroadcastProgressIfChanged();
+	/** Once per second, drops the cached steps and broadcasts
+	 * TrainingProgressChanged when the local day differs from the cached
+	 * one. */
+	void CheckDayChange(float deltaSeconds);
 
 	auto FindChart(const std::string& chartKey) -> const Benchmark::Chart*;
 	auto LoadChartFolder(const std::string& folder, const std::string& chartKey)
@@ -117,6 +130,14 @@ class TrainingManager
 	std::uint32_t m_uBroadcastRevision = 0;
 	std::uint32_t m_uProgressSteps = 0;
 	std::uint32_t m_uStepsDuringGameplay = 0;
+
+	std::vector<Training::RoutineStep> m_DailySteps;
+	bool m_bDailyStepsBuilt = false;
+	std::uint32_t m_uDailyStepsRevision = 0;
+	/** The local day of the cached steps, "YYYY-MM-DD". */
+	std::string m_sDailyStepsDate;
+	/** Time since the last comparison of the local day with the cached one. */
+	float m_fSecondsSinceDayCheck = 0.F;
 };
 
 extern TrainingManager* TRAININGMAN;
