@@ -92,10 +92,12 @@ class TrainingManager
 
 	/** The steps of the full routine for the current play day, built from the
 	 * published result (the starting state before one exists). A play day
-	 * starts at the hour the current profile sets (Profile::m_iDayStartHour).
-	 * The list is rebuilt on the first call after the progress revision, the
-	 * hour or the play day differs from the cached one; any other call returns
-	 * the cache. The reference is valid until the next call. */
+	 * starts at the hour the progress is evaluated with, which takes the
+	 * current profile's setting (Profile::m_iDayStartHour) at the next day
+	 * check outside gameplay. The list is rebuilt on the first call after the
+	 * progress revision, the hour or the play day differs from the cached
+	 * one; any other call returns the cache. The reference is valid until the
+	 * next call. */
 	auto GetDailySteps() -> const std::vector<Training::RoutineStep>&;
 
 	// Lua
