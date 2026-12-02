@@ -1,6 +1,7 @@
 #include "TrainingModel.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -88,6 +89,51 @@ trailingSpaceLength(std::string_view s) -> std::size_t
 	return 0;
 }
 
+// The value of the len ASCII digits of s starting at at, or -1 when the range
+// is out of bounds or holds any other byte.
+auto
+digitsValue(std::string_view s, std::size_t at, std::size_t len) -> int
+{
+	if (at > s.size() || len > s.size() - at) {
+		return -1;
+	}
+	int value = 0;
+	for (std::size_t i = at; i < at + len; ++i) {
+		if (s[i] < '0' || s[i] > '9') {
+			return -1;
+		}
+		value = value * 10 + (s[i] - '0');
+	}
+	return value;
+}
+
+auto
+daysInMonth(int year, int month) -> int
+{
+	constexpr std::array<int, 12> lengths = {
+		31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+	};
+	const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+	return month == 2 && leap ? 29 : lengths[static_cast<std::size_t>(month - 1)];
+}
+
+// "YYYY-MM-DD" of a year 0 to 9999, built byte by byte so the text cannot
+// depend on the locale.
+auto
+formatDate(int year, int month, int day) -> std::string
+{
+	std::string out = "0000-00-00";
+	out[0] = static_cast<char>('0' + year / 1000 % 10);
+	out[1] = static_cast<char>('0' + year / 100 % 10);
+	out[2] = static_cast<char>('0' + year / 10 % 10);
+	out[3] = static_cast<char>('0' + year % 10);
+	out[5] = static_cast<char>('0' + month / 10);
+	out[6] = static_cast<char>('0' + month % 10);
+	out[8] = static_cast<char>('0' + day / 10);
+	out[9] = static_cast<char>('0' + day % 10);
+	return out;
+}
+
 } // namespace
 
 auto
@@ -100,6 +146,43 @@ trimSpace(std::string_view s) -> std::string_view
 		s.remove_suffix(n);
 	}
 	return s;
+}
+
+auto
+playDayOf(std::string_view dateTime, int dayStartHour) -> std::string
+{
+	const std::string_view text = trimSpace(dateTime);
+	std::string own(text.substr(0, 10));
+
+	const int startHour = clampDayStartHour(dayStartHour);
+	// "YYYY-MM-DD HH" is the shortest text that carries an hour.
+	if (startHour == 0 || text.size() < 13 || text[4] != '-' ||
+		text[7] != '-' || text[10] != ' ') {
+		return own;
+	}
+	int year = digitsValue(text, 0, 4);
+	int month = digitsValue(text, 5, 2);
+	int day = digitsValue(text, 8, 2);
+	const int hour = digitsValue(text, 11, 2);
+	if (year < 0 || month < 1 || month > 12 || day < 1 ||
+		day > daysInMonth(year, month) || hour < 0 || hour >= startHour) {
+		return own;
+	}
+
+	if (day > 1) {
+		--day;
+	} else if (month > 1) {
+		--month;
+		day = daysInMonth(year, month);
+	} else if (year > 0) {
+		--year;
+		month = 12;
+		day = 31;
+	} else {
+		// Year 0000 has no earlier date to format.
+		return own;
+	}
+	return formatDate(year, month, day);
 }
 
 namespace {
@@ -122,15 +205,6 @@ isFailedGrade(std::string_view grade) -> bool
 		}
 	}
 	return true;
-}
-
-// The calendar day of a "YYYY-MM-DD HH:MM:SS" text: its first ten bytes after
-// trimming. Shorter text is its own day.
-auto
-extractDateDay(const std::string& dateTime) -> std::string
-{
-	const std::string_view s = trimSpace(dateTime);
-	return std::string(s.substr(0, 10));
 }
 
 void
@@ -385,9 +459,13 @@ unlockOtherHand(HandState& other,
 }
 
 void
-recordCleanPass(HandState& cur, HandState& other, ScoreAttempt& a)
+recordCleanPass(HandState& cur,
+				HandState& other,
+				ScoreAttempt& a,
+				int dayStartHour)
 {
-	addUniqueDay(cur.progress.passDaysAtWorking, extractDateDay(a.dateTime));
+	addUniqueDay(cur.progress.passDaysAtWorking,
+				 playDayOf(a.dateTime, dayStartHour));
 
 	const bool fastTrack = a.overallWife >= fastTrackWifeMin &&
 						   a.half1.wifePercent >= fastTrackWifeMin &&
@@ -434,7 +512,10 @@ recordCleanPass(HandState& cur, HandState& other, ScoreAttempt& a)
 // Applies one attempt to the hand it was played with and fills in the
 // attempt's own verdict fields.
 void
-applyAttempt(ScoreAttempt& a, HandState& cur, HandState& other)
+applyAttempt(ScoreAttempt& a,
+			 HandState& cur,
+			 HandState& other,
+			 int dayStartHour)
 {
 	// The latest values are display state and are kept for every attempt with a
 	// usable number, whether or not the attempt counts toward the ratchet.
@@ -503,7 +584,7 @@ applyAttempt(ScoreAttempt& a, HandState& cur, HandState& other)
 		return;
 	}
 
-	recordCleanPass(cur, other, a);
+	recordCleanPass(cur, other, a, dayStartHour);
 }
 
 void
@@ -552,7 +633,9 @@ buildGatingKind(const HandProgress& left,
 // Replays one pillar's attempts, already in evaluation order, and returns its
 // summary together with the same attempts annotated in place.
 auto
-evaluatePillar(std::string_view pillarId, std::vector<ScoreAttempt> attempts)
+evaluatePillar(std::string_view pillarId,
+			   std::vector<ScoreAttempt> attempts,
+			   int dayStartHour)
   -> std::pair<PillarSummary, std::vector<ScoreAttempt>>
 {
 	HandState left = newHandState(handLeft);
@@ -560,9 +643,9 @@ evaluatePillar(std::string_view pillarId, std::vector<ScoreAttempt> attempts)
 
 	for (ScoreAttempt& a : attempts) {
 		if (a.hand == handRight) {
-			applyAttempt(a, right, left);
+			applyAttempt(a, right, left, dayStartHour);
 		} else {
-			applyAttempt(a, left, right);
+			applyAttempt(a, left, right, dayStartHour);
 		}
 	}
 
@@ -718,7 +801,8 @@ sortAttemptsChronologically(std::vector<ScoreAttempt>& attempts)
 }
 
 auto
-evaluateAll(std::vector<ScoreAttempt> attempts) -> EvaluationResult
+evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
+  -> EvaluationResult
 {
 	std::map<std::string, std::vector<ScoreAttempt>> byPillar;
 	for (std::string_view id : pillarIds) {
@@ -736,7 +820,8 @@ evaluateAll(std::vector<ScoreAttempt> attempts) -> EvaluationResult
 	for (std::string_view id : pillarIds) {
 		std::vector<ScoreAttempt> list = std::move(byPillar[std::string(id)]);
 		sortAttemptsChronologically(list);
-		auto [summary, annotated] = evaluatePillar(id, std::move(list));
+		auto [summary, annotated] =
+		  evaluatePillar(id, std::move(list), dayStartHour);
 		result.pillars.push_back(std::move(summary));
 		result.attemptsByPillar[std::string(id)] = std::move(annotated);
 	}
