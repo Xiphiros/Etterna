@@ -971,7 +971,7 @@ testPlayDayStartHour()
 	steps = buildDailySteps(rStart, catalog(), today, 4);
 	check(steps[0].playedToday, "start hour 4: 04:00 is today");
 
-	// Hour 0: calendar days, as before.
+	// Hour 0: calendar days.
 	const EvaluationResult r0 = evaluateAll({ afterMidnight, beforeStart });
 	steps = buildDailySteps(r0, catalog(), today);
 	check(!steps[1].playedToday,
