@@ -88,6 +88,8 @@ trailingSpaceLength(std::string_view s) -> std::size_t
 	return 0;
 }
 
+} // namespace
+
 auto
 trimSpace(std::string_view s) -> std::string_view
 {
@@ -99,6 +101,8 @@ trimSpace(std::string_view s) -> std::string_view
 	}
 	return s;
 }
+
+namespace {
 
 auto
 isFailedGrade(std::string_view grade) -> bool
