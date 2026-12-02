@@ -919,7 +919,7 @@ testReturnToAnEarlierTempo()
 	summaryOf(r, pillarTrill).left.workingBpm = 60;
 	auto& list = r.attemptsByPillar[std::string(pillarTrill)];
 	list.push_back(attempt(
-	  pillarTrill, handLeft, 60, "2026-03-15 08:00:00", "R0", 96.5, true));
+	  pillarTrill, handLeft, 60, "2026-03-15 08:00:00", "R0", 97.5, true));
 	list.push_back(attempt(
 	  pillarTrill, handLeft, 65, "2026-03-15 09:00:00", "R1", 99.0, true));
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
@@ -938,11 +938,9 @@ testReturnToAnEarlierTempo()
 			   std::string("done,next,queued"),
 			   "states after a return to a tempo");
 	check(steps[0].bestWifeLeftToday.has_value(), "the step has a best");
-	if (steps[0].bestWifeLeftToday) {
-		checkBits(*steps[0].bestWifeLeftToday,
-				  99.0,
-				  "the best ignores the lower tempo's chart");
-	}
+	checkBits(steps[0].bestWifeLeftToday.value_or(qnan),
+			  99.0,
+			  "the best ignores the lower tempo's chart");
 
 	// With the passes the other way round, the later pass is the lower tempo
 	// and is the step.
@@ -952,15 +950,19 @@ testReturnToAnEarlierTempo()
 	backList.push_back(attempt(
 	  pillarTrill, handLeft, 65, "2026-03-15 08:00:00", "R1", 99.0, true));
 	backList.push_back(attempt(
-	  pillarTrill, handLeft, 60, "2026-03-15 09:00:00", "R0", 96.5, true));
+	  pillarTrill, handLeft, 60, "2026-03-15 09:00:00", "R0", 97.5, true));
 	const std::vector<RoutineStep> backSteps =
 	  buildDailySteps(back, catalog(), today);
-	checkEqual(backSteps[0].bpm, 60, "the later pass is the lower tempo");
-	if (backSteps[0].bestWifeLeftToday) {
-		checkBits(*backSteps[0].bestWifeLeftToday,
-				  96.5,
-				  "the best is the lower chart's own");
+	if (backSteps.size() != 15) {
+		check(false, "return to a tempo, reversed: expected 15 steps");
+		return;
 	}
+	checkEqual(backSteps[0].bpm, 60, "the later pass is the lower tempo");
+	check(backSteps[0].bestWifeLeftToday.has_value(),
+		  "the reversed step has a best");
+	checkBits(backSteps[0].bestWifeLeftToday.value_or(qnan),
+			  97.5,
+			  "the best is the lower chart's own");
 }
 
 // The progression rules trim white space from both ends of an attempt's date
@@ -1799,11 +1801,15 @@ testPlaysAfterAPassThatMovedTheHandUp()
 	  buildDailySteps(afterFail, catalog(), today);
 	checkStep(
 	  failedSteps, 0, pillarTrill, handLeft, 60, 65, true, true, "after fail");
-	if (!failedSteps.empty() && failedSteps[0].bestWifeLeftToday) {
-		checkBits(*failedSteps[0].bestWifeLeftToday,
-				  99.0,
-				  "after fail: the best is the passed chart's");
+	if (failedSteps.empty()) {
+		check(false, "after fail: no steps");
+		return;
 	}
+	check(failedSteps[0].bestWifeLeftToday.has_value(),
+		  "after fail has a best");
+	checkBits(failedSteps[0].bestWifeLeftToday.value_or(qnan),
+			  99.0,
+			  "after fail: the best is the passed chart's");
 
 	const EvaluationResult afterPass = evaluateAll({ first, failed, second });
 	check(verdictOf(afterPass, pillarTrill, "U3", handLeft) ==
@@ -1819,11 +1825,9 @@ testPlaysAfterAPassThatMovedTheHandUp()
 				   "second pass chart");
 		check(passSteps[0].bestWifeLeftToday.has_value(),
 			  "second pass has a best");
-		if (passSteps[0].bestWifeLeftToday) {
-			checkBits(*passSteps[0].bestWifeLeftToday,
-					  97.5,
-					  "second pass best is from the 65 chart only");
-		}
+		checkBits(passSteps[0].bestWifeLeftToday.value_or(qnan),
+				  97.5,
+				  "second pass best is from the 65 chart only");
 		checkEqual(std::string(stepStateId(passSteps[0].state)),
 				   std::string("done"),
 				   "second pass state");
@@ -2175,6 +2179,123 @@ testBothHandsStepIsDoneByItsPass()
 	}
 }
 
+// A clean pass that earns an advance the other hand holds back is still a
+// counted pass: the step is done at the played chart. When the other hand later
+// catches up, the held hand moves up and the done step keeps its chart.
+void
+testPassHeldBackByTheOtherHand()
+{
+	// Yesterday the left hand reaches 65 while the right hand stays at 60.
+	const ScoreAttempt lead = attempt(
+	  pillarTrill, handLeft, 60, "2026-03-14 09:00:00", "C0", 99.0, false);
+	const ScoreAttempt held = attempt(
+	  pillarTrill, handLeft, 65, "2026-03-15 09:00:00", "C1", 99.0, false);
+
+	const EvaluationResult capped = evaluateAll({ lead, held });
+	check(verdictOf(capped, pillarTrill, "C1", handLeft) ==
+			VerdictKind::CappedByOtherHand,
+		  "held back: the advance waits for the other hand");
+	checkStep(buildDailySteps(capped, catalog(), today),
+			  0,
+			  pillarTrill,
+			  handLeft,
+			  65,
+			  65,
+			  true,
+			  true,
+			  "held back");
+
+	// The right hand passes at 60 and moves to 65, which frees the left hand:
+	// it moves to 70 after its pass.
+	const ScoreAttempt catchUp = attempt(
+	  pillarTrill, handRight, 60, "2026-03-15 10:00:00", "C2", 99.0, false);
+	const EvaluationResult freed = evaluateAll({ lead, held, catchUp });
+	check(verdictOf(freed, pillarTrill, "C2", handRight) ==
+			VerdictKind::Advanced,
+		  "freed: the right hand advances");
+	const std::vector<RoutineStep> steps =
+	  buildDailySteps(freed, catalog(), today);
+	checkStep(
+	  steps, 0, pillarTrill, handLeft, 65, 70, true, true, "freed left");
+	checkStep(
+	  steps, 1, pillarTrill, handRight, 60, 65, true, true, "freed right");
+	checkEqual(startsWith(stateIds(steps), "done,done,next,queued"),
+			   true,
+			   "freed states");
+}
+
+// A pass at the top tempo is a counted pass.
+void
+testPassAtTheTopTempo()
+{
+	// Both hands climb from 60 to 300 yesterday, one very clean play for each
+	// hand and step.
+	std::vector<ScoreAttempt> attempts;
+	for (int i = 0; i < 48; ++i) {
+		const int bpm = 60 + 5 * i;
+		attempts.push_back(attempt(pillarTrill,
+								   handLeft,
+								   bpm,
+								   sformat("2026-03-14 10:%02d:00", i),
+								   sformat("T%dL", i),
+								   99.0,
+								   false));
+		attempts.push_back(attempt(pillarTrill,
+								   handRight,
+								   bpm,
+								   sformat("2026-03-14 10:%02d:30", i),
+								   sformat("T%dR", i),
+								   99.0,
+								   false));
+	}
+	attempts.push_back(attempt(
+	  pillarTrill, handLeft, 300, "2026-03-15 09:00:00", "TOP", 97.5, false));
+	const EvaluationResult r = evaluateAll(attempts);
+	check(verdictOf(r, pillarTrill, "TOP", handLeft) ==
+			VerdictKind::CleanPassAtMaxBpm,
+		  "top tempo: the rules count a pass at the top");
+	checkStep(buildDailySteps(r, catalog(), today),
+			  0,
+			  pillarTrill,
+			  handLeft,
+			  300,
+			  300,
+			  true,
+			  true,
+			  "top tempo");
+}
+
+// The left hand works at 65 and the right hand at 60. A play of the both-hands
+// chart at 60 where the left hand scores below the clean floor and the right
+// hand passes and moves up does not pass: the step stays open because one hand
+// did not play it cleanly, and it now shows the chart of the new unlocked
+// tempo.
+void
+testBothHandsPlayWhereOneHandIsNotClean()
+{
+	const ScoreAttempt lead = attempt(
+	  pillarHandoff, handLeft, 60, "2026-03-14 09:00:00", "G0", 99.0, false);
+	const ScoreAttempt left = attempt(
+	  pillarHandoff, handLeft, 60, "2026-03-15 09:00:00", "G1", 96.0, false);
+	const ScoreAttempt right = attempt(
+	  pillarHandoff, handRight, 60, "2026-03-15 09:00:00", "G1", 99.0, false);
+	const EvaluationResult r = evaluateAll({ lead, left, right });
+	check(verdictOf(r, pillarHandoff, "G1", handLeft) ==
+			VerdictKind::OffWorkingBpm,
+		  "one hand not clean: the left play is below its tempo");
+	check(verdictOf(r, pillarHandoff, "G1", handRight) == VerdictKind::Advanced,
+		  "one hand not clean: the right hand advances");
+	checkStep(buildDailySteps(r, catalog(), today),
+			  12,
+			  pillarHandoff,
+			  handBoth,
+			  65,
+			  65,
+			  false,
+			  false,
+			  "one hand not clean");
+}
+
 // Every shorter routine shows the step values of the full routine, and counts
 // its own done steps.
 void
@@ -2305,6 +2426,9 @@ main()
 	testCleanPlayAtAnotherTempoCountsForNothing();
 	testNextPlayDayAndStartHour();
 	testBothHandsStepIsDoneByItsPass();
+	testPassHeldBackByTheOtherHand();
+	testPassAtTheTopTempo();
+	testBothHandsPlayWhereOneHandIsNotClean();
 	testRoutinesShowTheFullRoutinesSteps();
 
 	if (failures > 0) {
