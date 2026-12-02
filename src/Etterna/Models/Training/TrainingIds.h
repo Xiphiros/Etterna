@@ -5,12 +5,13 @@
 
 #include <string_view>
 
-/* Stable lowercase text ids of the enumerations in TrainingTypes.h, for the
- * scripting layer and for logs. An id is a contract with its readers: it never
- * changes once published, and a reader translates it into text for the player.
- * A value outside the enumeration has the id "unknown".
+/* Stable lowercase text ids of the enumerations in TrainingTypes.h that the
+ * scripting layer reads. An id is a contract with its readers: it never
+ * changes once published, and a reader translates it into text for the
+ * player. A value outside the enumeration has the id "unknown".
  *
- * This unit includes only the C++ standard library. */
+ * Like TrainingTypes.h, this unit needs nothing beyond the C++ standard
+ * library, so the standalone tests compile it without the engine. */
 namespace Training {
 
 constexpr std::string_view unknownId = "unknown";
