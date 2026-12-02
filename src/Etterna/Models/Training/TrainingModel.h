@@ -14,7 +14,7 @@
  * hand's working tempo per pillar and one overall rating.
  *
  * A hand moves up one step after clean passes on passDaysToAdvance distinct
- * days at its working tempo, or one very clean play. It moves down on a
+ * play days at its working tempo, or one very clean play. It moves down on a
  * clearly bad play or on softFailStreakLimit tension or spread-gap failures in
  * a row. One hand never works more than one step above the other.
  *
@@ -161,6 +161,32 @@ sortAttemptsChronologically(std::vector<ScoreAttempt>& attempts);
 auto
 trimSpace(std::string_view s) -> std::string_view;
 
+/** The hour of the day at which a play day starts unless a profile says
+ * otherwise. */
+constexpr int defaultDayStartHour = 4;
+
+/** A day-start hour brought into 0..23. */
+constexpr auto
+clampDayStartHour(int hour) -> int
+{
+	return hour < 0 ? 0 : hour > 23 ? 23 : hour;
+}
+
+/** The play day a date-time text belongs to, as "YYYY-MM-DD", when a day
+ * starts at dayStartHour o'clock instead of midnight. dayStartHour is clamped
+ * to 0..23; at 0 the play day is the calendar day.
+ *
+ * The text is trimmed as trimSpace() trims it. A text of the shape
+ * "YYYY-MM-DD HH..." with a real calendar date and an hour below dayStartHour
+ * belongs to the previous calendar date (month ends, leap years and year ends
+ * follow the proleptic Gregorian calendar; the first instant of year 0000 has
+ * no earlier date and stays on its own). Any other text, including a date with
+ * no time part, belongs to the day of its first ten bytes, or to its whole
+ * trimmed text when that is shorter. The date-time is local wall-clock text,
+ * so no time zone or clock is consulted. */
+auto
+playDayOf(std::string_view dateTime, int dayStartHour) -> std::string;
+
 struct EvaluationResult
 {
 	/** One summary per id in pillarIds, in that order. */
@@ -178,9 +204,14 @@ struct EvaluationResult
 /** Replays the attempts of each pillar in time order through the rules.
  * The result depends only on the attempts, never on their order in the input
  * beyond the tie rule of sortAttemptsChronologically(). The list is taken by
- * value so a caller that no longer needs it can move it in. */
+ * value so a caller that no longer needs it can move it in.
+ *
+ * A pass counts for the play day playDayOf(dateTime, dayStartHour) of its
+ * attempt; 0 counts calendar days. Attempts are still ordered by their own
+ * dateTime text. */
 auto
-evaluateAll(std::vector<ScoreAttempt> attempts) -> EvaluationResult;
+evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
+  -> EvaluationResult;
 
 } // namespace Training
 
