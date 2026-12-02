@@ -1680,7 +1680,8 @@ testPlayDayOfHourZeroIsCalendarDay()
 		for (int k = 0; k < damage; ++k) {
 			const std::size_t at =
 			  static_cast<std::size_t>(rng.intn(static_cast<int>(text.size())));
-			text[at] = alphabet[rng.intn(static_cast<int>(sizeof alphabet) - 1)];
+			const int pick = rng.intn(static_cast<int>(sizeof alphabet) - 1);
+			text[at] = alphabet[pick];
 		}
 		if (rng.intn(3) == 0) {
 			text.resize(static_cast<std::size_t>(
@@ -1697,7 +1698,8 @@ testPlayDayOfHourZeroIsCalendarDay()
 		const std::string want = calendarDayOf(text);
 		if (playDayOf(text, 0) != want) {
 			check(false,
-				  sformat("hour 0 differs from the calendar day at run %d", run));
+				  sformat("hour 0 differs from the calendar day at run %d",
+						  run));
 			return;
 		}
 	}
@@ -1706,18 +1708,33 @@ testPlayDayOfHourZeroIsCalendarDay()
 // For every valid date-time and every start hour, the play day is the calendar
 // date of the instant a start-hour-sized shift earlier: one day back when the
 // hour of the text is below the start hour. The reference is the independent
-// civil-date arithmetic of this file.
+// civil-date arithmetic of this file. The years 1600 to 2499 cross the century
+// years 1700, 1800, 1900 (not leap) and 2000, 2400 (leap); odd runs start on
+// the first of January or March, where the previous date crosses a year or a
+// February end.
 void
 testPlayDayOfAgainstCivilArithmetic()
 {
 	Rng rng(731);
-	for (int run = 0; run < 20000; ++run) {
-		const std::int64_t secs =
-		  static_cast<std::int64_t>(rng.next() % 4102444800ULL);
+	const std::int64_t first = epochSeconds(1600, 1, 1, 0, 0, 0);
+	const std::int64_t last = epochSeconds(2500, 1, 1, 0, 0, 0);
+	for (int run = 0; run < 40000; ++run) {
+		std::int64_t secs =
+		  first + static_cast<std::int64_t>(
+					rng.next() % static_cast<std::uint64_t>(last - first));
+		if (run % 2 == 1) {
+			secs = epochSeconds(1600 + rng.intn(900),
+								rng.intn(2) == 0 ? 1 : 3,
+								1,
+								rng.intn(6),
+								rng.intn(60),
+								rng.intn(60));
+		}
 		const int startHour = rng.intn(24);
 		const std::string text = formatTime(secs);
-		const int hourOfText = static_cast<int>(secs % 86400 / 3600);
-		const std::int64_t shifted = hourOfText < startHour ? secs - 86400 : secs;
+		const int hourOfText = static_cast<int>((secs - first) % 86400 / 3600);
+		const std::int64_t shifted =
+		  hourOfText < startHour ? secs - 86400 : secs;
 		const std::string want = formatTime(shifted).substr(0, 10);
 		if (playDayOf(text, startHour) != want) {
 			check(false,
