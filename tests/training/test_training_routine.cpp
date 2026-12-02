@@ -412,6 +412,21 @@ testDurations()
 		  "twohands first open");
 	checkBits(
 	  summarizeRoutine("speed", fresh).totalSeconds, 1604.0, "speed total");
+
+	// Fractional step durations: the speed routine at left trill 65, right
+	// trill 60, left triples 60, right triples 70 and both double hands at 90
+	// BPM. Double is 266 beats, so at 90 BPM 266 * 60 / 90 = 177.333... s,
+	// which is 177.33 s. The steps are 245.54 + 266 + 270 + 231.43 + 177.33 +
+	// 177.33 = 1367.63 s. Summed as binary doubles in that order the result is
+	// 1367.6299999999999, so the summary must round it back to the hundredth.
+	summaryOf(r, pillarDouble).left.workingBpm = 90;
+	summaryOf(r, pillarDouble).right.workingBpm = 90;
+	const std::vector<RoutineStep> fractional =
+	  buildDailySteps(r, catalog(), today);
+	const RoutineSummary speed = summarizeRoutine("speed", fractional);
+	checkBits(speed.totalSeconds, 1367.63, "speed total with fractions");
+	checkBits(
+	  speed.remainingSeconds, 1367.63, "speed remaining with fractions");
 }
 
 // ---------------------------------------------------------------------------
@@ -450,8 +465,8 @@ testBothHandsStepUsesTheSlowerHand()
 		checkEqual(steps[12].chartKey,
 				   keyOf(pillarHandoff, handBoth, 60),
 				   what + ": the step's chart");
-		// The advanced hand's own chart shows at the pillars played one hand
-		// at a time; here both hands advance together only once.
+		// A both-hands step moves to a new chart only when the slower hand
+		// advances, so the step stays on the 60 chart here.
 	}
 
 	// With both hands at different tempos the one-hand pillars use each
@@ -600,8 +615,9 @@ testMixedDay()
 	}
 }
 
-// A step is passed once a play of both hands has both hands passing; the other
-// shapes of play are covered by the pinned scenarios further down.
+// The both-hands pass rule over the shapes a day's plays take: both hands in
+// one play, one hand only, another hand name, no score key, and two plays
+// whose passing hands must not combine.
 void
 testBothHandsPassRules()
 {
@@ -644,10 +660,23 @@ testBothHandsPassRules()
 		  true },
 		{ "no key, passing", { a(handLeft, "", true) }, true, true },
 		{ "no key, failing", { a(handLeft, "", false) }, true, false },
-		{ "halves from two plays do not combine",
+		{ "two one-hand plays, each passing",
 		  { a(handLeft, "K1", true), a(handRight, "K2", true) },
 		  true,
 		  true },
+		{ "left, right and another hand in one play, left and right pass",
+		  { a(handLeft, "K", true),
+			a(handRight, "K", true),
+			a(handBoth, "K", false) },
+		  true,
+		  true },
+		{ "left, right and another hand in one play, only right and the other "
+		  "pass",
+		  { a(handLeft, "K", false),
+			a(handRight, "K", true),
+			a(handBoth, "K", true) },
+		  true,
+		  false },
 		{ "two plays, left of the first and right of the second fail",
 		  { a(handLeft, "K1", true),
 			a(handRight, "K1", false),
@@ -745,6 +774,167 @@ testMalformedLocalDate()
 	}
 }
 
+// Attempts on the anchor steps, which are the last one-hand steps of the
+// full routine.
+void
+testAnchorSteps()
+{
+	EvaluationResult r = freshResult();
+	r.attemptsByPillar[std::string(pillarAnchor)].push_back(attempt(
+	  pillarAnchor, handLeft, 60, "2026-03-15 09:00:00", "A1", 96.2, false));
+	r.attemptsByPillar[std::string(pillarAnchor)].push_back(attempt(
+	  pillarAnchor, handRight, 60, "2026-03-15 09:10:00", "A2", 97.6, true));
+	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
+	checkEqual(stateIds(steps),
+			   std::string("next,queued,queued,queued,queued,queued,queued,"
+						   "queued,queued,queued,played,done,queued,queued,"
+						   "queued"),
+			   "anchor states");
+	if (steps.size() != 15) {
+		return;
+	}
+	check(steps[10].playedToday && !steps[10].passedToday,
+		  "left anchor played, not passed");
+	check(steps[11].playedToday && steps[11].passedToday, "right anchor done");
+	check(steps[10].bestWifeLeftToday && !steps[10].bestWifeRightToday,
+		  "left anchor fills only the left best");
+	check(steps[11].bestWifeRightToday && !steps[11].bestWifeLeftToday,
+		  "right anchor fills only the right best");
+	if (steps[10].bestWifeLeftToday) {
+		checkBits(*steps[10].bestWifeLeftToday, 96.2, "left anchor best");
+	}
+	if (steps[11].bestWifeRightToday) {
+		checkBits(*steps[11].bestWifeRightToday, 97.6, "right anchor best");
+	}
+
+	// Control is paradiddle 2 * 266, bracket 2 * 138 and anchor 2 * 134, so
+	// 1076 s; the done right anchor takes 134 s off what remains.
+	const RoutineSummary control = summarizeRoutine("control", steps);
+	checkEqual(stateIds(stepsOfRoutine("control", steps)),
+			   std::string("next,queued,queued,queued,played,done"),
+			   "control states with the anchors");
+	checkEqual(control.doneCount, 1, "control done");
+	checkBits(control.totalSeconds, 1076.0, "control total");
+	checkBits(control.remainingSeconds, 942.0, "control remaining");
+}
+
+// The chart keys and titles of the anchor, jumptrill and two-hand steps at the
+// starting tempo, spelled out as literals.
+void
+testLiteralChartsOfLaterPillars()
+{
+	const std::vector<RoutineStep> steps =
+	  buildDailySteps(freshResult(), catalog(), today);
+	if (steps.size() != 15) {
+		check(false, "literal charts: expected 15 steps");
+		return;
+	}
+	struct Want
+	{
+		int step;
+		const char* key;
+		const char* title;
+		double duration;
+	};
+	const Want wants[] = {
+		{ 10,
+		  "Xaaddb544f2d59e604d4c08250d21b255f46f8915",
+		  "Left Anchors 060 BPM",
+		  134.0 },
+		{ 11,
+		  "Xbf53291c9bf2f26c4e78f8d28de193b862c37377",
+		  "Right Anchors 060 BPM",
+		  134.0 },
+		{ 13,
+		  "X60904aa9bcd2b6f2c65b0b3f129f1d266b220ebf",
+		  "Jumptrills 060 BPM",
+		  262.0 },
+	};
+	for (const Want& w : wants) {
+		const RoutineStep& s = steps[static_cast<std::size_t>(w.step)];
+		const std::string at = "literal step " + std::to_string(w.step);
+		checkEqual(s.chartKey, std::string(w.key), at + " chart key");
+		checkEqual(s.title, std::string(w.title), at + " title");
+		checkBits(s.durationSec, w.duration, at + " duration");
+	}
+}
+
+// A hand that is back at a tempo it passed earlier the same day shows that
+// chart with its earlier passes. The attempts at the higher tempo belong to
+// another chart.
+void
+testReturnToAnEarlierTempo()
+{
+	EvaluationResult r = freshResult();
+	summaryOf(r, pillarTrill).left.workingBpm = 60;
+	auto& list = r.attemptsByPillar[std::string(pillarTrill)];
+	list.push_back(attempt(
+	  pillarTrill, handLeft, 65, "2026-03-15 09:00:00", "R1", 99.0, true));
+	list.push_back(attempt(
+	  pillarTrill, handLeft, 60, "2026-03-15 08:00:00", "R0", 96.5, true));
+	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
+	if (steps.size() != 15) {
+		check(false, "return to a tempo: expected 15 steps");
+		return;
+	}
+	checkEqual(steps[0].bpm, 60, "the step is at the lower tempo");
+	check(steps[0].playedToday && steps[0].passedToday,
+		  "the earlier pass at that tempo shows");
+	checkEqual(stateIds(steps).substr(0, 16),
+			   std::string("done,next,queued"),
+			   "states after a return to a tempo");
+	check(steps[0].bestWifeLeftToday.has_value(), "the step has a best");
+	if (steps[0].bestWifeLeftToday) {
+		checkBits(*steps[0].bestWifeLeftToday,
+				  96.5,
+				  "the best ignores the higher tempo's chart");
+	}
+}
+
+// The progression rules trim white space from both ends of an attempt's date
+// text before reading its day, so padded text counts for the day in the steps
+// as well. Each result is built through evaluateAll, which also counts the
+// attempt for the rules.
+void
+testPaddedDateText()
+{
+	const std::string stamp = "2026-03-15 09:30:00";
+	const std::string padded[] = {
+		"  " + stamp,
+		stamp + "  ",
+		"\t" + stamp + "\n",
+		std::string("\xC2\xA0") + stamp + std::string("\xE3\x80\x80"),
+	};
+	for (const std::string& text : padded) {
+		const std::string what =
+		  "padded date text of " + std::to_string(text.size()) + " bytes";
+		const ScoreAttempt a =
+		  attempt(pillarTrill, handRight, 60, text, "P1", 97.5, false);
+		EvaluationResult r = evaluateAll({ a });
+		const PillarSummary& trill = summaryOf(r, pillarTrill);
+		checkEqual(trill.right.passDaysAtWorking.size(),
+				   static_cast<std::size_t>(1),
+				   what + ": the rules count a pass day");
+		if (!trill.right.passDaysAtWorking.empty()) {
+			checkEqual(trill.right.passDaysAtWorking[0],
+					   std::string("2026-03-15"),
+					   what + ": the pass day");
+		}
+		const std::vector<RoutineStep> steps =
+		  buildDailySteps(r, catalog(), today);
+		if (steps.size() != 15) {
+			check(false, what + ": expected 15 steps");
+			continue;
+		}
+		check(steps[1].playedToday && steps[1].passedToday,
+			  what + ": the step is played and passed");
+		checkEqual(steps[1].bpm, 60, what + ": the tempo stays");
+		checkEqual(std::string(stepStateId(steps[1].state)),
+				   std::string("done"),
+				   what + ": the step is done");
+	}
+}
+
 // A step whose chart is not in the catalog stays in the list.
 void
 testCatalogWithoutAChart()
@@ -788,14 +978,24 @@ testCatalogWithoutAChart()
 		found += s.chartFound ? 1 : 0;
 	}
 	checkEqual(found, 14, "the other steps have charts");
-	checkEqual(stateIds(steps).substr(0, 8),
-			   std::string("next,que"),
+	checkEqual(stateIds(steps),
+			   std::string("next,queued,queued,queued,queued,queued,queued,"
+						   "queued,queued,queued,queued,queued,queued,queued,"
+						   "queued"),
 			   "states with a missing chart");
 
-	// A step that is not done and has no chart still counts as open.
+	// A step without a chart is not done, so it stays open in its routine.
+	// Handoff 274 s and two-hand trill 262 s remain; the missing chart adds
+	// nothing.
 	const RoutineSummary two = summarizeRoutine("twohands", steps);
 	checkEqual(two.stepCount, 3, "twohands count with a missing chart");
+	checkEqual(two.doneCount, 0, "the step without a chart is not done");
 	checkBits(two.totalSeconds, 536.0, "total leaves out the missing chart");
+	checkBits(
+	  two.remainingSeconds, 536.0, "remaining leaves out the missing chart");
+	checkEqual(stateIds(stepsOfRoutine("twohands", steps)),
+			   std::string("next,queued,queued"),
+			   "the step without a chart is queued");
 
 	// An empty catalog lists all 15 steps, none with a chart.
 	const std::vector<RoutineStep> bare =
@@ -1266,6 +1466,10 @@ main()
 	testBothHandsPassRules();
 	testTempoChangeDuringTheDay();
 	testMalformedLocalDate();
+	testAnchorSteps();
+	testLiteralChartsOfLaterPillars();
+	testReturnToAnEarlierTempo();
+	testPaddedDateText();
 	testCatalogWithoutAChart();
 	testScenarioStepsAtDifferentTempos();
 	testScenarioStepsToday();
