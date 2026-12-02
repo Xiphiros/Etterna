@@ -103,71 +103,10 @@ isLocalDate(std::string_view s) -> bool
 	return true;
 }
 
-// Byte length of the Unicode white-space character that starts s, or 0. The
-// date text of an attempt is trimmed with the full Unicode White_Space set in
-// UTF-8, as the contract of ScoreAttempt::dateTime in TrainingTypes.h says, so
-// a day is read the same way here as by the progression rules. The set is
-// spelled out because the C library's answer depends on the locale.
-auto
-leadingSpaceLength(std::string_view s) -> std::size_t
-{
-	if (s.empty()) {
-		return 0;
-	}
-	const auto at = [&](std::size_t i) -> unsigned char {
-		return i < s.size() ? static_cast<unsigned char>(s[i]) : 0;
-	};
-	const unsigned char b0 = at(0);
-	if (b0 == ' ' || (b0 >= '\t' && b0 <= '\r')) {
-		return 1;
-	}
-	if (b0 == 0xC2) {
-		return (at(1) == 0x85 || at(1) == 0xA0) ? 2 : 0;
-	}
-	if (b0 == 0xE1) {
-		return (at(1) == 0x9A && at(2) == 0x80) ? 3 : 0;
-	}
-	if (b0 == 0xE2) {
-		if (at(1) == 0x80) {
-			const unsigned char b2 = at(2);
-			const bool space = (b2 >= 0x80 && b2 <= 0x8A) || b2 == 0xA8 ||
-							   b2 == 0xA9 || b2 == 0xAF;
-			return space ? 3 : 0;
-		}
-		return (at(1) == 0x81 && at(2) == 0x9F) ? 3 : 0;
-	}
-	if (b0 == 0xE3) {
-		return (at(1) == 0x80 && at(2) == 0x80) ? 3 : 0;
-	}
-	return 0;
-}
-
-// Byte length of the white-space character that ends s, or 0.
-auto
-trailingSpaceLength(std::string_view s) -> std::size_t
-{
-	for (std::size_t len = 1; len <= 3 && len <= s.size(); ++len) {
-		if (leadingSpaceLength(s.substr(s.size() - len)) == len) {
-			return len;
-		}
-	}
-	return 0;
-}
-
-auto
-trimSpace(std::string_view s) -> std::string_view
-{
-	while (const std::size_t n = leadingSpaceLength(s)) {
-		s.remove_prefix(n);
-	}
-	while (const std::size_t n = trailingSpaceLength(s)) {
-		s.remove_suffix(n);
-	}
-	return s;
-}
-
 // True when the attempt's date text, trimmed of white space at both ends,
-// starts with the local day.
+// starts with the local day. The rules read an attempt's day from text trimmed
+// the same way, so an attempt that earns a pass day there also shows as played
+// here.
 auto
 isDatedOn(const std::string& dateTime, std::string_view day) -> bool
 {
