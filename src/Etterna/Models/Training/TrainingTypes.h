@@ -132,7 +132,10 @@ struct EpochEvent
 };
 
 /** The outcome of one attempt, as the kind plus the numbers its message
- * quotes. Fields not named for a kind keep their defaults. */
+ * quotes. Fields not named for a kind keep their defaults. workingBpm is the
+ * working tempo of the hand the attempt was played with, and otherHand and
+ * otherHandBpm name the other hand and its working tempo; each kind below says
+ * which of them it fills and at what moment the tempo is read. */
 enum class VerdictKind
 {
 	/** Not evaluated. */
@@ -146,7 +149,10 @@ enum class VerdictKind
 	/** Completion below the minimum; the tempo, pass days and streak are
 	 * unchanged. */
 	IncompleteIgnored,
-	/** The hand moved down. Uses cause. */
+	/** The hand moved down. Uses cause and workingBpm (the new tempo, the
+	 * lowest tempo when the hand was already there). Uses otherHand and
+	 * otherHandBpm (its tempo after the pull) only when the move also pulled
+	 * the other hand down to stay within one step of this one. */
 	Demoted,
 	/** A tension or spread-gap failure that did not yet demote. Uses
 	 * passCheck. */
@@ -157,7 +163,10 @@ enum class VerdictKind
 	CleanPassProgress,
 	/** A clean pass at the top of the ladder. */
 	CleanPassAtMaxBpm,
-	/** The hand moved up. Uses cause and workingBpm (the new tempo). */
+	/** The hand moved up. Uses cause and workingBpm (the new tempo). Uses
+	 * otherHand and otherHandBpm (its tempo after its move) only when the same
+	 * evaluation step released the other hand, which had earned its own step
+	 * and waited for this hand. */
 	Advanced,
 	/** A clean pass that earned an advance the other hand holds back. Uses
 	 * workingBpm, otherHand and otherHandBpm. */
