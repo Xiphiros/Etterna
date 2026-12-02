@@ -128,22 +128,6 @@ findChartFor(const Benchmark::CatalogIndex& catalog,
 	return nullptr;
 }
 
-// The chart with this key, or null when the catalog has none.
-auto
-findChartByKey(const Benchmark::CatalogIndex& catalog, const std::string& key)
-  -> const Benchmark::Chart*
-{
-	if (key.empty()) {
-		return nullptr;
-	}
-	const auto found = catalog.byKey.find(key);
-	if (found == catalog.byKey.end() ||
-		found->second >= catalog.charts.size()) {
-		return nullptr;
-	}
-	return &catalog.charts[found->second];
-}
-
 // The chart with this key when it belongs to the step's pillar and hand.
 auto
 findChartOfStep(const Benchmark::CatalogIndex& catalog,
@@ -151,7 +135,7 @@ findChartOfStep(const Benchmark::CatalogIndex& catalog,
 				std::string_view pillar,
 				std::string_view stepHand) -> const Benchmark::Chart*
 {
-	const Benchmark::Chart* chart = findChartByKey(catalog, key);
+	const Benchmark::Chart* chart = Benchmark::findChart(catalog, key);
 	if (chart && chart->pillarId == pillar && chart->hand == stepHand) {
 		return chart;
 	}
@@ -225,9 +209,9 @@ isPassingPlay(const BothHandsPlay& play) -> bool
 	return play.leftCounted || play.rightCounted || play.otherCounted;
 }
 
-// The chart of the latest counted pass of the step's hand today, or null when
-// the hand has none (or the catalog lacks the chart). The attempts are in
-// evaluation order, so the last one is the latest.
+// The chart of the latest counted pass of the step's hand today whose chart the
+// catalog holds, or null when there is none. The attempts are in evaluation
+// order, so the last one is the latest.
 auto
 latestPassedChartToday(const std::vector<ScoreAttempt>& attempts,
 					   const Benchmark::CatalogIndex& catalog,
