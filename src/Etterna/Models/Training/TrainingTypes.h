@@ -197,8 +197,8 @@ struct ScoreAttempt
 	std::string hand;
 	int bpm = 0;
 	/** "YYYY-MM-DD HH:MM:SS". Attempts are ordered by this text as stored; the
-	 * day is its first ten bytes after white space is trimmed from both ends.
-	 */
+	 * play day is playDayOf() of it, which reads the text after white space is
+	 * trimmed from both ends. */
 	std::string dateTime;
 	double overallWife = 0.0;
 	double xmlWife = 0.0;
@@ -253,7 +253,7 @@ struct HandProgress
 	/** The dateTime of the attempt that began the current epoch; empty before
 	 * the first demotion. */
 	std::string epochStartedAt;
-	/** Distinct days with a clean pass at the working tempo, oldest first. */
+	/** Distinct play days with a clean pass at the working tempo, oldest first. */
 	std::vector<std::string> passDaysAtWorking;
 	/** Fraction of the gate to the next step, 0 to 1. */
 	double progressToNext = 0.0;
