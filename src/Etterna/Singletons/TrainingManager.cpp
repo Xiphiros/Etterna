@@ -70,15 +70,30 @@ StartingResult() -> const Training::EvaluationResult&
 	return result;
 }
 
-/** The local day as "YYYY-MM-DD", from the clock and the formatter that write
- * the date-time of a finished score (DateTime::GetNowDateTime in
- * FillInHighScore, DateTime::GetString in the saved text), so a score played
- * today starts with this text. */
+/** The hour, 0 to 23, at which the current profile's play day starts: the
+ * profile's own setting, or the default when no profile is loaded. */
 auto
-CurrentLocalDate() -> std::string
+CurrentDayStartHour() -> int
 {
-	const auto text = DateTime::GetNowDateTime().GetString();
-	return text.substr(0, text.find(' '));
+	if (PROFILEMAN == nullptr ||
+		PROFILEMAN->GetProfileDir(ProfileSlot_Player1).empty()) {
+		return Training::defaultDayStartHour;
+	}
+	const auto* profile = PROFILEMAN->GetProfile(PLAYER_1);
+	return profile == nullptr
+			 ? Training::defaultDayStartHour
+			 : Training::clampDayStartHour(profile->m_iDayStartHour);
+}
+
+/** The current play day as "YYYY-MM-DD", from the clock and the formatter that
+ * write the date-time of a finished score (DateTime::GetNowDateTime in
+ * FillInHighScore, DateTime::GetString in the saved text), read through the
+ * same playDayOf call as the rules read a score's day. */
+auto
+CurrentPlayDay(int dayStartHour) -> std::string
+{
+	return Training::playDayOf(DateTime::GetNowDateTime().GetString(),
+							   dayStartHour);
 }
 
 /** Whether the top screen is a gameplay screen, by name as GameState does. */
@@ -241,7 +256,7 @@ TrainingManager::UpdateProgressBinding()
 		m_Progress.Reset();
 		return;
 	}
-	m_Progress.StartRebuild(profileId, GetCatalog());
+	m_Progress.StartRebuild(profileId, GetCatalog(), CurrentDayStartHour());
 }
 
 void
@@ -272,17 +287,28 @@ TrainingManager::CheckDayChange(float deltaSeconds)
 		return;
 	}
 	m_fSecondsSinceDayCheck = 0.F;
+	// A profile whose hour differs from the one the progress is evaluated with
+	// (its setting changed, or the profile did) has the progress evaluated again
+	// from the attempts it holds. That changes the revision, which Update
+	// announces, so the day change below must not announce it a second time.
+	const auto hour = CurrentDayStartHour();
+	const auto hourChanged = hour != m_Progress.GetDayStartHour();
+	auto republished = false;
+	if (hourChanged) {
+		republished = m_Progress.SetDayStartHour(hour);
+	}
 	// The day is compared with the one seen at the last check, not with the
 	// cache, because a read may already have rebuilt the steps for the new day.
 	// Nothing is announced before the first read builds the steps.
-	const auto date = CurrentLocalDate();
-	const auto changed = !m_sDayCheckDate.empty() && date != m_sDayCheckDate;
+	const auto date = CurrentPlayDay(hour);
+	const auto changed = (!m_sDayCheckDate.empty() && date != m_sDayCheckDate) ||
+						 hourChanged;
 	m_sDayCheckDate = date;
 	if (!changed || !m_bDailyStepsBuilt) {
 		return;
 	}
 	m_bDailyStepsBuilt = false;
-	if (MESSAGEMAN != nullptr) {
+	if (!republished && MESSAGEMAN != nullptr) {
 		MESSAGEMAN->Broadcast("TrainingProgressChanged");
 	}
 }
@@ -291,15 +317,20 @@ auto
 TrainingManager::GetDailySteps() -> const std::vector<Training::RoutineStep>&
 {
 	const auto revision = m_Progress.GetRevision();
-	const auto date = CurrentLocalDate();
+	// The hour the result was evaluated with, so the steps and the pass days
+	// agree on where a day starts even before the next day check runs.
+	const auto hour = m_Progress.GetDayStartHour();
+	const auto date = CurrentPlayDay(hour);
 	if (m_bDailyStepsBuilt && revision == m_uDailyStepsRevision &&
-		date == m_sDailyStepsDate) {
+		hour == m_iDailyStepsDayStartHour && date == m_sDailyStepsDate) {
 		return m_DailySteps;
 	}
 	const auto& result =
 	  m_Progress.HasResult() ? m_Progress.GetResult() : StartingResult();
-	m_DailySteps = Training::buildDailySteps(result, GetCatalog(), date);
+	m_DailySteps =
+	  Training::buildDailySteps(result, GetCatalog(), date, hour);
 	m_uDailyStepsRevision = revision;
+	m_iDailyStepsDayStartHour = hour;
 	m_sDailyStepsDate = date;
 	m_bDailyStepsBuilt = true;
 	return m_DailySteps;
