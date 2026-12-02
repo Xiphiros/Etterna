@@ -153,6 +153,14 @@ computeRatingSummary(const std::vector<PillarSummary>& pillars)
 void
 sortAttemptsChronologically(std::vector<ScoreAttempt>& attempts);
 
+/** The view of s without the white space at either end. White space is the
+ * Unicode White_Space property in UTF-8, spelled out byte by byte so the
+ * result does not depend on the locale. The result points into s's storage,
+ * so it is valid only as long as the argument's. The day of
+ * ScoreAttempt::dateTime is read from text trimmed this way. */
+auto
+trimSpace(std::string_view s) -> std::string_view;
+
 struct EvaluationResult
 {
 	/** One summary per id in pillarIds, in that order. */
