@@ -3,7 +3,9 @@
 
 #include "Core/Services/Locator.hpp"
 #include "Etterna/Models/HighScore/HighScore.h"
+#include "Etterna/Models/HighScore/Replay.h"
 #include "Etterna/Models/Misc/Grade.h"
+#include "Etterna/Models/Misc/PlayerOptions.h"
 #include "Etterna/Models/Training/SavedNumberText.h"
 #include "Etterna/Singletons/ScoreManager.h"
 #include "RageUtil/Utils/RageUtil.h"
@@ -36,6 +38,33 @@ auto
 SavedXmlSixDecimals(float value) -> double
 {
 	return std::isfinite(value) ? Training::savedSixDecimals(value) : 0.0;
+}
+
+/** The evaluator's replay from the base input fields of an engine replay that
+ * holds input data. */
+auto
+BuildReplay(const Replay& engineReplay) -> Training::Replay
+{
+	const auto& inputs = engineReplay.GetInputDataVector();
+	const auto& misses = engineReplay.GetMissReplayDataVector();
+	Training::Replay built;
+	built.events.reserve(inputs.size());
+	for (const auto& input : inputs) {
+		Training::ReplayEvent event;
+		event.column = input.column;
+		event.isPress = input.is_press;
+		event.musicSeconds =
+		  Training::savedSixDecimals(input.songPositionSeconds);
+		event.noteRow = input.nearestTapNoterow;
+		event.offsetSeconds =
+		  Training::savedSixDecimals(input.offsetFromNearest);
+		built.events.push_back(event);
+	}
+	built.misses.reserve(misses.size());
+	for (const auto& miss : misses) {
+		built.misses.push_back(Training::ReplayMiss{ miss.track, miss.row });
+	}
+	return built;
 }
 
 } // namespace
@@ -86,25 +115,7 @@ replayFromScore(HighScore& score) -> std::optional<Replay>
 			score.LoadReplayData();
 		}
 		if (engineReplay->GetReplayType() == ReplayType_Input) {
-			const auto& inputs = engineReplay->GetInputDataVector();
-			const auto& misses = engineReplay->GetMissReplayDataVector();
-			Replay built;
-			built.events.reserve(inputs.size());
-			for (const auto& input : inputs) {
-				ReplayEvent event;
-				event.column = input.column;
-				event.isPress = input.is_press;
-				event.musicSeconds =
-				  savedSixDecimals(input.songPositionSeconds);
-				event.noteRow = input.nearestTapNoterow;
-				event.offsetSeconds = savedSixDecimals(input.offsetFromNearest);
-				built.events.push_back(event);
-			}
-			built.misses.reserve(misses.size());
-			for (const auto& miss : misses) {
-				built.misses.push_back(ReplayMiss{ miss.track, miss.row });
-			}
-			replay = std::move(built);
+			replay = BuildReplay(*engineReplay);
 		}
 	} catch (const std::exception& e) {
 		LogError("ERR_TRAINING_REPLAY_LOAD",
@@ -122,6 +133,53 @@ replayFromScore(HighScore& score) -> std::optional<Replay>
 		score.UnloadReplayData();
 	}
 	return replay;
+}
+
+auto
+replayFromSavedFile(const HighScore& score) -> std::optional<Replay>
+{
+	try {
+		// A private engine replay is in no replay manager map, so no count is
+		// taken and nothing is left behind when it goes out of scope.
+		::Replay engineReplay(&score);
+		engineReplay.LoadReplayData();
+		if (engineReplay.GetReplayType() != ReplayType_Input) {
+			return std::nullopt;
+		}
+		return BuildReplay(engineReplay);
+	} catch (const std::exception& e) {
+		LogError("ERR_TRAINING_REPLAY_LOAD",
+				 score.GetScoreKey() + ": " + e.what());
+		return std::nullopt;
+	}
+}
+
+auto
+modifiersChangeNotes(const std::string& modifiers) -> bool
+{
+	if (modifiers.empty()) {
+		return false;
+	}
+	// The same reading the engine applies to the saved text of a score when it
+	// rebuilds the notes of the play.
+	PlayerOptions options;
+	options.Init();
+	options.SetForReplay(true);
+	options.FromString(modifiers);
+	for (int turn = PlayerOptions::TURN_MIRROR; turn < PlayerOptions::NUM_TURNS;
+		 ++turn) {
+		if (options.m_bTurns[turn]) {
+			return true;
+		}
+	}
+	for (int transform = PlayerOptions::TRANSFORM_LITTLE;
+		 transform < PlayerOptions::NUM_TRANSFORMS;
+		 ++transform) {
+		if (options.m_bTransforms[transform]) {
+			return true;
+		}
+	}
+	return options.m_fEffects[PlayerOptions::EFFECT_INVERT] != 0.F;
 }
 
 } // namespace Training
@@ -204,7 +262,9 @@ TrainingProgress::StartRebuild(const std::string& profileId,
 }
 
 auto
-TrainingProgress::MeasureScore(HighScore& score, float groupRate) const
+TrainingProgress::MeasureScore(HighScore& score,
+							   float groupRate,
+							   ReplaySource source) const
   -> std::vector<Training::ScoreAttempt>
 {
 	const auto* chart = Benchmark::findChart(m_Catalog, score.GetChartKey());
@@ -212,9 +272,20 @@ TrainingProgress::MeasureScore(HighScore& score, float groupRate) const
 		return {};
 	}
 	// The save writes a score only when its wife score is above the minimum
-	// percent (ScoresAtRate::CreateNode, the same float comparison), so any
-	// other score, a NaN one included, is gone after a restart.
-	if (SCOREMAN == nullptr || !(score.GetWifeScore() > SCOREMAN->minpercent)) {
+	// percent (ScoresAtRate::CreateNode, the same float comparison). After a
+	// restart the score holds the float read back from its text, and the next
+	// save applies the rule to that float, so both must pass.
+	const auto wife = score.GetWifeScore();
+	const auto wifeAfterRestart =
+	  std::isfinite(wife) ? static_cast<float>(Training::savedSixDecimals(wife))
+						  : 0.F;
+	if (SCOREMAN == nullptr || !(wife > SCOREMAN->minpercent) ||
+		!(wifeAfterRestart > SCOREMAN->minpercent)) {
+		return {};
+	}
+	// The saved modifier text is the one fact both a play in memory and a
+	// score after a restart carry, so both reach the same decision.
+	if (Training::modifiersChangeNotes(score.GetModifiers())) {
 		return {};
 	}
 	try {
@@ -224,7 +295,9 @@ TrainingProgress::MeasureScore(HighScore& score, float groupRate) const
 		if (!Training::isCountedPlay(facts)) {
 			return {};
 		}
-		const auto replay = Training::replayFromScore(score);
+		const auto replay = source == ReplaySource::SavedFile
+							  ? Training::replayFromSavedFile(score)
+							  : Training::replayFromScore(score);
 		return Training::evaluatePlay(facts, *chart, replay, EnginePoints);
 	} catch (const std::exception& e) {
 		LogError("ERR_TRAINING_PROGRESS_MEASURE",
@@ -253,9 +326,10 @@ TrainingProgress::MeasureQueued(const QueuedScore& queued)
 	if (found == atRate->scores.end()) {
 		return;
 	}
-	Store(
-	  queued.scoreKey,
-	  MeasureScore(found->second, ScoresForChart::KeyToRate(queued.rateKey)));
+	Store(queued.scoreKey,
+		  MeasureScore(found->second,
+					   ScoresForChart::KeyToRate(queued.rateKey),
+					   ReplaySource::ScoreHandle));
 }
 
 void
@@ -342,7 +416,9 @@ TrainingProgress::AddFinalizedScore(HighScore& score) -> bool
 		if (handled) {
 			++m_ScoresDone;
 			Store(scoreKey,
-				  MeasureScore(score, ScoresForChart::KeyToRate(rateKey)));
+				  MeasureScore(score,
+							   ScoresForChart::KeyToRate(rateKey),
+							   ReplaySource::SavedFile));
 		}
 		return true;
 	}
@@ -351,7 +427,8 @@ TrainingProgress::AddFinalizedScore(HighScore& score) -> bool
 		++m_ScoresDone;
 	}
 	const auto hadAttempts = m_Attempts.count(scoreKey) > 0;
-	auto attempts = MeasureScore(score, ScoresForChart::KeyToRate(rateKey));
+	auto attempts = MeasureScore(
+	  score, ScoresForChart::KeyToRate(rateKey), ReplaySource::SavedFile);
 	// A rejected play changes nothing, so the published result stays as it is.
 	if (attempts.empty() && !hadAttempts) {
 		return true;
