@@ -128,11 +128,183 @@ findChartFor(const Benchmark::CatalogIndex& catalog,
 	return nullptr;
 }
 
-// What today's attempts say about one chart.
-struct TodayStatus
+// The chart with this key, or null when the catalog has none.
+auto
+findChartByKey(const Benchmark::CatalogIndex& catalog, const std::string& key)
+  -> const Benchmark::Chart*
+{
+	if (key.empty()) {
+		return nullptr;
+	}
+	const auto found = catalog.byKey.find(key);
+	if (found == catalog.byKey.end() ||
+		found->second >= catalog.charts.size()) {
+		return nullptr;
+	}
+	return &catalog.charts[found->second];
+}
+
+// The chart with this key when it belongs to the step's pillar and hand.
+auto
+findChartOfStep(const Benchmark::CatalogIndex& catalog,
+				const std::string& key,
+				std::string_view pillar,
+				std::string_view stepHand) -> const Benchmark::Chart*
+{
+	const Benchmark::Chart* chart = findChartByKey(catalog, key);
+	if (chart && chart->pillarId == pillar && chart->hand == stepHand) {
+		return chart;
+	}
+	return nullptr;
+}
+
+// True when the progression accepted the attempt as a clean pass of its hand at
+// the hand's working tempo of that moment. qualifiesPass is not enough: the
+// rules set it from the play's numbers alone, before they compare the chart's
+// tempo with the hand's, so a clean play at another tempo has it set too. Each
+// of these four verdicts is reached only after that comparison, a complete
+// play and the demotion checks.
+auto
+isCountedPass(const ScoreAttempt& a) -> bool
+{
+	switch (a.verdict.kind) {
+		case VerdictKind::CleanPassProgress:
+		case VerdictKind::CleanPassAtMaxBpm:
+		case VerdictKind::Advanced:
+		case VerdictKind::CappedByOtherHand:
+			return true;
+		case VerdictKind::None:
+		case VerdictKind::NonFiniteIgnored:
+		case VerdictKind::OffWorkingBpm:
+		case VerdictKind::IncompleteIgnored:
+		case VerdictKind::Demoted:
+		case VerdictKind::SoftFailWarning:
+		case VerdictKind::NotPassed:
+			return false;
+	}
+	return false;
+}
+
+// A clean play of a chart below the hand's working tempo. In a both-hands play
+// the chart is at the slower hand's tempo, so the faster hand plays it below
+// its own and the rules leave it out of its pass days.
+auto
+isCleanPlayBelowWorkingBpm(const ScoreAttempt& a) -> bool
+{
+	return a.verdict.kind == VerdictKind::OffWorkingBpm &&
+		   a.verdict.passCheck == PassCheck::CleanPass &&
+		   a.bpm < a.verdict.workingBpm;
+}
+
+// One two-hand play: the attempts that share a scoreKey.
+struct BothHandsPlay
+{
+	const Benchmark::Chart* chart = nullptr;
+	// Position in the pillar's attempts of the play's last attempt.
+	std::size_t lastIndex = 0;
+	bool hasLeft = false;
+	bool leftClean = false;
+	bool leftCounted = false;
+	bool hasRight = false;
+	bool rightClean = false;
+	bool rightCounted = false;
+	bool otherCounted = false;
+};
+
+// A play with a left and a right attempt passes when both hands played it
+// cleanly and at least one of them did so at its working tempo, which is then
+// the pillar's unlocked tempo: the chart cannot be below both hands' tempos
+// and still count. Any other play passes when one of its attempts counts.
+auto
+isPassingPlay(const BothHandsPlay& play) -> bool
+{
+	if (play.hasLeft && play.hasRight) {
+		return play.leftClean && play.rightClean &&
+			   (play.leftCounted || play.rightCounted);
+	}
+	return play.leftCounted || play.rightCounted || play.otherCounted;
+}
+
+// The chart of the latest counted pass of the step's hand today, or null when
+// the hand has none (or the catalog lacks the chart). The attempts are in
+// evaluation order, so the last one is the latest.
+auto
+latestPassedChartToday(const std::vector<ScoreAttempt>& attempts,
+					   const Benchmark::CatalogIndex& catalog,
+					   std::string_view pillar,
+					   std::string_view stepHand,
+					   std::string_view today,
+					   int dayStartHour) -> const Benchmark::Chart*
+{
+	if (today.empty()) {
+		return nullptr;
+	}
+
+	const Benchmark::Chart* latest = nullptr;
+	if (stepHand != handBoth) {
+		for (const ScoreAttempt& a : attempts) {
+			if (!isCountedPass(a) ||
+				!isDatedOn(a.dateTime, today, dayStartHour)) {
+				continue;
+			}
+			if (const Benchmark::Chart* chart =
+				  findChartOfStep(catalog, a.chartKey, pillar, stepHand)) {
+				latest = chart;
+			}
+		}
+		return latest;
+	}
+
+	std::map<std::string, BothHandsPlay> plays;
+	std::size_t latestIndex = 0;
+	for (std::size_t i = 0; i < attempts.size(); ++i) {
+		const ScoreAttempt& a = attempts[i];
+		if (!isDatedOn(a.dateTime, today, dayStartHour)) {
+			continue;
+		}
+		const Benchmark::Chart* chart =
+		  findChartOfStep(catalog, a.chartKey, pillar, stepHand);
+		if (!chart) {
+			continue;
+		}
+		if (a.scoreKey.empty()) {
+			if (isCountedPass(a)) {
+				latest = chart;
+				latestIndex = i;
+			}
+			continue;
+		}
+		BothHandsPlay& play = plays[a.scoreKey];
+		play.chart = chart;
+		play.lastIndex = i;
+		const bool counted = isCountedPass(a);
+		const bool clean = counted || isCleanPlayBelowWorkingBpm(a);
+		if (a.hand == handLeft) {
+			play.hasLeft = true;
+			play.leftClean = play.leftClean || clean;
+			play.leftCounted = play.leftCounted || counted;
+		} else if (a.hand == handRight) {
+			play.hasRight = true;
+			play.rightClean = play.rightClean || clean;
+			play.rightCounted = play.rightCounted || counted;
+		} else {
+			play.otherCounted = play.otherCounted || counted;
+		}
+	}
+	for (const auto& entry : plays) {
+		const BothHandsPlay& play = entry.second;
+		if (isPassingPlay(play) && (!latest || play.lastIndex >= latestIndex)) {
+			latest = play.chart;
+			latestIndex = play.lastIndex;
+		}
+	}
+	return latest;
+}
+
+// What today's attempts say about one chart, whether or not they passed.
+struct TodayActivity
 {
 	bool played = false;
-	bool passed = false;
 	std::optional<double> bestWifeLeft;
 	std::optional<double> bestWifeRight;
 };
@@ -145,85 +317,34 @@ keepBest(std::optional<double>& best, double wife)
 	}
 }
 
-// One two-hand play: the attempts that share a scoreKey.
-struct BothHandsPlay
-{
-	bool hasLeft = false;
-	bool leftPass = false;
-	bool hasRight = false;
-	bool rightPass = false;
-	bool otherPass = false;
-};
-
 auto
-todayStatusOfChart(const std::vector<ScoreAttempt>& attempts,
-				   const std::string& chartKey,
-				   std::string_view stepHand,
-				   std::string_view today,
-				   int dayStartHour) -> TodayStatus
+todayActivityOfChart(const std::vector<ScoreAttempt>& attempts,
+					 const std::string& chartKey,
+					 std::string_view stepHand,
+					 std::string_view today,
+					 int dayStartHour) -> TodayActivity
 {
-	TodayStatus status;
+	TodayActivity activity;
 	if (today.empty() || chartKey.empty()) {
-		return status;
+		return activity;
 	}
-
-	if (stepHand != handBoth) {
-		for (const ScoreAttempt& a : attempts) {
-			if (a.chartKey != chartKey ||
-				!isDatedOn(a.dateTime, today, dayStartHour)) {
-				continue;
-			}
-			status.played = true;
-			if (a.qualifiesPass) {
-				status.passed = true;
-			}
-			keepBest(stepHand == handRight ? status.bestWifeRight
-										   : status.bestWifeLeft,
-					 a.overallWife);
-		}
-		return status;
-	}
-
-	std::map<std::string, BothHandsPlay> plays;
 	for (const ScoreAttempt& a : attempts) {
 		if (a.chartKey != chartKey ||
 			!isDatedOn(a.dateTime, today, dayStartHour)) {
 			continue;
 		}
-		status.played = true;
-		if (a.hand == handLeft) {
-			keepBest(status.bestWifeLeft, a.overallWife);
+		activity.played = true;
+		if (stepHand != handBoth) {
+			keepBest(stepHand == handRight ? activity.bestWifeRight
+										   : activity.bestWifeLeft,
+					 a.overallWife);
+		} else if (a.hand == handLeft) {
+			keepBest(activity.bestWifeLeft, a.overallWife);
 		} else if (a.hand == handRight) {
-			keepBest(status.bestWifeRight, a.overallWife);
-		}
-		if (a.scoreKey.empty()) {
-			if (a.qualifiesPass) {
-				status.passed = true;
-			}
-			continue;
-		}
-		BothHandsPlay& play = plays[a.scoreKey];
-		if (a.hand == handLeft) {
-			play.hasLeft = true;
-			play.leftPass = play.leftPass || a.qualifiesPass;
-		} else if (a.hand == handRight) {
-			play.hasRight = true;
-			play.rightPass = play.rightPass || a.qualifiesPass;
-		} else {
-			play.otherPass = play.otherPass || a.qualifiesPass;
+			keepBest(activity.bestWifeRight, a.overallWife);
 		}
 	}
-	for (const auto& entry : plays) {
-		const BothHandsPlay& play = entry.second;
-		if (play.hasLeft && play.hasRight) {
-			if (play.leftPass && play.rightPass) {
-				status.passed = true;
-			}
-		} else if (play.leftPass || play.rightPass || play.otherPass) {
-			status.passed = true;
-		}
-	}
-	return status;
+	return activity;
 }
 
 // The first step that is not done is Next, whether or not it was played; the
@@ -290,16 +411,28 @@ buildDailySteps(const EvaluationResult& result,
 
 	std::vector<RoutineStep> steps;
 	const auto addStep =
-	  [&](const SlotDef& slot, std::string_view hand, int bpm) {
+	  [&](const SlotDef& slot, std::string_view hand, int workingBpm) {
 		  RoutineStep step;
 		  step.fullIndex = static_cast<int>(steps.size());
 		  step.group = std::string(slot.group);
 		  step.pillarId = std::string(slot.pillar);
 		  step.hand = std::string(hand);
-		  step.bpm = bpm;
+		  step.workingBpm = workingBpm;
 
-		  const Benchmark::Chart* chart =
-			findChartFor(catalog, slot.pillar, hand, bpm);
+		  const auto list =
+			result.attemptsByPillar.find(std::string(slot.pillar));
+		  const std::vector<ScoreAttempt>& attempts =
+			list == result.attemptsByPillar.end() ? noAttempts : list->second;
+
+		  // A counted pass today makes the step that pass's chart, wherever the
+		  // hand's working tempo has moved since.
+		  const Benchmark::Chart* chart = latestPassedChartToday(
+			attempts, catalog, slot.pillar, hand, today, dayStartHour);
+		  step.passedToday = chart != nullptr;
+		  if (!chart) {
+			  chart = findChartFor(catalog, slot.pillar, hand, workingBpm);
+		  }
+		  step.bpm = chart ? chart->bpm : workingBpm;
 		  if (chart) {
 			  step.chartFound = true;
 			  step.chartKey = chart->chartKey;
@@ -307,18 +440,11 @@ buildDailySteps(const EvaluationResult& result,
 			  step.durationSec = chartDurationSec(*chart);
 		  }
 
-		  const auto list =
-			result.attemptsByPillar.find(std::string(slot.pillar));
-		  const TodayStatus status = todayStatusOfChart(
-			list == result.attemptsByPillar.end() ? noAttempts : list->second,
-			step.chartKey,
-			hand,
-			today,
-			dayStartHour);
-		  step.playedToday = status.played;
-		  step.passedToday = status.passed;
-		  step.bestWifeLeftToday = status.bestWifeLeft;
-		  step.bestWifeRightToday = status.bestWifeRight;
+		  const TodayActivity activity = todayActivityOfChart(
+			attempts, step.chartKey, hand, today, dayStartHour);
+		  step.playedToday = activity.played;
+		  step.bestWifeLeftToday = activity.bestWifeLeft;
+		  step.bestWifeRightToday = activity.bestWifeRight;
 		  steps.push_back(std::move(step));
 	  };
 
