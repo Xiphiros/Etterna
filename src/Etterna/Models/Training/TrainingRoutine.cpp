@@ -103,15 +103,14 @@ isLocalDate(std::string_view s) -> bool
 	return true;
 }
 
-// True when the attempt's date text, trimmed of white space at both ends,
-// starts with the local day. The rules read an attempt's day from text trimmed
-// the same way, so an attempt that earns a pass day there also shows as played
-// here.
+// True when the attempt belongs to the play day. The rules read an attempt's
+// day through the same playDayOf() call, so an attempt that earns a pass day
+// there also shows as played here.
 auto
-isDatedOn(const std::string& dateTime, std::string_view day) -> bool
+isDatedOn(const std::string& dateTime, std::string_view day, int dayStartHour)
+  -> bool
 {
-	const std::string_view text = trimSpace(dateTime);
-	return text.size() >= day.size() && text.substr(0, day.size()) == day;
+	return playDayOf(dateTime, dayStartHour) == day;
 }
 
 // The length of a chart's click track in seconds: its rows rounded up to whole
@@ -177,7 +176,8 @@ auto
 todayStatusOfChart(const std::vector<ScoreAttempt>& attempts,
 				   const std::string& chartKey,
 				   std::string_view stepHand,
-				   std::string_view today) -> TodayStatus
+				   std::string_view today,
+				   int dayStartHour) -> TodayStatus
 {
 	TodayStatus status;
 	if (today.empty() || chartKey.empty()) {
@@ -186,7 +186,8 @@ todayStatusOfChart(const std::vector<ScoreAttempt>& attempts,
 
 	if (stepHand != handBoth) {
 		for (const ScoreAttempt& a : attempts) {
-			if (a.chartKey != chartKey || !isDatedOn(a.dateTime, today)) {
+			if (a.chartKey != chartKey ||
+				!isDatedOn(a.dateTime, today, dayStartHour)) {
 				continue;
 			}
 			status.played = true;
@@ -202,7 +203,8 @@ todayStatusOfChart(const std::vector<ScoreAttempt>& attempts,
 
 	std::map<std::string, BothHandsPlay> plays;
 	for (const ScoreAttempt& a : attempts) {
-		if (a.chartKey != chartKey || !isDatedOn(a.dateTime, today)) {
+		if (a.chartKey != chartKey ||
+			!isDatedOn(a.dateTime, today, dayStartHour)) {
 			continue;
 		}
 		status.played = true;
@@ -282,10 +284,11 @@ stepStateId(StepState state) -> std::string_view
 auto
 buildDailySteps(const EvaluationResult& result,
 				const Benchmark::CatalogIndex& catalog,
-				std::string_view localDate) -> std::vector<RoutineStep>
+				std::string_view playDay,
+				int dayStartHour) -> std::vector<RoutineStep>
 {
 	const std::string_view today =
-	  isLocalDate(localDate) ? localDate : std::string_view();
+	  isLocalDate(playDay) ? playDay : std::string_view();
 	const std::vector<ScoreAttempt> noAttempts;
 
 	std::vector<RoutineStep> steps;
@@ -313,7 +316,8 @@ buildDailySteps(const EvaluationResult& result,
 			list == result.attemptsByPillar.end() ? noAttempts : list->second,
 			step.chartKey,
 			hand,
-			today);
+			today,
+			dayStartHour);
 		  step.playedToday = status.played;
 		  step.passedToday = status.passed;
 		  step.bestWifeLeftToday = status.bestWifeLeft;
