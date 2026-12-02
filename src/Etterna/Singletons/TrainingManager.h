@@ -90,11 +90,12 @@ class TrainingManager
 		return m_uStepsDuringGameplay;
 	}
 
-	/** The steps of the full routine for the local day, built from the
-	 * published result (the starting state before one exists). The list is
-	 * rebuilt on the first call after the progress revision or the local day
-	 * differs from the cached one; any other call returns the cache. The
-	 * reference is valid until the next call. */
+	/** The steps of the full routine for the current play day, built from the
+	 * published result (the starting state before one exists). A play day
+	 * starts at the hour the current profile sets (Profile::m_iDayStartHour).
+	 * The list is rebuilt on the first call after the progress revision, the
+	 * hour or the play day differs from the cached one; any other call returns
+	 * the cache. The reference is valid until the next call. */
 	auto GetDailySteps() -> const std::vector<Training::RoutineStep>&;
 
 	// Lua
@@ -108,9 +109,10 @@ class TrainingManager
 	 * loaded. */
 	void UpdateProgressBinding();
 	void BroadcastProgressIfChanged();
-	/** Once per second outside gameplay, drops the cached steps and broadcasts
-	 * TrainingProgressChanged when the local day differs from the day seen at
-	 * the previous check. */
+	/** Once per second outside gameplay, evaluates the progress again when the
+	 * current profile's day start hour differs from the one the progress uses,
+	 * drops the cached steps, and broadcasts TrainingProgressChanged once when
+	 * the play day or that hour differs from the previous check. */
 	void CheckDayChange(float deltaSeconds);
 
 	auto FindChart(const std::string& chartKey) -> const Benchmark::Chart*;
@@ -134,11 +136,13 @@ class TrainingManager
 	std::vector<Training::RoutineStep> m_DailySteps;
 	bool m_bDailyStepsBuilt = false;
 	std::uint32_t m_uDailyStepsRevision = 0;
-	/** The local day of the cached steps, "YYYY-MM-DD". */
+	/** The play day of the cached steps, "YYYY-MM-DD". */
 	std::string m_sDailyStepsDate;
-	/** Time since the last check of the local day. */
+	/** The day start hour the cached steps were built with. */
+	int m_iDailyStepsDayStartHour = Training::defaultDayStartHour;
+	/** Time since the last check of the play day. */
 	float m_fSecondsSinceDayCheck = 0.F;
-	/** The local day seen at the last check; empty before the first one. */
+	/** The play day seen at the last check; empty before the first one. */
 	std::string m_sDayCheckDate;
 };
 
