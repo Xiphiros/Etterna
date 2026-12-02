@@ -17,6 +17,7 @@
 #include "GamePreferences.h"
 #include "Etterna/Singletons/ReplayManager.h"
 #include "Etterna/Singletons/SongManager.h"
+#include "Etterna/Singletons/TrainingManager.h"
 #include "Etterna/Singletons/GameManager.h"
 #include "Etterna/Models/NoteData/NoteDataUtil.h"
 
@@ -830,6 +831,12 @@ StageStats::FinalizeScores()
 			}
 		}
 		store->EnqueueUpsertPlay(std::move(rec));
+	}
+
+	// The score is stored and its input data file is written, so the progress
+	// measures the same data a restart reads.
+	if (TRAININGMAN != nullptr) {
+		TRAININGMAN->OnScoreFinalized(hs);
 	}
 
 	profile->SetAnyAchievedGoals(
