@@ -932,6 +932,59 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The numbers of the progression rules, read from the constants the rules
+	// use, so a script quotes them without copying them. Scores are percents;
+	// every Bpm field is in beats per minute. Fields:
+	//   stepBpm, minBpm, maxBpm: the tempo step and the tempo range.
+	//   cleanPassWife: the least overall and half score of a clean pass.
+	//   cleanPassCbShare: the combo-break share of one finger, in percent, at
+	//     which a play is no clean pass.
+	//   cleanSpreadGapMs, cleanSpreadSdMs: a play is no clean pass when the
+	//     two fingers' timing spreads differ by more than the first while one
+	//     of them is above the second, both in milliseconds.
+	//   fastTrackWife: the score that moves a hand up at once.
+	//   passDaysToAdvance: the play days of clean passes that move a hand up.
+	//   hardFailOverallWife, hardFailHalfWife: the overall and half scores
+	//     below which a play fails hard.
+	//   hardFailOrderSwaps: the order swaps at which a play fails hard.
+	//   hardFailCbShare: the combo-break share above which a play fails hard.
+	//   softFailStreak: the soft failures in a row that move a hand down.
+	//   minCompletion: the least share of a chart that must be played, 0 to 1.
+	//   veryRoughWife: the overall score below which a hard failure is very
+	//     rough.
+	//   hardFailDownBpm, veryRoughDownBpm, softFailDownBpm: how far a hand
+	//     moves down after a hard failure, a very rough one and a soft-fail
+	//     streak.
+	static int GetProgressionRules(T* /* p */, lua_State* L)
+	{
+		lua_createtable(L, 0, 19);
+		SetInteger(L, "stepBpm", Training::bpmStep);
+		SetInteger(L, "minBpm", Training::minBpm);
+		SetInteger(L, "maxBpm", Training::maxBpm);
+		SetNumber(L, "cleanPassWife", Training::cleanPassWifeMin);
+		SetNumber(L, "cleanPassCbShare", Training::maxCleanCbShare);
+		SetNumber(L, "cleanSpreadGapMs", Training::maxCleanSpreadGapMs);
+		SetNumber(L, "cleanSpreadSdMs", Training::cleanSpreadSdCeilingMs);
+		SetNumber(L, "fastTrackWife", Training::fastTrackWifeMin);
+		SetInteger(L, "passDaysToAdvance", Training::passDaysToAdvance);
+		SetNumber(L, "hardFailOverallWife", Training::demoteOverallWifeMin);
+		SetNumber(L, "hardFailHalfWife", Training::demoteHalfWifeMin);
+		SetInteger(L, "hardFailOrderSwaps", Training::demoteOrderSwapsMin);
+		SetNumber(L, "hardFailCbShare", Training::demoteMaxCbShare);
+		SetInteger(L, "softFailStreak", Training::softFailStreakLimit);
+		SetNumber(L, "minCompletion", Training::minCompletionRatio);
+		SetNumber(L, "veryRoughWife", Training::demoteVeryRoughWifeMax);
+		SetInteger(
+		  L, "hardFailDownBpm", Training::demoteStepsHard * Training::bpmStep);
+		SetInteger(L,
+				   "veryRoughDownBpm",
+				   Training::demoteStepsVeryRough * Training::bpmStep);
+		SetInteger(L,
+				   "softFailDownBpm",
+				   Training::demoteStepsSoftStreak * Training::bpmStep);
+		return 1;
+	}
+
 	static int GetPillars(T* p, lua_State* L)
 	{
 		const auto& progress = p->GetProgress();
@@ -1086,6 +1139,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		ADD_METHOD(GetCharts);
 		ADD_METHOD(GetFamilies);
 		ADD_METHOD(GetProgressStatus);
+		ADD_METHOD(GetProgressionRules);
 		ADD_METHOD(GetPillars);
 		ADD_METHOD(GetRatingSummary);
 		ADD_METHOD(GetAttempts);
