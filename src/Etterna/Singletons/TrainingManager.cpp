@@ -882,6 +882,39 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The family table in catalog order, so a script can show the pattern of a
+	// pillar and hand without a chart: each section's loop is the notation of
+	// Benchmark::parseLoop, one row per sixteenth note.
+	static int GetFamilies(T* /* p */, lua_State* L)
+	{
+		const auto& families = Benchmark::families();
+		lua_createtable(L, static_cast<int>(families.size()), 0);
+		int index = 1;
+		for (const auto& family : families) {
+			lua_createtable(L, 0, 6);
+			SetString(L, "pillarId", family.pillarId);
+			SetString(L, "hand", family.hand);
+			SetString(L, "title", family.titleStem);
+			SetInteger(L, "leadInBars", family.leadInBars);
+			SetInteger(L, "restBars", family.restBars);
+			lua_createtable(L, static_cast<int>(family.sections.size()), 0);
+			int sectionIndex = 1;
+			for (const auto& section : family.sections) {
+				lua_createtable(L, 0, 4);
+				SetString(L, "name", section.name);
+				SetInteger(L, "half", section.half);
+				SetString(L, "loop", section.loop);
+				SetInteger(L, "bars", section.bars);
+				lua_rawseti(L, -2, sectionIndex);
+				++sectionIndex;
+			}
+			lua_setfield(L, -2, "sections");
+			lua_rawseti(L, -2, index);
+			++index;
+		}
+		return 1;
+	}
+
 	static int GetProgressStatus(T* p, lua_State* L)
 	{
 		const auto& progress = p->GetProgress();
@@ -1047,6 +1080,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		ADD_METHOD(IsChartInstalled);
 		ADD_METHOD(GetChartCount);
 		ADD_METHOD(GetCharts);
+		ADD_METHOD(GetFamilies);
 		ADD_METHOD(GetProgressStatus);
 		ADD_METHOD(GetPillars);
 		ADD_METHOD(GetRatingSummary);
