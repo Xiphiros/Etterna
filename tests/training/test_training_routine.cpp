@@ -818,8 +818,9 @@ testAnchorSteps()
 	checkBits(control.remainingSeconds, 942.0, "control remaining");
 }
 
-// The chart keys and titles of the anchor, jumptrill and two-hand steps at the
-// starting tempo, spelled out as literals.
+// The chart keys, titles and durations of the two anchor steps and the
+// jumptrill step at the starting tempo, as literals from
+// benchmark_keys_added.tsv.
 void
 testLiteralChartsOfLaterPillars()
 {
