@@ -2,18 +2,27 @@
 #define TRAINING_MANAGER_H
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
+#include "Etterna/Singletons/TrainingProgress.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
+struct HighScore;
 struct lua_State;
 
 /** @brief The built-in benchmark practice charts: installs them, starts them
- * and puts song select back as it was afterwards.
+ * and puts song select back as it was afterwards, and keeps the player's
+ * benchmark progress.
  *
  * The charts are private songs (see SongManager::AddPrivateSong): they are in
  * no song list, pack, search or wheel, and the only way to play one is
- * StartChart. Everything here runs on the main thread. */
+ * StartChart. Everything here runs on the main thread.
+ *
+ * The progress is measured from the current profile's saved scores. Update
+ * starts a rebuild when the profile changes and steps it between plays, never
+ * while a song is being played. The message TrainingProgressChanged is
+ * broadcast once per change of the published result. */
 class TrainingManager
 {
   public:
@@ -56,11 +65,40 @@ class TrainingManager
 	 * never set to a private chart, so they need no restoring. */
 	void RestoreAfterPlay();
 
+	/** Adds a play that the score manager has just stored to the progress.
+	 * Called after the score is stored and its input data file is written, so
+	 * the measurement equals the one a restart makes. Ignores a chart that is
+	 * not a benchmark chart. When the current profile is not the one the
+	 * progress is bound to, nothing is added: the rebuild that Update starts
+	 * for the profile reads the stored score. */
+	void OnScoreFinalized(const HighScore& finished);
+
+	[[nodiscard]] auto GetProgress() const -> const TrainingProgress&
+	{
+		return m_Progress;
+	}
+	/** Rebuild steps run in total, and rebuild steps that ended while a song
+	 * a gameplay screen was on top. The second is expected to be 0. */
+	[[nodiscard]] auto GetProgressSteps() const -> std::uint32_t
+	{
+		return m_uProgressSteps;
+	}
+	[[nodiscard]] auto GetStepsDuringGameplay() const -> std::uint32_t
+	{
+		return m_uStepsDuringGameplay;
+	}
+
 	// Lua
 	void PushSelf(lua_State* L);
 
   private:
 	struct PlaySession;
+
+	/** Starts a rebuild when the current profile differs from the one the
+	 * progress was bound to, and resets the progress when no profile is
+	 * loaded. */
+	void UpdateProgressBinding();
+	void BroadcastProgressIfChanged();
 
 	auto FindChart(const std::string& chartKey) -> const Benchmark::Chart*;
 	auto LoadChartFolder(const std::string& folder, const std::string& chartKey)
@@ -71,6 +109,14 @@ class TrainingManager
 	Benchmark::CatalogIndex m_Catalog;
 	bool m_bCatalogBuilt = false;
 	std::unique_ptr<PlaySession> m_pSession;
+
+	TrainingProgress m_Progress;
+	/** The profile id of the last bind attempt; empty when no profile is
+	 * loaded. A failed attempt is not repeated every frame. */
+	std::string m_sProgressProfileId;
+	std::uint32_t m_uBroadcastRevision = 0;
+	std::uint32_t m_uProgressSteps = 0;
+	std::uint32_t m_uStepsDuringGameplay = 0;
 };
 
 extern TrainingManager* TRAININGMAN;
