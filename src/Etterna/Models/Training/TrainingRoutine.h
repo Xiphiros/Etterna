@@ -13,8 +13,8 @@
 /* The player's daily steps: the benchmark charts to play today, one step
  * for each hand of a pillar with a left and a right chart and one step for a
  * pillar with a single chart for both hands, in a fixed order, at the working
- * tempo the progression rules hold now. A step carries what today's attempts
- * say about it.
+ * tempo the progression rules currently hold. A step carries what today's
+ * attempts say about it.
  *
  * A routine is a selection of those steps in the order of the full routine.
  * Playing a chart from any routine counts exactly like playing it from the
@@ -41,7 +41,7 @@ enum class StepState
 	Played,
 	/** The first step of the routine that is not done, played or not. */
 	Next,
-	/** Not done and not first. */
+	/** Not done, not the next step, and not attempted today. */
 	Queued,
 };
 
@@ -77,8 +77,9 @@ struct RoutineStep
 	double passGoalPercent = cleanPassWifeMin;
 	/** An attempt on this chart exists from today. */
 	bool playedToday = false;
-	/** One of today's attempts passed. A both-hands step needs one play whose
-	 * left and right attempts both passed; see buildDailySteps(). */
+	/** One of today's attempts passed. For a both-hands step, a play that has
+	 * a left and a right attempt passes only when both pass; see
+	 * buildDailySteps(). */
 	bool passedToday = false;
 	/** The best overall accuracy of today's attempts with a finite value, per
 	 * hand. A one-hand step fills only its own hand; a both-hands step fills
@@ -115,15 +116,18 @@ struct RoutineSummary
  * slower hand's, the tempo at which the pillar counts as unlocked.
  *
  * localDate is the player's local day as "YYYY-MM-DD". An attempt is from
- * today when its dateTime starts with it, so the caller formats both with the
- * same clock. A malformed localDate (anything but ten characters of digits and
+ * today when its dateTime, trimmed of white space at both ends as the rules
+ * trim it, starts with it, so the caller formats both with the same clock. A
+ * malformed localDate (anything but ten characters of digits and
  * dashes in that shape) gives steps with nothing played.
  *
  * A step is looked up by chart key, so an attempt counts for the step only at
- * the tempo of the chart. When a hand moves up during the day, the step now
- * shows the chart of the new tempo, with nothing played, and the passes made
- * at the old tempo no longer show: the hand has a new chart to pass. A pillar
- * is not done for the day because the hand advanced.
+ * the tempo of the chart. When a hand moves up during the day, the step shows
+ * the chart of the new tempo, with nothing played; the passes made at the old
+ * tempo belong to another chart, and the hand has a new chart to pass. A pillar
+ * is not done for the day because the hand advanced. When a hand is demoted
+ * back to a tempo it passed earlier the same day, the step shows that chart
+ * with its earlier passes, so it is done.
  *
  * A one-hand step is passed when an attempt on its chart qualifies. A
  * both-hands step is passed when one play (attempts sharing a scoreKey) has a
