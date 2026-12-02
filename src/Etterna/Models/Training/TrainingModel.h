@@ -207,8 +207,8 @@ struct EvaluationResult
  * value so a caller that no longer needs it can move it in.
  *
  * A pass counts for the play day playDayOf(dateTime, dayStartHour) of its
- * attempt; 0 counts calendar days. Attempts are still ordered by their own
- * dateTime text. */
+ * attempt; 0 counts calendar days. Attempts are ordered by their own dateTime
+ * text, not by play day. */
 auto
 evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
   -> EvaluationResult;
