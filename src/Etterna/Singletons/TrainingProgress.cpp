@@ -224,17 +224,20 @@ TrainingProgress::Reset()
 	m_Catalog = Benchmark::CatalogIndex{};
 	m_bBound = false;
 	m_bRebuilding = false;
+	m_iDayStartHour = Training::defaultDayStartHour;
 }
 
 auto
 TrainingProgress::StartRebuild(const std::string& profileId,
-							   const Benchmark::CatalogIndex& catalog) -> bool
+							   const Benchmark::CatalogIndex& catalog,
+							   int dayStartHour) -> bool
 {
 	if (SCOREMAN == nullptr || profileId.empty()) {
 		LogError("ERR_TRAINING_PROGRESS_NOT_READY", profileId);
 		return false;
 	}
 	ClearMeasurements();
+	m_iDayStartHour = Training::clampDayStartHour(dayStartHour);
 	m_ProfileId = profileId;
 	m_Catalog = catalog;
 	m_bBound = true;
@@ -359,9 +362,24 @@ TrainingProgress::Publish()
 	for (const auto& entry : m_Attempts) {
 		all.insert(all.end(), entry.second.begin(), entry.second.end());
 	}
-	m_Result = Training::evaluateAll(std::move(all));
+	m_Result = Training::evaluateAll(std::move(all), m_iDayStartHour);
 	m_bHasResult = true;
 	++m_Revision;
+}
+
+auto
+TrainingProgress::SetDayStartHour(int dayStartHour) -> bool
+{
+	const auto hour = Training::clampDayStartHour(dayStartHour);
+	if (hour == m_iDayStartHour) {
+		return false;
+	}
+	m_iDayStartHour = hour;
+	if (!m_bHasResult || m_bRebuilding) {
+		return false;
+	}
+	Publish();
+	return true;
 }
 
 auto
