@@ -447,14 +447,16 @@ testDemoteAndConsecutiveSoftFail()
 					 VerdictKind::Demoted,
 					 "demote: S6",
 					 PassCheck::CleanPass,
-					 EpochCause::SoftFailStreak);
+					 EpochCause::SoftFailStreak,
+					 60);
 		checkVerdict(list[6],
 					 false,
 					 true,
 					 VerdictKind::Demoted,
 					 "demote: S7",
 					 PassCheck::CleanPass,
-					 EpochCause::OrderSwaps);
+					 EpochCause::OrderSwaps,
+					 60);
 	} else {
 		check(false, "demote: expected 7 annotated attempts");
 	}
@@ -944,7 +946,8 @@ testFailedGradeInvalidAndStreakReset()
 				 VerdictKind::Demoted,
 				 "G2 g",
 				 PassCheck::CleanPass,
-				 EpochCause::SoftFailStreak);
+				 EpochCause::SoftFailStreak,
+				 60);
 
 	const PillarSummary& p = pillarById(r, pillarDouble);
 	HandWant left;
@@ -1148,7 +1151,7 @@ testThresholdEdges()
 		  demoted,
 		  cp,
 		  EpochCause::OverallWifeLow,
-		  0,
+		  60,
 		  0,
 		  60,
 		  1,
@@ -1172,7 +1175,7 @@ testThresholdEdges()
 		  demoted,
 		  cp,
 		  EpochCause::Half2WifeLow,
-		  0,
+		  60,
 		  0,
 		  60,
 		  1,
@@ -1184,7 +1187,7 @@ testThresholdEdges()
 		  demoted,
 		  cp,
 		  EpochCause::Half1WifeLow,
-		  0,
+		  60,
 		  0,
 		  60,
 		  1,
@@ -1280,7 +1283,7 @@ testThresholdEdges()
 		  demoted,
 		  cp,
 		  EpochCause::CbShareHigh,
-		  0,
+		  60,
 		  0,
 		  60,
 		  1,
@@ -1304,7 +1307,7 @@ testThresholdEdges()
 		  demoted,
 		  cp,
 		  EpochCause::OrderSwaps,
-		  0,
+		  60,
 		  0,
 		  60,
 		  1,
@@ -1487,7 +1490,8 @@ testDemoteAtFloorLogsEvent()
 				 VerdictKind::Demoted,
 				 "G6",
 				 PassCheck::CleanPass,
-				 EpochCause::OverallWifeLow);
+				 EpochCause::OverallWifeLow,
+				 60);
 }
 
 // A pass day is the first ten bytes of the trimmed date text, but attempts are
@@ -1951,7 +1955,10 @@ testWaitingHandIsReleased()
 				 "G8 e",
 				 PassCheck::CleanPass,
 				 EpochCause::TwoPassDays,
-				 65);
+				 65,
+				 0,
+				 "left",
+				 70);
 
 	checkReleaseOutcome(pillarById(r, pillarDouble), "G8", "G8");
 }
@@ -2921,6 +2928,10 @@ struct MoveDownCase
 	// 0 when the play does not fail hard.
 	int steps;
 	EpochCause cause;
+	// The verdict's tempo for the left hand, and the right hand's tempo it names
+	// after the pull, when both hands work at 100 BPM before the play.
+	int verdictBpm;
+	int verdictOtherBpm;
 };
 
 // Both hands work at 100 BPM; the left hand then plays one failing play. Every
@@ -2939,69 +2950,102 @@ testMoveDownSizeByCause()
 	const EpochCause unused = EpochCause::FastTrack;
 
 	const std::vector<MoveDownCase> cases = {
-		{ "overall 95.5", setWife(95.5, 97.0, 97.0), 0, unused },
+		{ "overall 95.5", setWife(95.5, 97.0, 97.0), 0, unused, 0, 0 },
 		{ "overall 95.49",
 		  setWife(95.49, 97.0, 97.0),
 		  2,
-		  EpochCause::OverallWifeLow },
+		  EpochCause::OverallWifeLow,
+		  90,
+		  95 },
 		{ "overall 94.0",
 		  setWife(94.0, 97.0, 97.0),
 		  2,
-		  EpochCause::OverallWifeLow },
+		  EpochCause::OverallWifeLow,
+		  90,
+		  95 },
 		{ "overall 90.01",
 		  setWife(90.01, 97.0, 97.0),
 		  2,
-		  EpochCause::OverallWifeLow },
+		  EpochCause::OverallWifeLow,
+		  90,
+		  95 },
 		{ "overall 90.0",
 		  setWife(90.0, 97.0, 97.0),
 		  2,
-		  EpochCause::OverallWifeLow },
+		  EpochCause::OverallWifeLow,
+		  90,
+		  95 },
 		{ "overall 89.99",
 		  setWife(89.99, 97.0, 97.0),
 		  3,
-		  EpochCause::OverallWifeLow },
+		  EpochCause::OverallWifeLow,
+		  85,
+		  90 },
 		{ "overall 80.0",
 		  setWife(80.0, 97.0, 97.0),
 		  3,
-		  EpochCause::OverallWifeLow },
-		{ "half1 95.0", setWife(97.0, 95.0, 97.0), 0, unused },
+		  EpochCause::OverallWifeLow,
+		  85,
+		  90 },
+		{ "half1 95.0", setWife(97.0, 95.0, 97.0), 0, unused, 0, 0 },
 		{ "half1 94.99",
 		  setWife(97.0, 94.99, 97.0),
 		  2,
-		  EpochCause::Half1WifeLow },
+		  EpochCause::Half1WifeLow,
+		  90,
+		  95 },
 		{ "half1 85.0 with overall 97.0",
 		  setWife(97.0, 85.0, 97.0),
 		  2,
-		  EpochCause::Half1WifeLow },
-		{ "half2 95.0", setWife(97.0, 97.0, 95.0), 0, unused },
+		  EpochCause::Half1WifeLow,
+		  90,
+		  95 },
+		{ "half2 95.0", setWife(97.0, 97.0, 95.0), 0, unused, 0, 0 },
 		{ "half2 94.99",
 		  setWife(97.0, 97.0, 94.99),
 		  2,
-		  EpochCause::Half2WifeLow },
+		  EpochCause::Half2WifeLow,
+		  90,
+		  95 },
 		{ "half2 50.0 with overall 95.6",
 		  setWife(95.6, 97.0, 50.0),
 		  2,
-		  EpochCause::Half2WifeLow },
-		{ "swaps 1", [](ScoreAttempt& a) { a.orderSwaps = 1; }, 0, unused },
+		  EpochCause::Half2WifeLow,
+		  90,
+		  95 },
+		{ "swaps 1",
+		  [](ScoreAttempt& a) { a.orderSwaps = 1; },
+		  0,
+		  unused,
+		  0,
+		  0 },
 		{ "swaps 2",
 		  [](ScoreAttempt& a) { a.orderSwaps = 2; },
 		  2,
-		  EpochCause::OrderSwaps },
+		  EpochCause::OrderSwaps,
+		  90,
+		  95 },
 		{ "cb 3.0",
 		  [](ScoreAttempt& a) { a.maxFingerCbShare = 3.0; },
 		  0,
-		  unused },
+		  unused,
+		  0,
+		  0 },
 		{ "cb 3.01",
 		  [](ScoreAttempt& a) { a.maxFingerCbShare = 3.01; },
 		  2,
-		  EpochCause::CbShareHigh },
+		  EpochCause::CbShareHigh,
+		  90,
+		  95 },
 		{ "swaps 2 with overall 90.0",
 		  [](ScoreAttempt& a) {
 			  a.overallWife = 90.0;
 			  a.orderSwaps = 2;
 		  },
 		  2,
-		  EpochCause::OverallWifeLow },
+		  EpochCause::OverallWifeLow,
+		  90,
+		  95 },
 		{ "every cause with overall 89.99",
 		  [](ScoreAttempt& a) {
 			  a.overallWife = 89.99;
@@ -3011,7 +3055,9 @@ testMoveDownSizeByCause()
 			  a.maxFingerCbShare = 9.0;
 		  },
 		  3,
-		  EpochCause::OverallWifeLow },
+		  EpochCause::OverallWifeLow,
+		  85,
+		  90 },
 	};
 
 	const int start = 100;
@@ -3041,7 +3087,11 @@ testMoveDownSizeByCause()
 					 VerdictKind::Demoted,
 					 what,
 					 PassCheck::CleanPass,
-					 c.cause);
+					 c.cause,
+					 c.verdictBpm,
+					 0,
+					 "right",
+					 c.verdictOtherBpm);
 		checkHandMoves(p.left, to, start, 1, advances + 1, what + " left");
 		checkEqual(p.left.epochStartedAt, f.dateTime, what + " left started");
 		check(p.left.passDaysAtWorking.empty(), what + " left pass days");
@@ -3101,7 +3151,8 @@ testSoftFailStreakMovesOneStep()
 				 VerdictKind::Demoted,
 				 "soft streak W2",
 				 PassCheck::CleanPass,
-				 EpochCause::SoftFailStreak);
+				 EpochCause::SoftFailStreak,
+				 95);
 	checkVerdict(playByKey(r, "W3"),
 				 false,
 				 false,
@@ -3150,7 +3201,11 @@ testMoveDownStopsAtTheLowestTempo()
 						 VerdictKind::Demoted,
 						 what,
 						 PassCheck::CleanPass,
-						 EpochCause::OverallWifeLow);
+						 EpochCause::OverallWifeLow,
+						 60,
+						 0,
+						 std::string(start == 70 ? "right" : ""),
+						 start == 70 ? 65 : 0);
 			checkHandMoves(p.left, 60, start, 1, advances + 1, what + " left");
 			checkEvent(p.left,
 					   static_cast<std::size_t>(advances),
@@ -3443,9 +3498,298 @@ testMoveDownIgnoresOtherTemposAndShortPlays()
 				 VerdictKind::Demoted,
 				 "counted O4",
 				 PassCheck::CleanPass,
-				 EpochCause::OverallWifeLow);
+				 EpochCause::OverallWifeLow,
+				 85,
+				 0,
+				 "right",
+				 90);
 	checkHandMoves(q.left, 85, start, 1, advances + 1, "counted left");
 	checkHandMoves(q.right, 90, start, 1, advances + 1, "counted right");
+}
+
+struct VerdictTempoCase
+{
+	const char* name;
+	// Both hands work at this tempo before the leader plays.
+	int base;
+	// The hand that plays one fast-track step first and so ends one step above
+	// the left hand; empty when neither does.
+	std::string_view leader;
+	// The overall score of the failing play, or of both plays of a streak.
+	double overall;
+	bool streak;
+	EpochCause cause;
+	int verdictBpm;
+	std::string verdictOtherHand;
+	int verdictOtherBpm;
+};
+
+// The verdict of a move down states the left hand's tempo after the move and
+// names the right hand with its tempo after the pull exactly when the pull
+// moved it.
+void
+testMoveDownVerdictTempos()
+{
+	const EpochCause low = EpochCause::OverallWifeLow;
+	const EpochCause soft = EpochCause::SoftFailStreak;
+	const std::vector<VerdictTempoCase> cases = {
+		{ "same tempo, two steps", 100, "", 90.0, false, low, 90, "right", 95 },
+		{ "same tempo, three steps",
+		  100,
+		  "",
+		  89.99,
+		  false,
+		  low,
+		  85,
+		  "right",
+		  90 },
+		{ "same tempo, one step", 100, "", 97.5, true, soft, 95, "", 0 },
+		{ "other one above, two steps",
+		  95,
+		  "right",
+		  90.0,
+		  false,
+		  low,
+		  85,
+		  "right",
+		  90 },
+		{ "other one above, three steps",
+		  95,
+		  "right",
+		  89.99,
+		  false,
+		  low,
+		  80,
+		  "right",
+		  85 },
+		{ "other one above, one step",
+		  95,
+		  "right",
+		  97.5,
+		  true,
+		  soft,
+		  90,
+		  "right",
+		  95 },
+		{ "other one below, two steps",
+		  95,
+		  "left",
+		  90.0,
+		  false,
+		  low,
+		  90,
+		  "",
+		  0 },
+		{ "other one below, three steps",
+		  95,
+		  "left",
+		  89.99,
+		  false,
+		  low,
+		  85,
+		  "right",
+		  90 },
+		{ "other one below, one step", 95, "left", 97.5, true, soft, 95, "", 0 },
+		{ "at the lowest tempo, other one above",
+		  60,
+		  "right",
+		  89.99,
+		  false,
+		  low,
+		  60,
+		  "",
+		  0 },
+		{ "at the lowest tempo, same tempo",
+		  60,
+		  "",
+		  97.5,
+		  true,
+		  soft,
+		  60,
+		  "",
+		  0 },
+	};
+
+	for (const VerdictTempoCase& c : cases) {
+		Script s;
+		s.climbTo(c.base);
+		int leftBpm = c.base;
+		if (!c.leader.empty()) {
+			s.play(c.leader, c.base, 99.0, "L");
+			if (c.leader == handLeft) {
+				leftBpm = c.base + bpmStep;
+			}
+		}
+		if (c.streak) {
+			s.play(handLeft, leftBpm, c.overall, "F1").tensionFlagged = true;
+			s.play(handLeft, leftBpm, c.overall, "F2").tensionFlagged = true;
+		} else {
+			s.play(handLeft, leftBpm, c.overall, "F2");
+		}
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "F2"),
+					 false,
+					 true,
+					 VerdictKind::Demoted,
+					 std::string("verdict tempos ") + c.name,
+					 PassCheck::CleanPass,
+					 c.cause,
+					 c.verdictBpm,
+					 0,
+					 c.verdictOtherHand,
+					 c.verdictOtherBpm);
+	}
+}
+
+// A move up names the other hand only when the same play released it. Every
+// other kind keeps its own fields.
+void
+testVerdictFieldsByKind()
+{
+	// Both hands at 100: the left hand advances alone, waits for the right hand,
+	// and the right hand's advance releases it in the same step.
+	{
+		Script s;
+		s.climbTo(100);
+		s.play(handLeft, 100, 99.0, "R1");
+		s.play(handLeft, 105, 99.0, "R2");
+		s.play(handRight, 100, 99.0, "R3");
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "R1"),
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "release R1",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 105);
+		checkVerdict(playByKey(r, "R2"),
+					 true,
+					 false,
+					 VerdictKind::CappedByOtherHand,
+					 "release R2",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 105,
+					 0,
+					 "right",
+					 100);
+		checkVerdict(playByKey(r, "R3"),
+					 true,
+					 false,
+					 VerdictKind::Advanced,
+					 "release R3",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 105,
+					 0,
+					 "left",
+					 110);
+	}
+
+	// Kinds that neither move a hand nor cap it.
+	{
+		Script s;
+		s.climbTo(100);
+		s.play(handLeft, 95, 97.5, "K1");
+		s.play(handLeft, 100, 97.5, "K2").completion = 0.5;
+		s.play(handLeft, 100, 96.0, "K3");
+		s.play(handLeft, 100, 97.5, "K4").tensionFlagged = true;
+		s.play(handLeft, 100, 97.5, "K5");
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "K1"),
+					 true,
+					 false,
+					 VerdictKind::OffWorkingBpm,
+					 "kinds K1",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 100);
+		checkVerdict(playByKey(r, "K2"),
+					 false,
+					 false,
+					 VerdictKind::IncompleteIgnored,
+					 "kinds K2");
+		checkVerdict(playByKey(r, "K3"),
+					 false,
+					 false,
+					 VerdictKind::NotPassed,
+					 "kinds K3",
+					 PassCheck::BelowWifeFloor);
+		checkVerdict(playByKey(r, "K4"),
+					 false,
+					 false,
+					 VerdictKind::SoftFailWarning,
+					 "kinds K4",
+					 PassCheck::TensionFlagged);
+		checkVerdict(playByKey(r, "K5"),
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "kinds K5",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 100,
+					 1);
+	}
+
+	// A clean pass at the top of the ladder.
+	{
+		Script s;
+		s.climbTo(maxBpm);
+		s.play(handLeft, maxBpm, 97.5, "M1");
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "M1"),
+					 true,
+					 false,
+					 VerdictKind::CleanPassAtMaxBpm,
+					 "kinds M1");
+	}
+}
+
+// The verdicts are a function of the attempts alone: the same history gives
+// the same verdicts, field by field, on every evaluation.
+void
+testVerdictsRepeatExactly()
+{
+	const std::vector<ScoreAttempt> plays = releaseScript(pillarDouble, "H");
+	const EvaluationResult first = evaluateAll(plays);
+	const EvaluationResult second = evaluateAll(plays);
+	const std::vector<ScoreAttempt>& a = attemptsOf(first, pillarDouble);
+	const std::vector<ScoreAttempt>& b = attemptsOf(second, pillarDouble);
+	checkEqual(a.size(), b.size(), "repeat: attempt count");
+	for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+		const std::string what = sformat("repeat: attempt %zu", i);
+		checkEnum(a[i].verdict.kind, b[i].verdict.kind, what + " kind");
+		checkEnum(
+		  a[i].verdict.passCheck, b[i].verdict.passCheck, what + " passCheck");
+		checkEnum(a[i].verdict.cause, b[i].verdict.cause, what + " cause");
+		checkEqual(
+		  a[i].verdict.workingBpm, b[i].verdict.workingBpm, what + " bpm");
+		checkEqual(
+		  a[i].verdict.passDays, b[i].verdict.passDays, what + " passDays");
+		checkEqual(
+		  a[i].verdict.otherHand, b[i].verdict.otherHand, what + " otherHand");
+		checkEqual(a[i].verdict.otherHandBpm,
+				   b[i].verdict.otherHandBpm,
+				   what + " otherHandBpm");
+	}
+
+	std::vector<ScoreAttempt> down;
+	{
+		Script s;
+		s.climbTo(100);
+		s.play(handLeft, 100, 89.0, "D1");
+		down = s.plays;
+	}
+	const EvaluationResult d1 = evaluateAll(down);
+	const EvaluationResult d2 = evaluateAll(down);
+	const ScoreAttempt& x = playByKey(d1, "D1");
+	const ScoreAttempt& y = playByKey(d2, "D1");
+	checkEqual(x.verdict.workingBpm, y.verdict.workingBpm, "repeat: down bpm");
+	checkEqual(x.verdict.otherHand, y.verdict.otherHand, "repeat: down hand");
+	checkEqual(
+	  x.verdict.otherHandBpm, y.verdict.otherHandBpm, "repeat: down hand bpm");
 }
 
 } // namespace
@@ -3488,6 +3832,9 @@ main()
 	testMoveDownPullsTheOtherHand();
 	testMoveDownThenClimb();
 	testMoveDownIgnoresOtherTemposAndShortPlays();
+	testMoveDownVerdictTempos();
+	testVerdictFieldsByKind();
+	testVerdictsRepeatExactly();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
