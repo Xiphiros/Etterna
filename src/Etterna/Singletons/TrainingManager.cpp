@@ -1043,6 +1043,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			SetString(L, "pillarId", step.pillarId);
 			SetString(L, "hand", step.hand);
 			SetInteger(L, "bpm", step.bpm);
+			SetInteger(L, "workingBpm", step.workingBpm);
 			SetBool(L, "chartFound", step.chartFound);
 			SetString(L, "chartKey", step.chartKey);
 			SetString(L, "title", step.title);
