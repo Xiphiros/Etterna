@@ -205,10 +205,13 @@ TrainingManager::~TrainingManager()
 void
 TrainingManager::UpdateProgressBinding()
 {
-	// All local profiles and their scores, rescored where needed, are loaded
-	// before the profile slot names a profile (ProfileManager::LoadProfile and
-	// RefreshLocalProfilesFromDisk run to completion on the main thread), so a
-	// profile id seen here has final scores.
+	// ProfileManager::LoadProfile names the profile slot before it loads the
+	// scores, but both happen inside one call on the main thread, so between
+	// frames a profile id seen here has final scores, rescored where needed.
+	// Scripts can change the validity of saved scores while the game runs
+	// (Profile:UnInvalidateAllScores and HighScore:ToggleEtternaValidation);
+	// the progress then stays as measured until the profile changes or the game
+	// restarts.
 	const auto profileId = CurrentProfileId();
 	if (profileId == m_sProgressProfileId) {
 		return;
