@@ -24,6 +24,7 @@
 #include "Etterna/Singletons/DownloadManager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 /** @brief The filename for where one can edit their personal profile
@@ -100,6 +101,7 @@ Profile::InitGeneralData()
 	m_iTotalHands = 0;
 	m_iTotalLifts = 0;
 	m_fPlayerRating = 0.f;
+	m_iDayStartHour = Training::defaultDayStartHour;
 
 	m_iNumSongsPlayedByStyle.clear();
 	FOREACH_ENUM(Difficulty, i)
@@ -859,6 +861,26 @@ class LunaProfile : public Luna<Profile>
 		p->m_sDisplayName = SArg(1);
 		COMMON_RETURN_SELF;
 	}
+	static int GetDayStartHour(T* p, lua_State* L)
+	{
+		lua_pushinteger(L, p->m_iDayStartHour);
+		return 1;
+	}
+	// A value that is not a number changes nothing. The profile is not saved
+	// here; the caller saves it.
+	static int SetDayStartHour(T* p, lua_State* L)
+	{
+		if (lua_type(L, 1) != LUA_TNUMBER) {
+			return 0;
+		}
+		const auto hour = static_cast<double>(lua_tonumber(L, 1));
+		if (std::isnan(hour)) {
+			return 0;
+		}
+		p->m_iDayStartHour = Training::clampDayStartHour(
+		  static_cast<int>(std::clamp(hour, 0.0, 23.0)));
+		return 0;
+	}
 	static int GetLastUsedHighScoreName(T* p, lua_State* L)
 	{
 		lua_pushstring(L, p->m_sLastUsedHighScoreName.c_str());
@@ -1330,6 +1352,8 @@ class LunaProfile : public Luna<Profile>
 		ADD_METHOD(GetPriority);
 		ADD_METHOD(GetDisplayName);
 		ADD_METHOD(SetDisplayName);
+		ADD_METHOD(GetDayStartHour);
+		ADD_METHOD(SetDayStartHour);
 		ADD_METHOD(GetLastUsedHighScoreName);
 		ADD_METHOD(SetLastUsedHighScoreName);
 		ADD_METHOD(GetTotalNumSongsPlayed);
