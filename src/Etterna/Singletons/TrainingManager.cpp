@@ -3,6 +3,7 @@
 
 #include "Core/Services/Locator.hpp"
 #include "Etterna/Models/HighScore/HighScore.h"
+#include "Etterna/Models/Misc/DateTime.h"
 #include "Etterna/Models/Misc/Profile.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/Songs/SongCacheIndex.h"
@@ -59,6 +60,25 @@ auto
 IsGameplayRunning() -> bool
 {
 	return DLMAN != nullptr && DLMAN->InGameplay();
+}
+
+/** The evaluation of no attempts: nine pillars at the starting tempo. */
+auto
+StartingResult() -> const Training::EvaluationResult&
+{
+	static const auto result = Training::evaluateAll({});
+	return result;
+}
+
+/** The local day as "YYYY-MM-DD", from the clock and the formatter that write
+ * the date-time of a finished score (DateTime::GetNowDateTime in
+ * FillInHighScore, DateTime::GetString in the saved text), so a score played
+ * today starts with this text. */
+auto
+CurrentLocalDate() -> std::string
+{
+	const auto text = DateTime::GetNowDateTime().GetString();
+	return text.substr(0, text.find(' '));
 }
 
 /** Whether the top screen is a gameplay screen, by name as GameState does. */
@@ -238,9 +258,47 @@ TrainingManager::BroadcastProgressIfChanged()
 }
 
 void
-TrainingManager::Update(float /* fDeltaTime */)
+TrainingManager::CheckDayChange(float deltaSeconds)
+{
+	m_fSecondsSinceDayCheck += deltaSeconds;
+	if (!(m_fSecondsSinceDayCheck >= 1.F)) {
+		return;
+	}
+	m_fSecondsSinceDayCheck = 0.F;
+	// Nothing is stale before the first read builds the steps. Dropping the
+	// cache after a change keeps the message to one per day change.
+	if (!m_bDailyStepsBuilt || CurrentLocalDate() == m_sDailyStepsDate) {
+		return;
+	}
+	m_bDailyStepsBuilt = false;
+	if (MESSAGEMAN != nullptr) {
+		MESSAGEMAN->Broadcast("TrainingProgressChanged");
+	}
+}
+
+auto
+TrainingManager::GetDailySteps() -> const std::vector<Training::RoutineStep>&
+{
+	const auto revision = m_Progress.GetRevision();
+	const auto date = CurrentLocalDate();
+	if (m_bDailyStepsBuilt && revision == m_uDailyStepsRevision &&
+		date == m_sDailyStepsDate) {
+		return m_DailySteps;
+	}
+	const auto& result =
+	  m_Progress.HasResult() ? m_Progress.GetResult() : StartingResult();
+	m_DailySteps = Training::buildDailySteps(result, GetCatalog(), date);
+	m_uDailyStepsRevision = revision;
+	m_sDailyStepsDate = date;
+	m_bDailyStepsBuilt = true;
+	return m_DailySteps;
+}
+
+void
+TrainingManager::Update(float fDeltaTime)
 {
 	UpdateProgressBinding();
+	CheckDayChange(fDeltaTime);
 	if (m_Progress.IsRebuilding() && !IsGameplayRunning()) {
 		m_Progress.StepRebuild(kProgressStepBudgetSeconds);
 		++m_uProgressSteps;
@@ -604,14 +662,6 @@ RankIdAt(int index) -> std::string_view
 			 : Training::unknownId;
 }
 
-/** The evaluation of no attempts: nine pillars at the starting tempo. */
-auto
-StartingResult() -> const Training::EvaluationResult&
-{
-	static const auto result = Training::evaluateAll({});
-	return result;
-}
-
 void
 PushHand(lua_State* L, const Training::HandProgress& hand)
 {
@@ -878,15 +928,70 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
-	// The next two answer "nothing yet" (nil and false) until their feature
-	// exists. They are registered so a caller never fails on a missing method.
-	static int GetDailyRoutine(T* /* p */, lua_State* L)
+	static int GetRoutines(T* p, lua_State* L)
 	{
-		lua_pushnil(L);
+		const auto summaries = Training::summarizeRoutines(p->GetDailySteps());
+		lua_createtable(L, static_cast<int>(summaries.size()), 0);
+		int index = 1;
+		for (const auto& summary : summaries) {
+			lua_createtable(L, 0, 6);
+			SetString(L, "id", summary.id);
+			SetInteger(L, "stepCount", summary.stepCount);
+			SetInteger(L, "doneCount", summary.doneCount);
+			SetNumber(L, "totalSeconds", summary.totalSeconds);
+			SetNumber(L, "remainingSeconds", summary.remainingSeconds);
+			if (summary.firstOpenIndex.has_value()) {
+				SetInteger(L, "firstOpenIndex", *summary.firstOpenIndex + 1);
+			}
+			lua_rawseti(L, -2, index);
+			++index;
+		}
 		return 1;
 	}
 
-	static int StartDailyRoutine(T* /* p */, lua_State* L)
+	static int GetRoutineSteps(T* p, lua_State* L)
+	{
+		std::string routineId;
+		std::vector<Training::RoutineStep> steps;
+		if (Lua_StringArg(L, 1, routineId)) {
+			steps = Training::stepsOfRoutine(routineId, p->GetDailySteps());
+		}
+		lua_createtable(L, static_cast<int>(steps.size()), 0);
+		int index = 1;
+		for (const auto& step : steps) {
+			lua_createtable(L, 0, 17);
+			SetInteger(L, "fullIndex", step.fullIndex + 1);
+			SetString(L, "group", step.group);
+			SetString(L, "pillarId", step.pillarId);
+			SetString(L, "hand", step.hand);
+			SetInteger(L, "bpm", step.bpm);
+			SetBool(L, "chartFound", step.chartFound);
+			SetString(L, "chartKey", step.chartKey);
+			SetString(L, "title", step.title);
+			SetNumber(L, "durationSec", step.durationSec);
+			SetNumber(L, "passGoalPercent", step.passGoalPercent);
+			SetBool(L, "playedToday", step.playedToday);
+			SetBool(L, "passedToday", step.passedToday);
+			if (step.bestWifeLeftToday.has_value()) {
+				SetNumber(L, "bestWifeLeftToday", *step.bestWifeLeftToday);
+			}
+			if (step.bestWifeRightToday.has_value()) {
+				SetNumber(L, "bestWifeRightToday", *step.bestWifeRightToday);
+			}
+			SetString(L, "state", Training::stepStateId(step.state));
+			SetBool(L,
+					"installed",
+					step.chartFound && p->IsChartInstalled(step.chartKey));
+			lua_rawseti(L, -2, index);
+			++index;
+		}
+		return 1;
+	}
+
+	// Answers false for every argument: a routine is not started as a sequence
+	// of charts. It is registered so that a caller never fails on a missing
+	// method.
+	static int StartRoutine(T* /* p */, lua_State* L)
 	{
 		lua_pushboolean(L, false);
 		return 1;
@@ -904,8 +1009,9 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		ADD_METHOD(GetPillars);
 		ADD_METHOD(GetRatingSummary);
 		ADD_METHOD(GetAttempts);
-		ADD_METHOD(GetDailyRoutine);
-		ADD_METHOD(StartDailyRoutine);
+		ADD_METHOD(GetRoutines);
+		ADD_METHOD(GetRoutineSteps);
+		ADD_METHOD(StartRoutine);
 	}
 };
 
