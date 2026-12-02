@@ -233,6 +233,7 @@ Profile::swap(Profile& other)
 	SWAP_GENERAL(m_iTotalMines);
 	SWAP_GENERAL(m_iTotalHands);
 	SWAP_GENERAL(m_iTotalLifts);
+	SWAP_GENERAL(m_iDayStartHour);
 	SWAP_GENERAL(m_bNewProfile);
 	SWAP_STR_MEMBER(m_sLastPlayedMachineGuid);
 	SWAP_GENERAL(m_LastPlayedDate);
@@ -294,6 +295,7 @@ Profile::HandleStatsPrefixChange(std::string dir)
 	const auto total_sessions = m_iTotalSessions;
 	const auto total_session_seconds = m_iTotalSessionSeconds;
 	const auto total_gameplay_seconds = m_iTotalGameplaySeconds;
+	const auto day_start_hour = m_iDayStartHour;
 	const auto user_table = m_UserTable;
 	auto need_to_create_file = false;
 	const auto statsDir = dir + PROFILEMAN->GetStatsPrefix();
@@ -315,6 +317,7 @@ Profile::HandleStatsPrefixChange(std::string dir)
 	m_iTotalSessions = total_sessions;
 	m_iTotalSessionSeconds = total_session_seconds;
 	m_iTotalGameplaySeconds = total_gameplay_seconds;
+	m_iDayStartHour = day_start_hour;
 	m_UserTable = user_table;
 	if (need_to_create_file) {
 		SaveAllToDir(dir);
