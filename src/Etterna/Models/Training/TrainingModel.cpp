@@ -372,16 +372,28 @@ resetHandOnDemote(HandState& h,
 	h.progress.epochs.push_back(std::move(event));
 }
 
-// Demotes cur one step and pulls other down to within one step of it, so the
-// hands never drift more than one step apart.
+// How many tempo steps a hard failure moves a hand down. The overall score
+// alone decides, whichever check named the failure. It is compared with the
+// constant directly, with no derived sum, so the edge is exact.
+auto
+hardDemoteSteps(const ScoreAttempt& a) -> int
+{
+	return a.overallWife < demoteVeryRoughWifeMax ? demoteStepsVeryRough
+												  : demoteStepsHard;
+}
+
+// Demotes cur by the given number of steps, never below minBpm, and pulls
+// other down to within one step of it, so the hands never drift more than one
+// step apart.
 void
 applyDemote(HandState& cur,
 			HandState& other,
 			const ScoreAttempt& a,
-			EpochCause cause)
+			EpochCause cause,
+			int steps)
 {
 	const int fromBpm = cur.progress.workingBpm;
-	const int toBpm = std::max(minBpm, fromBpm - bpmStep);
+	const int toBpm = std::max(minBpm, fromBpm - steps * bpmStep);
 	resetHandOnDemote(
 	  cur, fromBpm, toBpm, a.dateTime, a.scoreKey, cause, std::string(), 0);
 
@@ -561,7 +573,7 @@ applyAttempt(ScoreAttempt& a,
 		a.triggersDemote = true;
 		a.verdict.kind = VerdictKind::Demoted;
 		a.verdict.cause = *cause;
-		applyDemote(cur, other, a, *cause);
+		applyDemote(cur, other, a, *cause, hardDemoteSteps(a));
 		return;
 	}
 
@@ -572,7 +584,8 @@ applyAttempt(ScoreAttempt& a,
 			a.triggersDemote = true;
 			a.verdict.kind = VerdictKind::Demoted;
 			a.verdict.cause = EpochCause::SoftFailStreak;
-			applyDemote(cur, other, a, EpochCause::SoftFailStreak);
+			applyDemote(
+			  cur, other, a, EpochCause::SoftFailStreak, demoteStepsSoftStreak);
 			return;
 		}
 		a.verdict.kind = VerdictKind::SoftFailWarning;
