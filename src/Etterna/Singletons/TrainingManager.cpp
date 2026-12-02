@@ -261,13 +261,24 @@ void
 TrainingManager::CheckDayChange(float deltaSeconds)
 {
 	m_fSecondsSinceDayCheck += deltaSeconds;
-	if (!(m_fSecondsSinceDayCheck >= 1.F)) {
+	// Written so that a NaN time also runs the check and resets the sum.
+	if (m_fSecondsSinceDayCheck < 1.F) {
+		return;
+	}
+	// The message runs its listeners at once, so the check waits for gameplay
+	// to end: the sum keeps its value and the check runs on the first frame
+	// after it.
+	if (IsGameplayRunning()) {
 		return;
 	}
 	m_fSecondsSinceDayCheck = 0.F;
-	// Nothing is stale before the first read builds the steps. Dropping the
-	// cache after a change keeps the message to one per day change.
-	if (!m_bDailyStepsBuilt || CurrentLocalDate() == m_sDailyStepsDate) {
+	// The day is compared with the one seen at the last check, not with the
+	// cache, because a read may already have rebuilt the steps for the new day.
+	// Nothing is announced before the first read builds the steps.
+	const auto date = CurrentLocalDate();
+	const auto changed = !m_sDayCheckDate.empty() && date != m_sDayCheckDate;
+	m_sDayCheckDate = date;
+	if (!changed || !m_bDailyStepsBuilt) {
 		return;
 	}
 	m_bDailyStepsBuilt = false;
