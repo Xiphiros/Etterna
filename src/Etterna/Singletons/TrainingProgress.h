@@ -58,6 +58,25 @@ playFactsFromScore(const HighScore& score, float groupRate) -> PlayFacts;
 auto
 replayFromScore(HighScore& score) -> std::optional<Replay>;
 
+/** The input data of a score as the evaluator's replay, read only from the
+ * input data file on disk through a private engine replay, as a restart reads
+ * it. The score's own replay handle and the replay manager's reference counts
+ * are not touched. Returns std::nullopt when there is no input data file or the
+ * file has only an older format. Main thread only: the file reader writes and
+ * removes a temporary file named after the score key. */
+auto
+replayFromSavedFile(const HighScore& score) -> std::optional<Replay>;
+
+/** True when the saved modifier text of a play holds a modifier that changes
+ * which notes the player hits: any turn (mirror included, which swaps the
+ * hands), any insert or remove transform, and invert. Such a play is not a play
+ * of the chart as written. The text is read as the engine reads the modifiers
+ * of a saved score; speed, appearance and similar modifiers do not count.
+ * Hold, roll and mine removal are not counted: the benchmark charts hold only
+ * taps, so they change nothing there. */
+auto
+modifiersChangeNotes(const std::string& modifiers) -> bool;
+
 } // namespace Training
 
 /** @brief The player's benchmark progress, measured from the profile's saved
@@ -99,23 +118,20 @@ class TrainingProgress
 	auto StepRebuild(double budgetSeconds) -> bool;
 
 	/** Measures one newly finalized score of the bound profile on a benchmark
-	 * chart, now and from the score itself. While a rebuild runs the
-	 * measurement is kept for the rebuild's publication, and a queued entry for
-	 * the same score is dropped; otherwise the result is refreshed at once. A
-	 * score key already measured counts once. A score whose wife score is not
-	 * above ScoreManager::minpercent, NaN included, is not measured, because
-	 * the save leaves it out. Returns true when the score was accepted, false
-	 * when no profile is bound (logged), or the score has no key or a
-	 * non-finite rate, or is not on a catalog chart.
+	 * chart, now. While a rebuild runs the measurement is kept for the
+	 * rebuild's publication, and a queued entry for the same score is dropped;
+	 * otherwise the result is refreshed at once. A score key already measured
+	 * counts once. A score whose wife score is not above
+	 * ScoreManager::minpercent, NaN included, is not measured, because the save
+	 * leaves it out. Returns true when the score was accepted, false when no
+	 * profile is bound (logged), or the score has no key or a non-finite rate,
+	 * or is not on a catalog chart.
 	 *
-	 * The score's replay pointer must be valid for the call. A HighScore copied
-	 * after its replay handle was taken shares the pointer without a count of
-	 * its own; the score the score manager stores is such a copy of the
-	 * finished play (ScoreManager::AddScore), so its pointer is valid only
-	 * while the count the finished play took is held. Replay data already in
-	 * memory is measured as it is, so a caller that wants the measurement of
-	 * the saved file calls this after the replay file is written and before
-	 * anything rewrites the events in memory. */
+	 * The input data is read from the file on disk (replayFromSavedFile), never
+	 * from the score's replay handle, so the caller calls this after the file
+	 * is written and the measurement equals the one a restart makes. The
+	 * score's replay pointer is not used, so a copy that shares the finished
+	 * play's handle is valid here. */
 	auto AddFinalizedScore(HighScore& score) -> bool;
 
 	/** Forgets everything, including the bound profile, for when the profile is
@@ -151,9 +167,20 @@ class TrainingProgress
 		std::string scoreKey;
 	};
 
+	/** Where the input data of a measured score comes from. */
+	enum class ReplaySource
+	{
+		/** The score's replay handle, which may already hold the data. */
+		ScoreHandle,
+		/** The input data file only. */
+		SavedFile,
+	};
+
 	void ClearMeasurements();
 	void MeasureQueued(const QueuedScore& queued);
-	auto MeasureScore(HighScore& score, float groupRate) const
+	auto MeasureScore(HighScore& score,
+					  float groupRate,
+					  ReplaySource source) const
 	  -> std::vector<Training::ScoreAttempt>;
 	void Store(const std::string& scoreKey,
 			   std::vector<Training::ScoreAttempt> attempts);
