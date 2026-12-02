@@ -108,9 +108,9 @@ class TrainingManager
 	 * loaded. */
 	void UpdateProgressBinding();
 	void BroadcastProgressIfChanged();
-	/** Once per second, drops the cached steps and broadcasts
-	 * TrainingProgressChanged when the local day differs from the cached
-	 * one. */
+	/** Once per second outside gameplay, drops the cached steps and broadcasts
+	 * TrainingProgressChanged when the local day differs from the day seen at
+	 * the previous check. */
 	void CheckDayChange(float deltaSeconds);
 
 	auto FindChart(const std::string& chartKey) -> const Benchmark::Chart*;
@@ -136,8 +136,10 @@ class TrainingManager
 	std::uint32_t m_uDailyStepsRevision = 0;
 	/** The local day of the cached steps, "YYYY-MM-DD". */
 	std::string m_sDailyStepsDate;
-	/** Time since the last comparison of the local day with the cached one. */
+	/** Time since the last check of the local day. */
 	float m_fSecondsSinceDayCheck = 0.F;
+	/** The local day seen at the last check; empty before the first one. */
+	std::string m_sDayCheckDate;
 };
 
 extern TrainingManager* TRAININGMAN;
