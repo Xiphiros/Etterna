@@ -1057,6 +1057,8 @@ LiveSession::FireColumnDue(int32_t col,
 				cs.roll_deadline_sec < hn.tail_sec) {
 				cs.hold_state = HoldState::Dropped;
 				++hold_drops_;
+				// EtternaSC reports a released hold only through its tail, so
+				// a dropped roll's combo break comes with its Miss tail.
 				if (metadata_.family != Family::EtternaSC) {
 					BreakCombo();
 					out.push_back(MakeEvent(
