@@ -20,6 +20,9 @@ constexpr double kWifeHoldDropWeight = -4.5;
 constexpr double kWifeMissWeight = -5.5;
 constexpr double kWifeMaxPoints = 2.0;
 constexpr double kWifeHoldGraceSec = 0.250;
+// Real-time span a roll survives without a press; the engine's ROLL_DROP_SEC.
+// It is not scaled by the judge.
+constexpr double kRollDropSec = 0.500;
 constexpr double kWifeMineWindowMs = 75.0;
 constexpr double kScCbrushMs = 90.0;
 
@@ -356,6 +359,11 @@ LiveSession::LiveSession(const std::vector<ChartNote>& notes,
   , last_advance_sec_(-kInf)
 {
 	BuildTimingConfig();
+	// Roll deadlines built from this window are compared against the tail time
+	// and the clock, so the product is rounded to a double here instead of
+	// being fused into a later add.
+	volatile double roll_window = kRollDropSec * rate_;
+	roll_window_sec_ = roll_window;
 
 	int32_t max_col = -1;
 	for (const auto& n : notes) {
@@ -385,6 +393,8 @@ LiveSession::LiveSession(const std::vector<ChartNote>& notes,
 				n.tail_sec > n.head_sec) {
 				cn.tail_sec = n.tail_sec;
 				cn.is_hold = true;
+				// Wife3 judges a roll as a plain hold.
+				cn.is_roll = n.is_roll && metadata_.family != Family::Wife3;
 			} else {
 				cn.tail_sec = n.head_sec;
 				cn.is_hold = false;
@@ -405,6 +415,7 @@ LiveSession::LiveSession(const std::vector<ChartNote>& notes,
 				  });
 		cs.key_down_since_sec = kInf;
 		cs.wife_drop_deadline_sec = kInf;
+		cs.roll_deadline_sec = kInf;
 	}
 }
 
@@ -749,7 +760,45 @@ LiveSession::KillActiveHold(int32_t col, std::vector<JudgementEvent>& out)
 		cs.wife_drop_deadline_sec = kInf;
 		return;
 	}
+	if (cs.notes[cs.hold_note_idx].is_roll) {
+		ResolveRollTail(col, out);
+		return;
+	}
 	ResolveHoldRelease(col, cfg_.late_release_ms, true, false, out);
+}
+
+// A roll tail is judged once, at the tail time, from the roll's state alone:
+// a roll still alive scores the tier of its head, a dropped roll or one whose
+// head was missed scores a Miss. The key state at the tail is irrelevant, so
+// no release offset is recorded and nothing counts as an overhold.
+void
+LiveSession::ResolveRollTail(int32_t col, std::vector<JudgementEvent>& out)
+{
+	auto& cs = columns_[static_cast<size_t>(col)];
+	auto& note = cs.notes[cs.hold_note_idx];
+	const int tier = (cs.hold_state == HoldState::Holding) ? note.head_tier : 5;
+
+	++counts_[static_cast<size_t>(tier)];
+	++release_counts_[static_cast<size_t>(tier)];
+	points_scored_ += TapPoints(tier, 0.0);
+	max_points_ += cfg_.max_weight;
+	if (metadata_.family == Family::EtternaSC) {
+		if (KeepsComboTier(tier)) {
+			IncrementCombo();
+		} else {
+			BreakCombo();
+		}
+	} else if (tier < 5) {
+		IncrementCombo();
+	} else {
+		// The drop or the missed head already counted the break.
+		combo_ = 0;
+	}
+	note.tail_judged = true;
+	cs.hold_state = HoldState::None;
+	cs.roll_deadline_sec = kInf;
+	out.push_back(
+	  MakeEvent(col, tier, 0.0, true, tier == 5, false, false, false));
 }
 
 void
@@ -939,10 +988,16 @@ LiveSession::NextColumnDue(int32_t col, double limit_sec) -> ColumnDue
 	}
 	if (cs.hold_state != HoldState::None) {
 		const auto& hn = cs.notes[cs.hold_note_idx];
-		const double hold_due =
-		  (metadata_.family == Family::Wife3)
-			? std::min(cs.wife_drop_deadline_sec, hn.tail_sec)
-			: (hn.tail_sec + late_rel_sec);
+		double hold_due = hn.tail_sec + late_rel_sec;
+		if (metadata_.family == Family::Wife3) {
+			hold_due = std::min(cs.wife_drop_deadline_sec, hn.tail_sec);
+		} else if (hn.is_roll) {
+			// A roll is judged at its tail, or earlier when it runs out of
+			// life; only a live roll has a deadline.
+			hold_due = (cs.hold_state == HoldState::Holding)
+						 ? std::min(cs.roll_deadline_sec, hn.tail_sec)
+						 : hn.tail_sec;
+		}
 		if (std::isfinite(hold_due)) {
 			const double hold_thresh = std::nextafter(hold_due + kEpsSec, kInf);
 			if ((is_finish || hold_thresh <= limit_sec) &&
@@ -996,6 +1051,28 @@ LiveSession::FireColumnDue(int32_t col,
 				hn.tail_judged = true;
 				cs.hold_state = HoldState::None;
 				cs.wife_drop_deadline_sec = kInf;
+			}
+		} else if (hn.is_roll) {
+			if (cs.hold_state == HoldState::Holding &&
+				cs.roll_deadline_sec < hn.tail_sec) {
+				cs.hold_state = HoldState::Dropped;
+				++hold_drops_;
+				if (metadata_.family != Family::EtternaSC) {
+					BreakCombo();
+					out.push_back(MakeEvent(
+					  col,
+					  5,
+					  (cs.roll_deadline_sec - hn.tail_sec) * 1000.0 / rate_,
+					  true,
+					  false,
+					  false,
+					  true,
+					  false,
+					  true,
+					  false));
+				}
+			} else {
+				ResolveRollTail(col, out);
 			}
 		} else {
 			const bool active_key =
@@ -1244,11 +1321,25 @@ LiveSession::OnInput(int32_t col,
 											: HoldState::Holding;
 				cs.hold_note_idx = static_cast<size_t>(idx);
 			}
+			if (n.is_roll) {
+				// The roll's life drains from the head time, so an early hit
+				// does not start the clock before the head.
+				cs.roll_deadline_sec =
+				  std::max(n.head_sec, time_sec) + roll_window_sec_;
+			}
 		} else if (metadata_.family == Family::Wife3) {
 			if (cs.hold_state == HoldState::Holding &&
 				std::isfinite(cs.wife_drop_deadline_sec) &&
 				time_sec <= cs.wife_drop_deadline_sec + kEpsSec) {
 				cs.wife_drop_deadline_sec = kInf;
+			}
+		} else if (cs.hold_state != HoldState::None &&
+				   cs.notes[cs.hold_note_idx].is_roll) {
+			// Any press restores a live roll; a dropped roll stays dropped.
+			if (cs.hold_state == HoldState::Holding) {
+				cs.roll_deadline_sec =
+				  std::max(cs.notes[cs.hold_note_idx].head_sec, time_sec) +
+				  roll_window_sec_;
 			}
 		} else if (metadata_.family != Family::Quaver) {
 			if (cs.hold_state == HoldState::Dropped) {
@@ -1274,6 +1365,10 @@ LiveSession::OnInput(int32_t col,
 		} else {
 			cs.wife_drop_deadline_sec = time_sec + kWifeHoldGraceSec * rate_;
 		}
+		return;
+	}
+	// Releasing a roll changes nothing; only its life and tail time matter.
+	if (cs.notes[cs.hold_note_idx].is_roll) {
 		return;
 	}
 	if (cs.hold_state == HoldState::Holding ||
