@@ -594,6 +594,12 @@ FillInHighScore(const PlayerStageStats& pss,
 	// Input data
 	hs.SetInputDataVector(pss.GetInputDataVector());
 	hs.SetMissDataVector(pss.GetMissDataVector());
+	// A ruleset judges input data against note times shifted by the global
+	// offset the play used. A replay loaded from its file takes the offset
+	// from the header; this one keeps its input data in memory and is never
+	// re-read (Replay::LoadInputData skips a loaded replay), so it takes the
+	// offset from the preference the play ran with.
+	hs.GetReplay()->SetGlobalOffset(PREFSMAN->m_fGlobalOffsetSeconds.Get());
 
 	// prepare to rescore the play to clean up incomplete scores
 	auto steps = GAMESTATE->m_pCurSteps;
