@@ -87,6 +87,7 @@ list(APPEND SONG_SRC
 	"Songs/SongPosition.cpp"
 	"Songs/SongUtil.cpp")
 list(APPEND SONG_HPP
+	"Songs/OsuCacheRefresh.h"
 	"Songs/Song.h"
 	"Songs/SongCacheIndex.h"
 	"Songs/SongOptions.h"
