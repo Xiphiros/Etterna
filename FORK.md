@@ -9,6 +9,12 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.4.1] - 2026-12-03 (based on Etterna 0.75.1)
+
+### Fixed
+
+- Accuracy under osu!, StepMania and Quaver rules for a play just finished, as on the results screen, now uses the player's global offset like gameplay and saved replays do, instead of judging every note shifted by it.
+
 ## [0.4.0] - 2026-12-02 (based on Etterna 0.75.1)
 
 ### Added
