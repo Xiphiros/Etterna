@@ -1,11 +1,13 @@
 #include "Etterna/Globals/global.h"
 #include "NotesLoaderOSU.h"
+#include "OsuChartRules.h"
 #include "Etterna/Models/NoteData/NoteData.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Singletons/PrefsManager.h"
 #include "RageUtil/File/RageFile.h"
 #include "RageUtil/File/RageFileManager.h"
+#include "RageUtil/Utils/RageUtil.h"
 #include "RageUtil/Utils/RageUtil_CharConversions.h"
 
 #include <algorithm>
@@ -717,6 +719,8 @@ OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 		ConvertString(version, "utf-8,english");
 		ConvertString(creator, "utf-8,english");
 
+		// Provisional slots in file-name order; OrderChartsByDifficulty
+		// replaces them once MSD exists.
 		const size_t typeCount = out.GetStepsByStepsType(stepsType).size();
 		const auto diff = static_cast<Difficulty>(
 		  std::min(typeCount, static_cast<size_t>(Difficulty_Edit)));
@@ -742,8 +746,45 @@ OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 			out.m_sBackgroundFile = ParseBackgroundEvent(parsed.events);
 		}
 
+		// Charts of one folder can name different audio files. The song's
+		// music is the first chart's, so any other file is kept on the chart.
+		// A named file that is not in the folder is ignored, so the chart
+		// still plays the song's music instead of nothing.
+		const auto chartMusic = OsuChartRules::chartMusicFile(
+		  GetField(parsed.general, "AudioFilename"), out.m_sMusicFile);
+		if (!chartMusic.empty() &&
+			IsAFile(Song::GetSongAssetPath(chartMusic, sPath))) {
+			chart->SetMusicFile(chartMusic);
+		}
+
 		out.AddSteps(chart);
 	}
 
 	return hasValidChart;
+}
+
+void
+OsuLoader::OrderChartsByDifficulty(Song& song)
+{
+	FOREACH_ENUM(StepsType, stepsType)
+	{
+		std::vector<Steps*> charts;
+		std::vector<float> ratings;
+		for (auto* chart : song.GetStepsByStepsType(stepsType)) {
+			if (make_lower(GetExtension(chart->GetFilename())) != "osu") {
+				continue;
+			}
+			charts.push_back(chart);
+			ratings.push_back(chart->GetMSD(1.0F, Skill_Overall));
+		}
+
+		const auto order = OsuChartRules::difficultyOrder(ratings);
+		for (size_t rank = 0; rank < order.size(); ++rank) {
+			auto* chart = charts[order[rank]];
+			const auto slot =
+			  std::min(rank, static_cast<size_t>(Difficulty_Edit));
+			chart->SetDifficulty(static_cast<Difficulty>(slot));
+			chart->SetMeter(static_cast<int>(rank) + 1);
+		}
+	}
 }
