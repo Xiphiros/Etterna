@@ -20,6 +20,7 @@
 #include "Etterna/Models/Misc/Foreach.h"
 #include "Etterna/Models/Misc/BackgroundUtil.h"
 #include "Etterna/Models/NoteLoaders/NotesLoader.h"
+#include "Etterna/Models/NoteLoaders/NotesLoaderOSU.h"
 #include "Etterna/Models/NoteWriters/NotesWriterDWI.h"
 #include "Etterna/Models/NoteWriters/NotesWriterETT.h"
 #include "Etterna/Models/NoteWriters/NotesWriterSM.h"
@@ -375,6 +376,10 @@ Song::LoadFromSongDir(std::string sDir, Calc* calc)
 	}
 
 	TidyUpData(false, true, calc);
+
+	// MSD exists only after TidyUpData, so the osu! loader orders its charts
+	// by difficulty here, before the slots are written to the cache.
+	OsuLoader::OrderChartsByDifficulty(*this);
 
 	// save a cache file so we don't have to parse it all over again next
 	// time
