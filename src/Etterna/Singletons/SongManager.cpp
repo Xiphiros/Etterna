@@ -18,6 +18,7 @@
 #include "Core/Services/Locator.hpp"
 #include "Etterna/Screen/Others/ScreenTextEntry.h"
 #include "Etterna/Models/Songs/Song.h"
+#include "Etterna/Models/Songs/OsuCacheRefresh.h"
 #include "Etterna/Models/Songs/SongCacheIndex.h"
 #include "SongManager.h"
 #include "Etterna/Models/Songs/SongUtil.h"
@@ -35,6 +36,7 @@
 #include "ScoreManager.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -535,6 +537,11 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	// Tell SONGINDEX to not write the cache index file every time a song adds
 	// an entry. -Kyz
 	SONGINDEX->delay_save_cache = true;
+	// Read before any row is loaded: it tells which cached osu! rows were
+	// written by an older loader.
+	const auto storedOsuLoaderVersion = SONGINDEX->GetOsuLoaderVersion();
+	std::atomic<int> refreshedOsuSongs{ 0 };
+	std::atomic<int> droppedOsuRows{ 0 };
 	if (PREFSMAN->m_bFastLoad) {
 		SONGINDEX->LoadCache(ld, cache);
 	}
@@ -552,16 +559,20 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 		vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>>,
 	  ThreadData*)>
 	  callback =
-		[](std::pair<
-			 vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>,
-			 vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>>
-			 workload,
-		   ThreadData* data) {
+		[storedOsuLoaderVersion, &refreshedOsuSongs, &droppedOsuRows](
+		  std::pair<
+			vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>,
+			vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>>
+			workload,
+		  ThreadData* data) {
 			auto pair =
 			  static_cast<std::pair<int, LoadingWindow*>*>(data->data);
 			auto onePercent = pair->first;
 			auto cacheIndex = 0;
 			auto lastUpdate = 0;
+			// Song::LoadFromSongDir without a calculator would share the
+			// song manager's, which one thread at a time may use.
+			std::unique_ptr<Calc> refreshCalc;
 			for (auto it = workload.first; it != workload.second; it++) {
 				auto pair = *it;
 				cacheIndex++;
@@ -571,22 +582,73 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 					data->setUpdated(true);
 				}
 				auto& pNewSong = pair->second;
-				const std::string& dir = pNewSong->GetSongDir();
+				// A copy: the song that owns the name can be replaced below.
+				const std::string dir = pNewSong->GetSongDir();
 				// A private chart is played and scored under its key without
 				// the wheel's checks, so its folder is always compared with
 				// the cache row, trusted cache or not.
 				const auto verifyHash = !PREFSMAN->m_bBlindlyTrustCache.Get() ||
 										SongManager::IsPrivateSongDir(dir);
-				if (!FILEMAN->IsADirectory(dir.substr(0, dir.length() - 1)) ||
+				std::vector<std::string> chartFiles;
+				if (storedOsuLoaderVersion < OsuCacheRefresh::loaderVersion) {
+					for (const auto* steps : pNewSong->GetAllSteps()) {
+						if (steps != nullptr) {
+							chartFiles.emplace_back(steps->GetFilename());
+						}
+					}
+				}
+				const auto needsOsuRefresh =
+				  OsuCacheRefresh::needsRefresh(storedOsuLoaderVersion,
+												OsuCacheRefresh::loaderVersion,
+												pNewSong->m_sSongFileName,
+												chartFiles);
+				const auto folderMissing =
+				  !FILEMAN->IsADirectory(dir.substr(0, dir.length() - 1));
+				if (folderMissing ||
 					(verifyHash &&
 					 pair->first.second != GetHashForDirectory(dir))) {
-					if (PREFSMAN->m_bShrinkSongCache) {
+					// The loader version is stored once for the whole cache, so
+					// an old-loader osu! row skipped now would keep its old
+					// data on every later start, whenever its folder comes
+					// back. Deleting the row makes that song load fresh then.
+					const auto dropsStaleOsuRow =
+					  folderMissing && needsOsuRefresh;
+					if (PREFSMAN->m_bShrinkSongCache || dropsStaleOsuRow) {
 						SONGINDEX->DeleteSongFromDBByDir(dir);
+					}
+					if (dropsStaleOsuRow) {
+						++droppedOsuRows;
 					}
 					delete pair->second;
 					continue;
 				}
-				pNewSong->FinalizeLoading();
+				// A row written by an older osu! loader holds data the current
+				// loader stores differently. The folder is read again and its
+				// row rewritten with the date the old row held; every other
+				// format keeps its row.
+				auto freshlyLoaded = false;
+				if (needsOsuRefresh) {
+					if (!refreshCalc) {
+						refreshCalc = std::make_unique<Calc>();
+					}
+					auto* freshSong = new Song;
+					// LoadFromSongDir writes the cache row, so the date has to
+					// be in place before the call.
+					freshSong->dateAdded = pNewSong->dateAdded;
+					if (freshSong->LoadFromSongDir(dir, refreshCalc.get())) {
+						delete pNewSong;
+						pNewSong = freshSong;
+						freshlyLoaded = true;
+						++refreshedOsuSongs;
+					} else {
+						// The cached song stays in the list: a failed read
+						// must not remove a song the player had.
+						delete freshSong;
+					}
+				}
+				if (!freshlyLoaded) {
+					pNewSong->FinalizeLoading();
+				}
 				{
 					std::lock_guard<std::mutex> lock(songLoadingSONGMANMutex);
 					if (SongManager::IsPrivateSongDir(dir)) {
@@ -624,6 +686,21 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	LoadStepManiaSongDir(SpecialFiles::SONGS_DIR, ld);
 	LoadStepManiaSongDir(ADDITIONAL_SONGS_DIR, ld);
 	LoadEnabledSongsFromPref();
+	// Every osu! song is now read by the current loader: refreshed above, or
+	// loaded from its folder. The marker is written inside the start-up
+	// transaction that holds the rewritten rows, so a start that ends early
+	// leaves the old marker and the old rows together.
+	if (storedOsuLoaderVersion < OsuCacheRefresh::loaderVersion) {
+		SONGINDEX->SetOsuLoaderVersion(OsuCacheRefresh::loaderVersion);
+		Locator::getLogger()->info(
+		  "Read {} cached osu! songs again for osu! loader version {} (cache "
+		  "held version {}); deleted {} osu! cache rows whose song folder is "
+		  "missing",
+		  refreshedOsuSongs.load(),
+		  OsuCacheRefresh::loaderVersion,
+		  storedOsuLoaderVersion,
+		  droppedOsuRows.load());
+	}
 	SONGINDEX->delay_save_cache = false;
 	BackfillMultiKeyRatings(ld);
 
