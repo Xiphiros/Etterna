@@ -182,6 +182,8 @@ class PrefsManager
 	Preference<int> m_fCenterImageAddHeight;
 	Preference<bool> EnablePitchRates;
 	Preference<bool> LiftsOnOsuHolds;
+	// Plays the sound file a chart attaches to a note when the note is hit.
+	Preference<bool> ChartHitSounds;
 	Preference<bool> m_bEasterEggs;
 	Preference<bool> m_bForceSnaps;
 	Preference<bool> m_AllowMultipleToasties;
