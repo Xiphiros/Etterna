@@ -30,6 +30,8 @@ class SongCacheIndex
 	void DeleteDB();
 	void CreateDBTables() const;
 	void EnsureMultiKeyTables() const;
+	void EnsureLoaderVersionTable() const;
+	void WriteOsuLoaderVersionUnlocked(int version) const;
 	void DeleteSongFromDBByDirUnlocked(const std::string& dir) const;
 	bool DBEmpty{ true };
 	SQLite::Transaction* curTransaction{ nullptr };
@@ -65,6 +67,12 @@ class SongCacheIndex
 	bool CacheSong(Song& song, const std::string& dir) const;
 	void StartTransaction();
 	void FinishTransaction();
+
+	/* The version of the osu! loader that wrote the osu! rows of the cache.
+	 * A database without a stored version reports 0. A database created by
+	 * this build has no rows to refresh and stores the current version. */
+	int GetOsuLoaderVersion() const;
+	void SetOsuLoaderVersion(int version) const;
 
 	bool LoadMultiKeyRating(const std::string& chartkey,
 							StepsMultiKeyCache& out) const;
