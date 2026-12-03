@@ -34,7 +34,7 @@ below. The changes are not offered to the upstream project.
 
 ### Changed
 
-- Favorite songs in the recommendations now show their play count, last play, best score, grade and clear lamp, and only for the selected key mode.
+- Favorite songs in the recommendations now show their play count, last play, best score, grade and clear lamp, and a favorite played only in another key mode is no longer listed.
 - Profile history queries accept a key mode written as a steps type name such as `StepsType_Dance_Single`.
 
 ### Fixed
