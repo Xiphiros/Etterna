@@ -9,6 +9,28 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.4.0] - 2026-12-02 (based on Etterna 0.75.1)
+
+### Added
+
+- Built-in benchmark practice charts: 735 short 4-key drills in nine families (trill, triples, double, paradiddle, bracket, handoff, anchor, jumptrill, two-hand trill), each at every tempo from 60 to 300 BPM in steps of 5, with a left-hand and a right-hand version where the family is played with one hand. Each chart is generated on first use with its own click audio, so nothing has to be installed.
+- Practice charts stay private: they are in no song list, pack, search or music wheel, cannot be picked in multiplayer, cannot be deleted or reloaded from song select, and never become a profile's last song. A Lua script starts one with `TRAININGMAN:StartChart` from song select at rate 1.0, only while song select waits for a song and the play will save its score, and song select is put back as it was afterwards.
+- Plays on practice charts do not feed the player rating or the lists of best scores, and they are left out of recent bests and the song recommendations. They are still saved with their replays, still listed among recent plays and still counted in the daily activity calendar. The rule goes by chart key, so the same chart inside an ordinary pack is treated the same way.
+- Training progress built from saved scores: each hand keeps a working tempo for each drill family, measured from the saved replays in short slices between plays (never during a song) and rebuilt when the profile changes. A play counts when at least 75% of the chart was played and no modifier changes which notes are hit (turns, mirror, invert, or added, removed or moved taps).
+- Rules for moving a hand: two play days with a clean pass at the working tempo, or one play at 98.5% or better, move the hand up one step of 5 BPM. A hard failure moves it down 10 BPM, or 15 BPM below 90%, and two soft failures in a row move it down 5 BPM. A hand never works more than one step above the other hand. The numbers are readable from Lua with `GetProgressionRules`.
+- Training rating and ten ranks computed from the working tempo of every family, with the next rank and the progress towards it, and, for each play, a verdict that says what the play did to the hand's tempo and which tempos it ended at (`GetRatingSummary`, `GetPillars`, `GetAttempts`).
+- Daily routines: a full routine of 15 steps (one per hand for the six one-hand families, one for each of the three two-hand families) and five smaller ones (speed, control, two hands, left hand, right hand). A step is the chart at the hand's working tempo until the hand has a passing play that play day, and then stays on that chart; each step reports its length, the day's best accuracy and whether it is done, played, next or queued (`GetRoutines`, `GetRoutineSteps`). `TrainingProgressChanged` is broadcast when the progress, the play day or the day start hour changes.
+- A play day start hour for each profile (0 to 23, default 4, saved with the profile) that decides where pass days and the daily steps change from one day to the next, set with `Profile:SetDayStartHour` and read with `Profile:GetDayStartHour`.
+
+### Fixed
+
+- Fixed a crash when the key mode is switched while the chart preview is open: the preview now shows an empty field instead of drawing notes that do not fit the current style, and a style is kept when no style fits the selected steps right after a game switch.
+- Fixed the music wheel reading past its end when switching key mode leaves fewer entries than the current selection.
+- Fixed per-game modifiers such as reverse scroll carrying over to the other game when the key mode is switched across games.
+- Fixed rating queries ending the game when a script passes an out-of-range skillset (`GetMSD` with skillset 0 on a 4-key chart, `GetRelevantSkillsetsByMSDRank`) or a rate that is not a finite number: they now answer 0 or an empty string.
+- Failed plays under the osu!mania, Quaver and SC rulesets are now stored as fails, so they no longer show up as personal bests.
+- Hardened the profile history database: a truncated database file is quarantined and rebuilt, and a score that is saved twice or moved no longer leaves a stale personal best.
+
 ## [0.3.0] - 2026-11-30 (based on Etterna 0.75.1)
 
 ### Added
