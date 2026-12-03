@@ -387,6 +387,13 @@ class Song
 	bool m_bHasMusic, m_bHasBanner, m_bHasBackground;
 
 	[[nodiscard]] auto HasMusic() const -> bool;
+	/** @brief Whether the song plays from its sounds alone. An osu! song has no
+	 * music file when its audio is "virtual" or missing, and it has sounds
+	 * (hit samples or storyboard samples). Gameplay then builds its audio from
+	 * the sound chain, and loading must not take a sound file of the folder
+	 * for music. Derived from fields the song cache keeps, so it holds for a
+	 * song read from the cache too. */
+	[[nodiscard]] auto IsSoundOnly() const -> bool;
 	[[nodiscard]] auto HasInstrumentTrack(InstrumentTrack it) const -> bool;
 	[[nodiscard]] auto HasBanner() const -> bool;
 	[[nodiscard]] auto HasBackground() const -> bool;
