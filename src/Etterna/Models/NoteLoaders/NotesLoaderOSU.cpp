@@ -1,6 +1,8 @@
 #include "Etterna/Globals/global.h"
 #include "NotesLoaderOSU.h"
 #include "OsuChartRules.h"
+#include "OsuSoundRules.h"
+#include "Etterna/Actor/Base/ActorUtil.h"
 #include "Etterna/Models/NoteData/NoteData.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
@@ -19,6 +21,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -49,10 +52,12 @@ struct OsuTimingPoint
 	bool isUninherited;
 };
 
+/* `sample` is the sample file name as the chart writes it, or empty. */
 struct OsuTap
 {
 	double ms;
 	int col;
+	std::string sample;
 };
 
 struct OsuHold
@@ -60,6 +65,16 @@ struct OsuHold
 	double msStart;
 	double msEnd;
 	int col;
+	std::string sample;
+};
+
+/* A tap that is ready to be placed, with its place in the keysound list or
+ * -1 for none. */
+struct OsuTapRow
+{
+	int col;
+	int row;
+	int keysound;
 };
 
 std::string
@@ -317,9 +332,10 @@ ParseHitObjects(const std::vector<std::string>& lines,
 				endMs > kMaxTimestampMs) {
 				continue;
 			}
-			holdsOut.push_back({ ms, endMs, col });
+			holdsOut.push_back(
+			  { ms, endMs, col, OsuSoundRules::hitSampleName(line) });
 		} else if ((type & 1u) != 0u) {
-			tapsOut.push_back({ ms, col });
+			tapsOut.push_back({ ms, col, OsuSoundRules::hitSampleName(line) });
 		}
 	}
 }
@@ -460,12 +476,131 @@ FindEarliestNoteMs(const std::vector<OsuTap>& taps,
 	return std::isfinite(earliest) ? earliest : 0.0;
 }
 
+bool
+ReadWholeFile(const std::string& path, std::string& contents)
+{
+	RageFile f;
+	if (!f.Open(path)) {
+		return false;
+	}
+	contents.clear();
+	if (f.GetFileSize() > 0) {
+		contents.reserve(static_cast<size_t>(f.GetFileSize()));
+	}
+	return f.Read(contents, -1) >= 0;
+}
+
+bool
+IsSoundFile(const std::string& path)
+{
+	if (!IsAFile(path)) {
+		return false;
+	}
+	const auto& extensions = ActorUtil::GetTypeExtensionList(FT_Sound);
+	return std::find(extensions.begin(),
+					 extensions.end(),
+					 make_lower(GetExtension(path))) != extensions.end();
+}
+
+/* Finds the sound files a chart names and gives each a place in the song's
+ * keysound list.
+ *
+ * The loader builds the list, so it may add files. A reload of a chart's note
+ * data must not: the song's list can come from the cache, and the reload runs
+ * on whichever thread decompresses the chart, which must not change the
+ * Song. With a null list no note gets a sound. */
+class SoundResolver
+{
+  public:
+	SoundResolver(std::string songDir,
+				  std::vector<std::string>* list,
+				  bool mayAdd)
+	  : m_songDir(std::move(songDir))
+	  , m_list(list)
+	  , m_mayAdd(mayAdd)
+	{
+	}
+
+	/* Returns the file a sound name stands for, relative to the song folder,
+	 * or an empty string. Names repeat across a chart, so answers are kept. */
+	std::string File(const std::string& name)
+	{
+		const auto known = m_files.find(name);
+		if (known != m_files.end()) {
+			return known->second;
+		}
+		std::string file;
+		// A name that is not valid UTF-8 names no sound; it is never looked
+		// up, so it cannot reach the file system or the song cache.
+		if (utf8_is_valid(name)) {
+			file = OsuSoundRules::resolveSoundName(
+			  name, [this](const std::string& candidate) {
+				  return IsSoundFile(m_songDir + candidate);
+			  });
+		}
+		m_files.emplace(name, file);
+		return file;
+	}
+
+	/* Returns the place of a named sound in the keysound list, or -1. */
+	int Index(const std::string& name)
+	{
+		if (m_list == nullptr || name.empty()) {
+			return -1;
+		}
+		const auto file = File(name);
+		return m_mayAdd ? OsuSoundRules::allocateSound(*m_list, file)
+						: OsuSoundRules::findSound(*m_list, file);
+	}
+
+  private:
+	std::string m_songDir;
+	std::vector<std::string>* m_list;
+	bool m_mayAdd;
+	std::map<std::string, std::string> m_files;
+};
+
+/* Returns the storyboard samples of a chart's [Events] that sound during
+ * play and that lie in the range of times the loader accepts. */
+std::vector<OsuSoundRules::StoryboardSample>
+ParseStoryboardSamples(const std::vector<std::string>& events)
+{
+	std::vector<OsuSoundRules::StoryboardSample> samples;
+	for (const auto& line : events) {
+		auto sample = OsuSoundRules::parseStoryboardSample(line);
+		if (sample.has_value() && OsuSoundRules::soundsDuringPlay(*sample) &&
+			sample->timeMs >= kMinTimestampMs &&
+			sample->timeMs <= kMaxTimestampMs) {
+			samples.push_back(std::move(*sample));
+		}
+	}
+	return samples;
+}
+
+/* A song whose music names no playable file and that has sounds plays from
+ * those sounds alone: its music name is cleared so that the song loader does
+ * not take some sound file of the folder for music. Without any sound the
+ * name stays, and the song is handled as before. */
+void
+ClearUnusableMusic(Song& song, const std::string& songDir)
+{
+	if (song.m_vsKeysoundFile.empty()) {
+		return;
+	}
+	const auto music = OsuChartRules::chartMusicFile(song.m_sMusicFile, "");
+	if (!music.empty() && IsAFile(Song::GetSongAssetPath(music, songDir))) {
+		return;
+	}
+	song.m_sMusicFile.clear();
+}
+
 void
 PopulateNoteData(Steps& out,
 				 int keymode,
 				 const TimingData& timing,
 				 const std::vector<OsuTap>& taps,
-				 const std::vector<OsuHold>& holds)
+				 const std::vector<OsuHold>& holds,
+				 SoundResolver& sounds)
 {
 	NoteData newNoteData;
 	newNoteData.SetNumTracks(keymode);
@@ -481,10 +616,11 @@ PopulateNoteData(Steps& out,
 						 return a.msEnd < b.msEnd;
 					 });
 
-	std::vector<std::pair<int, int>> tapRows;
+	std::vector<OsuTapRow> tapRows;
 	tapRows.reserve(taps.size());
 	for (const auto& tap : taps) {
-		tapRows.emplace_back(tap.col, MsToNoteRow(tap.ms, timing));
+		tapRows.push_back(
+		  { tap.col, MsToNoteRow(tap.ms, timing), sounds.Index(tap.sample) });
 	}
 
 	std::vector<std::pair<int, int>> liftRows;
@@ -498,19 +634,26 @@ PopulateNoteData(Steps& out,
 		if (end - start > 0 && useLifts) {
 			end -= 1;
 		}
+		// The sample plays when the note is pressed, so a hold carries it on
+		// its head and a hold too short to exist becomes a tap that keeps it.
+		const int keysound = sounds.Index(hold.sample);
 		if (end <= start) {
-			tapRows.emplace_back(hold.col, start);
+			tapRows.push_back({ hold.col, start, keysound });
 			continue;
 		}
-		newNoteData.AddHoldNote(hold.col, start, end, TAP_ORIGINAL_HOLD_HEAD);
+		auto head = TAP_ORIGINAL_HOLD_HEAD;
+		head.iKeysoundIndex = keysound;
+		newNoteData.AddHoldNote(hold.col, start, end, head);
 		if (useLifts) {
 			liftRows.emplace_back(hold.col, end + 1);
 		}
 	}
 
-	for (const auto& [col, row] : tapRows) {
+	for (const auto& [col, row, keysound] : tapRows) {
 		if (!newNoteData.IsHoldHeadOrBodyAtRow(col, row, nullptr)) {
-			newNoteData.SetTapNote(col, row, TAP_ORIGINAL_TAP);
+			auto tap = TAP_ORIGINAL_TAP;
+			tap.iKeysoundIndex = keysound;
+			newNoteData.SetTapNote(col, row, tap);
 		}
 	}
 
@@ -612,16 +755,8 @@ OsuLoader::GetApplicableFiles(const std::string& sPath,
 bool
 OsuLoader::LoadNoteDataFromSimfile(const std::string& path, Steps& out)
 {
-	RageFile f;
-	if (!f.Open(path)) {
-		return false;
-	}
-
 	std::string fileContents;
-	if (f.GetFileSize() > 0) {
-		fileContents.reserve(static_cast<size_t>(f.GetFileSize()));
-	}
-	if (f.Read(fileContents, -1) < 0) {
+	if (!ReadWholeFile(path, fileContents)) {
 		return false;
 	}
 
@@ -660,8 +795,34 @@ OsuLoader::LoadNoteDataFromSimfile(const std::string& path, Steps& out)
 		}
 	}
 
-	PopulateNoteData(out, keymode, *timing, taps, holds);
+	// Find-only: the indices must agree with the list the song was loaded or
+	// cached with.
+	SoundResolver sounds(Dirname(path),
+						 out.m_pSong != nullptr ? &out.m_pSong->m_vsKeysoundFile
+												: nullptr,
+						 false);
+	PopulateNoteData(out, keymode, *timing, taps, holds, sounds);
 	return !out.IsNoteDataEmpty();
+}
+
+std::vector<OsuLoader::StoryboardSound>
+OsuLoader::LoadStoryboardSounds(const std::string& chartPath)
+{
+	std::vector<StoryboardSound> sounds;
+	std::string fileContents;
+	if (!ReadWholeFile(chartPath, fileContents)) {
+		return sounds;
+	}
+
+	const auto parsed = ParseOsuFile(fileContents);
+	SoundResolver resolver(Dirname(chartPath), nullptr, false);
+	for (const auto& sample : ParseStoryboardSamples(parsed.events)) {
+		auto file = resolver.File(sample.path);
+		if (!file.empty()) {
+			sounds.push_back({ sample.timeMs, std::move(file) });
+		}
+	}
+	return sounds;
 }
 
 bool
@@ -673,18 +834,12 @@ OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 
 	bool hasValidChart = false;
 	std::map<StepsType, std::set<std::string>> usedChartNames;
+	SoundResolver sounds(sPath, &out.m_vsKeysoundFile, true);
 
 	for (const auto& filename : aFileNames) {
 		const auto fullPath = sPath + filename;
-		RageFile f;
-		if (!f.Open(fullPath)) {
-			continue;
-		}
 		std::string fileContents;
-		if (f.GetFileSize() > 0) {
-			fileContents.reserve(static_cast<size_t>(f.GetFileSize()));
-		}
-		if (f.Read(fileContents, -1) < 0) {
+		if (!ReadWholeFile(fullPath, fileContents)) {
 			continue;
 		}
 
@@ -732,10 +887,18 @@ OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 		chart->TidyUpData();
 		chart->SetSavedToDisk(true);
 
-		PopulateNoteData(*chart, keymode, *chart->GetTimingData(), taps, holds);
+		PopulateNoteData(
+		  *chart, keymode, *chart->GetTimingData(), taps, holds, sounds);
 		if (chart->IsNoteDataEmpty()) {
 			SAFE_DELETE(chart);
 			continue;
+		}
+
+		// Storyboard sounds are not notes. They join the song's list so that
+		// the song counts as having sound and the cache keeps their files; the
+		// sounds themselves are read from the chart when it is played.
+		for (const auto& sample : ParseStoryboardSamples(parsed.events)) {
+			sounds.Index(sample.path);
 		}
 
 		if (!hasValidChart) {
@@ -760,6 +923,9 @@ OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 		out.AddSteps(chart);
 	}
 
+	if (hasValidChart) {
+		ClearUnusableMusic(out, sPath);
+	}
 	return hasValidChart;
 }
 
