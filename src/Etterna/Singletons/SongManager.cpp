@@ -686,10 +686,14 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	LoadStepManiaSongDir(SpecialFiles::SONGS_DIR, ld);
 	LoadStepManiaSongDir(ADDITIONAL_SONGS_DIR, ld);
 	LoadEnabledSongsFromPref();
-	// Every osu! song is now read by the current loader: refreshed above, or
-	// loaded from its folder. The marker is written inside the start-up
-	// transaction that holds the rewritten rows, so a start that ends early
-	// leaves the old marker and the old rows together.
+	// Every cached osu! song is now read by the current loader, except one
+	// whose folder is missing (its row is deleted) or fails to load (the song
+	// read from its cached row stays in the list for this start). The marker
+	// advances anyway: it is one value for the whole cache, and holding it
+	// back for one unreadable folder would read every osu! song again on every
+	// start. It is written inside the start-up transaction that holds the
+	// rewritten rows, so a start that ends early leaves the old marker and the
+	// old rows together.
 	if (storedOsuLoaderVersion < OsuCacheRefresh::loaderVersion) {
 		SONGINDEX->SetOsuLoaderVersion(OsuCacheRefresh::loaderVersion);
 		Locator::getLogger()->info(
