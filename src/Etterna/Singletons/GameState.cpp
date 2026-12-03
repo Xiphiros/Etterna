@@ -1769,12 +1769,13 @@ GameState::ExtractRulesetNotes(const NoteData& nd, const TimingData* td)
 					? static_cast<double>(
 						td->GetTimeFromRowFast(row + tn.iDuration))
 					: headSec;
-				notes.push_back(
-				  RulesetEngine::ChartNote{ t,
-											headSec,
-											std::max(tailSec, headSec),
-											tailSec > headSec,
-											false });
+				notes.push_back(RulesetEngine::ChartNote{
+				  t,
+				  headSec,
+				  std::max(tailSec, headSec),
+				  tailSec > headSec,
+				  false,
+				  tn.subType == TapNoteSubType_Roll && tailSec > headSec });
 			} else if (tn.type == TapNoteType_Tap ||
 					   tn.type == TapNoteType_Lift) {
 				notes.push_back(RulesetEngine::ChartNote{
@@ -1830,12 +1831,13 @@ GameState::ExtractRulesetNotesForReplay(const NoteData& nd,
 						td->GetTimeFromRowFastNoOffset(row + tn.iDuration)) +
 						deltaOffset
 					: headSec;
-				notes.push_back(
-				  RulesetEngine::ChartNote{ t,
-											headSec,
-											std::max(tailSec, headSec),
-											tailSec > headSec,
-											false });
+				notes.push_back(RulesetEngine::ChartNote{
+				  t,
+				  headSec,
+				  std::max(tailSec, headSec),
+				  tailSec > headSec,
+				  false,
+				  tn.subType == TapNoteSubType_Roll && tailSec > headSec });
 			} else if (tn.type == TapNoteType_Tap ||
 					   tn.type == TapNoteType_Lift) {
 				notes.push_back(RulesetEngine::ChartNote{
