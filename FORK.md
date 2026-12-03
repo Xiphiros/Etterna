@@ -9,6 +9,23 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.4.2] - 2026-12-03 (based on Etterna 0.75.1)
+
+### Added
+
+- Songs loaded from osu! files play the sound files their notes name and the sounds their storyboard places, and a song whose audio is "virtual" or missing plays from those sounds alone.
+- A `ChartHitSounds` preference, on by default, plays the sounds that charts of any format attach to notes and mutes them when turned off; sounds that play on their own, such as storyboard sounds, always play.
+
+### Changed
+
+- The first start after updating reads every song loaded from osu! files again, keeping its date added, so it gets the osu! changes in this release; keep every song folder in place for that start, because an osu! song whose folder is missing then counts as newly added when the folder returns.
+
+### Fixed
+
+- Under osu!, StepMania and Quaver rules a roll stays alive while it is tapped, as under Wife3, and its end scores the same as its start, instead of counting each tap as letting go and ending the roll in a miss.
+- Each chart of a song loaded from osu! files plays its own audio file when the charts name different files, instead of every chart playing the first chart's audio.
+- The charts of a song loaded from osu! files take their difficulty slots from easiest to hardest instead of in file-name order.
+
 ## [0.4.1] - 2026-12-03 (based on Etterna 0.75.1)
 
 ### Fixed
