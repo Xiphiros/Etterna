@@ -115,9 +115,12 @@ AutoKeysounds::LoadStoryboardSoundsInto(RageSoundReader_Chain* pChain)
 	// Storyboard sounds are not in the note data (they would count as notes
 	// in the chart key and the score total), so they are read from the chart
 	// file. Their chain time is the time the chart gives, which is audio time
-	// and needs no beat conversion.
+	// and needs no beat conversion. Music joins the chain at 0 without the
+	// play latency, so samples over music take none either; a song without
+	// music shifts them like auto keysounds, in step with hit-note sounds.
 	const auto sChartDir = Dirname(sChartPath);
-	const auto fLatency = SOUNDMAN->GetPlayLatency();
+	const auto fLatency =
+	  m_pSharedSound != nullptr ? 0.0 : SOUNDMAN->GetPlayLatency();
 	for (const auto& sound : OsuLoader::LoadStoryboardSounds(sChartPath)) {
 		const auto iIndex = pChain->LoadSound(sChartDir + sound.file);
 		const auto fSeconds =
@@ -198,6 +201,10 @@ AutoKeysounds::FinishLoading()
 		// the Continue stop mode, which is how the song position keeps moving.
 		if (pChain->GetNumSounds() > 0 || (m_pSharedSound == nullptr)) {
 			if (m_pSharedSound != nullptr) {
+				// The chain plays copies of its sounds, made afresh on every
+				// seek, so the exact-seek setting gameplay asks for must be on
+				// the music it copies from.
+				m_pSharedSound->SetProperty("AccurateSync", 1.0F);
 				auto iIndex = pChain->LoadSound(m_pSharedSound);
 				pChain->AddSound(iIndex, 0.0f, 0);
 			}
