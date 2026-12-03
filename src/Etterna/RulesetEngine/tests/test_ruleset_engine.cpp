@@ -1214,6 +1214,306 @@ TestChordLnPartialDropAndWifeScBoundaries()
 	}
 }
 
+// Presses and short releases that keep a roll alive: the first press, then one
+// press after `gap_after_first`, then one every `period` while the press time
+// stays below `stop_before`. Each press is released 0.03 s later.
+auto
+RollRetaps(double first_press,
+		   double gap_after_first,
+		   double period,
+		   double stop_before,
+		   int32_t col = 0) -> std::vector<InputSample>
+{
+	std::vector<InputSample> in;
+	double t = first_press;
+	in.push_back(InputSample{ col, t, true });
+	in.push_back(InputSample{ col, t + 0.03, false });
+	t += gap_after_first;
+	while (t < stop_before) {
+		in.push_back(InputSample{ col, t, true });
+		in.push_back(InputSample{ col, t + 0.03, false });
+		t += period;
+	}
+	return in;
+}
+
+auto
+CountHoldBreaks(const std::vector<JudgementEvent>& evs) -> int
+{
+	int n = 0;
+	for (const auto& e : evs) {
+		if (e.is_hold_break) {
+			++n;
+		}
+	}
+	return n;
+}
+
+// Runs a chart live and as a replay, requires both to agree, and returns the
+// live result and events.
+auto
+RunRollCase(const std::vector<ChartNote>& notes,
+			const std::vector<InputSample>& inputs,
+			double rate,
+			double od,
+			const RulesetSpec& spec,
+			std::vector<JudgementEvent>& evs) -> EvaluationResult
+{
+	EvaluationResult res{};
+	EXPECT(RunLiveVsReplayCase(
+	  notes, inputs, {}, rate, od, spec, &res, nullptr, &evs));
+	return res;
+}
+
+void
+TestRollsUnderOsuStyleRulesets()
+{
+	const RulesetSpec lazer{ Family::OsuManiaLazer, 4, 7.0, false };
+
+	// 1. osu!lazer OD7: a 1.5 s roll re-tapped every 0.2 s stays alive. Its
+	// head is 30 ms late (tier 1), so a tail that took the best tier instead of
+	// the head's tier is caught.
+	{
+		const std::vector<ChartNote> roll = {
+			{ 0, 2.0, 3.5, true, false, true },
+		};
+		const auto inputs = RollRetaps(2.03, 0.2, 0.2, 3.45);
+		std::vector<JudgementEvent> evs;
+		const auto res = RunRollCase(roll, inputs, 1.0, 7.0, lazer, evs);
+		EXPECT(CountHoldBreaks(evs) == 0);
+		EXPECT(res.hold_drops == 0);
+		EXPECT(res.combo_breaks == 0);
+		EXPECT(res.overholds == 0);
+		EXPECT(res.counts[1] == 2);
+		EXPECT(res.release_counts[1] == 1);
+		EXPECT(res.max_combo == 2 && res.combo == 2);
+		EXPECT(evs.size() == 2);
+		if (evs.size() == 2) {
+			EXPECT(!evs[0].is_release && evs[0].tier == 1);
+			EXPECT(evs[1].is_release && !evs[1].is_miss &&
+				   evs[1].tier == evs[0].tier);
+		}
+		// Only the head contributes an offset statistic.
+		EXPECT_NEAR(res.mean_ms, 30.0, 1e-6);
+
+		// The same chart written as two plain taps, both 30 ms late.
+		const std::vector<ChartNote> two_taps = {
+			{ 1, 2.0, 2.0, false, false },
+			{ 1, 3.5, 3.5, false, false },
+		};
+		const std::vector<InputSample> two_in = {
+			{ 1, 2.03, true },
+			{ 1, 3.53, true },
+		};
+		std::vector<JudgementEvent> ref_evs;
+		const auto ref =
+		  RunRollCase(two_taps, two_in, 1.0, 7.0, lazer, ref_evs);
+		EXPECT_NEAR(res.accuracy, ref.accuracy, 1e-9);
+		EXPECT_NEAR(res.accuracy, (600.0 / 610.0) * 100.0, 1e-9);
+	}
+
+	// 2. The key is still down when the tail passes: no overhold, same tier.
+	{
+		const std::vector<ChartNote> roll = {
+			{ 0, 2.0, 3.5, true, false, true },
+		};
+		auto inputs = RollRetaps(2.03, 0.2, 0.2, 3.35);
+		inputs.push_back(InputSample{ 0, 3.45, true });
+		inputs.push_back(InputSample{ 0, 3.90, false });
+		std::vector<JudgementEvent> evs;
+		const auto res = RunRollCase(roll, inputs, 1.0, 7.0, lazer, evs);
+		EXPECT(CountHoldBreaks(evs) == 0);
+		EXPECT(res.overholds == 0);
+		EXPECT(res.counts[1] == 2 && res.hold_drops == 0);
+		EXPECT_NEAR(res.mean_ms, 30.0, 1e-6);
+	}
+
+	// 3. One 0.6 s gap: the roll drops once, the tail is a Miss.
+	{
+		const std::vector<ChartNote> roll = {
+			{ 0, 2.0, 3.5, true, false, true },
+		};
+		const auto inputs = RollRetaps(2.03, 0.6, 0.2, 3.45);
+		std::vector<JudgementEvent> evs;
+		const auto res = RunRollCase(roll, inputs, 1.0, 7.0, lazer, evs);
+		EXPECT(CountHoldBreaks(evs) == 1);
+		EXPECT(res.hold_drops == 1);
+		EXPECT(res.combo_breaks == 1 && res.combo == 0);
+		EXPECT(res.counts[1] == 1 && res.counts[5] == 1);
+		EXPECT(res.overholds == 0);
+		EXPECT(evs.size() == 3);
+		if (evs.size() == 3) {
+			EXPECT(evs[1].is_hold_break && evs[1].is_hold_drop &&
+				   evs[1].tier == 5 && !evs[1].is_miss);
+			EXPECT(evs[2].is_release && evs[2].is_miss && evs[2].tier == 5 &&
+				   !evs[2].is_hold_break);
+		}
+		// Re-tapping after the drop does not bring the roll back.
+		EXPECT(res.combo_breaks == 1);
+	}
+
+	// 4. A missed head gives a Miss tail and no hold break.
+	{
+		const std::vector<ChartNote> roll = {
+			{ 0, 2.0, 3.5, true, false, true },
+		};
+		const auto inputs = RollRetaps(2.6, 0.2, 0.2, 3.45);
+		std::vector<JudgementEvent> evs;
+		const auto res = RunRollCase(roll, inputs, 1.0, 7.0, lazer, evs);
+		EXPECT(CountHoldBreaks(evs) == 0);
+		EXPECT(res.hold_drops == 0);
+		EXPECT(res.counts[5] == 2);
+		EXPECT(res.accuracy == 0.0);
+	}
+
+	// 5. V1, Quaver and EtternaSC: a re-tapped roll gives no hold break, and
+	// the single tail judgement carries the head's tier.
+	for (Family fam :
+		 { Family::OsuManiaV1, Family::Quaver, Family::EtternaSC }) {
+		const RulesetSpec spec{ fam, 4, 7.0, false };
+		const std::vector<ChartNote> roll = {
+			{ 0, 2.0, 3.5, true, false, true },
+		};
+		const auto inputs = RollRetaps(2.03, 0.2, 0.2, 3.45);
+		std::vector<JudgementEvent> evs;
+		const auto res = RunRollCase(roll, inputs, 1.0, 7.0, spec, evs);
+		EXPECT(CountHoldBreaks(evs) == 0);
+		EXPECT(res.hold_drops == 0);
+		EXPECT(res.combo_breaks == 0);
+		EXPECT(res.overholds == 0);
+		EXPECT(res.release_counts[1] == 1);
+		EXPECT(!evs.empty() && evs.back().is_release && !evs.back().is_miss &&
+			   evs.back().tier == 1);
+		EXPECT_NEAR(res.mean_ms, 30.0, 1e-6);
+
+		// One long gap drops it, whatever the family.
+		const auto gapped = RollRetaps(2.03, 0.6, 0.2, 3.45);
+		std::vector<JudgementEvent> gap_evs;
+		const auto gap_res = RunRollCase(roll, gapped, 1.0, 7.0, spec, gap_evs);
+		EXPECT(gap_res.hold_drops == 1);
+		EXPECT(gap_res.release_counts[5] == 1);
+		EXPECT(!gap_evs.empty() && gap_evs.back().is_release &&
+			   gap_evs.back().is_miss);
+		// Families that report a hold drop mid-note emit exactly one break.
+		EXPECT(CountHoldBreaks(gap_evs) == (fam == Family::EtternaSC ? 0 : 1));
+	}
+
+	// 6. The keep-alive window is 0.5 s of real time, so it is 0.5 * rate in
+	// song time, whatever the judge.
+	for (double rate : { 0.8, 1.0, 1.5 }) {
+		const double window = 0.5 * rate;
+		const std::vector<ChartNote> roll = {
+			{ 0, 2.0, 4.0, true, false, true },
+		};
+		// First press 30 ms (real time) after the head.
+		const double first = 2.0 + 0.03 * rate;
+		for (Family fam : { Family::OsuManiaV1,
+							Family::OsuManiaLazer,
+							Family::Quaver,
+							Family::EtternaSC }) {
+			const RulesetSpec spec{ fam, 4, 7.0, false };
+			std::vector<JudgementEvent> alive_evs;
+			const auto alive =
+			  RunRollCase(roll,
+						  RollRetaps(first, window * 0.9, 0.2 * rate, 3.95),
+						  rate,
+						  7.0,
+						  spec,
+						  alive_evs);
+			EXPECT(alive.hold_drops == 0);
+			EXPECT(CountHoldBreaks(alive_evs) == 0);
+			EXPECT(!alive_evs.empty() && !alive_evs.back().is_miss);
+
+			std::vector<JudgementEvent> dead_evs;
+			const auto dead =
+			  RunRollCase(roll,
+						  RollRetaps(first, window * 1.1, 0.2 * rate, 3.95),
+						  rate,
+						  7.0,
+						  spec,
+						  dead_evs);
+			EXPECT(dead.hold_drops == 1);
+			EXPECT(!dead_evs.empty() && dead_evs.back().is_miss);
+		}
+	}
+
+	// 7. A plain hold released early still drops as before, in every family,
+	// and an is_roll flag changes nothing under Wife3.
+	for (Family fam : { Family::Wife3,
+						Family::OsuManiaV1,
+						Family::OsuManiaLazer,
+						Family::Quaver,
+						Family::EtternaSC }) {
+		const RulesetSpec spec{ fam, 4, 7.0, false };
+		const std::vector<ChartNote> hold = {
+			{ 0, 2.0, 3.5, true, false, false },
+		};
+		const std::vector<ChartNote> flagged = {
+			{ 0, 2.0, 3.5, true, false, true },
+		};
+		const std::vector<InputSample> inputs = {
+			{ 0, 2.03, true },
+			{ 0, 2.60, false },
+		};
+		std::vector<JudgementEvent> hold_evs;
+		const auto hold_res =
+		  RunRollCase(hold, inputs, 1.0, 7.0, spec, hold_evs);
+		EXPECT(hold_res.hold_drops == 1);
+		const bool reports_break =
+		  (fam != Family::Wife3 && fam != Family::EtternaSC);
+		EXPECT(CountHoldBreaks(hold_evs) == (reports_break ? 1 : 0));
+		if (fam == Family::Wife3) {
+			std::vector<JudgementEvent> flag_evs;
+			const auto flag_res =
+			  RunRollCase(flagged, inputs, 1.0, 7.0, spec, flag_evs);
+			EXPECT(flag_res.counts == hold_res.counts);
+			EXPECT(flag_res.hold_drops == hold_res.hold_drops);
+			EXPECT(flag_res.combo_breaks == hold_res.combo_breaks);
+			EXPECT_NEAR(flag_res.accuracy, hold_res.accuracy, 1e-12);
+			EXPECT(flag_evs.size() == hold_evs.size());
+			for (size_t i = 0; i < std::min(flag_evs.size(), hold_evs.size());
+				 ++i) {
+				EXPECT(EventsMatch(flag_evs[i], hold_evs[i]));
+			}
+		}
+	}
+
+	// 8. A mixed chart with rolls, a hold and taps: live and replay agree in
+	// every non-Wife3 family.
+	for (Family fam : { Family::OsuManiaV1,
+						Family::OsuManiaLazer,
+						Family::Quaver,
+						Family::EtternaSC }) {
+		const RulesetSpec spec{ fam, 4, 7.0, false };
+		const std::vector<ChartNote> notes = {
+			{ 0, 1.0, 1.0, false, false, false },
+			{ 0, 2.0, 3.5, true, false, true },
+			{ 1, 2.0, 3.0, true, false, false },
+			{ 2, 2.5, 4.5, true, false, true },
+			{ 3, 4.0, 4.0, false, false, false },
+			{ 0, 5.0, 5.8, true, false, true },
+		};
+		std::vector<InputSample> inputs = { { 0, 1.01, true },
+											{ 0, 1.05, false },
+											{ 1, 2.01, true },
+											{ 1, 3.01, false },
+											{ 3, 4.02, true } };
+		for (const auto& s : RollRetaps(2.02, 0.2, 0.2, 3.45, 0)) {
+			inputs.push_back(s);
+		}
+		for (const auto& s : RollRetaps(2.52, 0.7, 0.2, 4.45, 2)) {
+			inputs.push_back(s);
+		}
+		for (const auto& s : RollRetaps(5.01, 0.2, 0.2, 5.75, 0)) {
+			inputs.push_back(s);
+		}
+		for (double rate : { 0.8, 1.0, 1.5 }) {
+			EXPECT(RunLiveVsReplayCase(
+			  notes, inputs, { 1.5, 2.9, 3.6, 4.7, 6.0 }, rate, 7.0, spec));
+		}
+	}
+}
+
 } // namespace
 
 int
@@ -1231,6 +1531,7 @@ main()
 	TestOneMsMidLnDropAndReholdSingleCb();
 	TestRapidMultiDropsAndMissedHeadMidBody();
 	TestChordLnPartialDropAndWifeScBoundaries();
+	TestRollsUnderOsuStyleRulesets();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "FAILED: %d assertions failed\n", g_failures);
 		return EXIT_FAILURE;
