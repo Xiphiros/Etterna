@@ -58,7 +58,8 @@ list(APPEND NOTELOAD_HPP
 	"NoteLoaders/NotesLoaderSSC.h"
 	"NoteLoaders/NotesLoaderETT.h"
 	"NoteLoaders/NotesLoaderOSU.h"
-	"NoteLoaders/OsuChartRules.h")
+	"NoteLoaders/OsuChartRules.h"
+	"NoteLoaders/OsuSoundRules.h")
 
 list(APPEND NOTEWRITE_SRC
 	"NoteWriters/NotesWriterDWI.cpp"
