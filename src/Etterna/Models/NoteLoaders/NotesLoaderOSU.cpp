@@ -748,7 +748,7 @@ OsuLoader::LoadFromDir(const std::string& sPath, Song& out)
 
 		// Charts of one folder can name different audio files. The song's
 		// music is the first chart's, so any other file is kept on the chart.
-		// A named file that is not in the folder is ignored, so the chart
+		// A named file that does not exist is ignored, so the chart
 		// still plays the song's music instead of nothing.
 		const auto chartMusic = OsuChartRules::chartMusicFile(
 		  GetField(parsed.general, "AudioFilename"), out.m_sMusicFile);
