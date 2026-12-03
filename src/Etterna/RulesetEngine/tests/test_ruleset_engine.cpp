@@ -1214,9 +1214,9 @@ TestChordLnPartialDropAndWifeScBoundaries()
 	}
 }
 
-// Presses and short releases that keep a roll alive: the first press, then one
-// press after `gap_after_first`, then one every `period` while the press time
-// stays below `stop_before`. Each press is released 0.03 s later.
+// Presses for re-tapping a roll: the first press, then one press after
+// `gap_after_first`, then one every `period` while the press time stays below
+// `stop_before`. Each press is released 0.03 s later.
 auto
 RollRetaps(double first_press,
 		   double gap_after_first,
@@ -1399,7 +1399,7 @@ TestRollsUnderOsuStyleRulesets()
 	}
 
 	// 6. The keep-alive window is 0.5 s of real time, so it is 0.5 * rate in
-	// song time, whatever the judge.
+	// song time.
 	for (double rate : { 0.8, 1.0, 1.5 }) {
 		const double window = 0.5 * rate;
 		const std::vector<ChartNote> roll = {
@@ -1510,6 +1510,50 @@ TestRollsUnderOsuStyleRulesets()
 		for (double rate : { 0.8, 1.0, 1.5 }) {
 			EXPECT(RunLiveVsReplayCase(
 			  notes, inputs, { 1.5, 2.9, 3.6, 4.7, 6.0 }, rate, 7.0, spec));
+		}
+	}
+
+	// 9. A press before the tail that hits the next note in the column ends a
+	// live roll there, at its head's tier.
+	for (Family fam : { Family::OsuManiaV1,
+						Family::OsuManiaLazer,
+						Family::Quaver,
+						Family::EtternaSC }) {
+		const RulesetSpec spec{ fam, 4, 7.0, false };
+		const std::vector<ChartNote> notes = {
+			{ 0, 2.0, 3.5, true, false, true },
+			{ 0, 3.52, 3.52, false, false, false },
+		};
+		auto inputs = RollRetaps(2.03, 0.2, 0.2, 3.3);
+		inputs.push_back(InputSample{ 0, 3.49, true });
+		inputs.push_back(InputSample{ 0, 3.55, false });
+		std::vector<JudgementEvent> evs;
+		const auto res = RunRollCase(notes, inputs, 1.0, 7.0, spec, evs);
+		EXPECT(CountHoldBreaks(evs) == 0 && res.hold_drops == 0);
+		EXPECT(res.counts[5] == 0 && res.release_counts[1] == 1);
+		EXPECT(evs.size() >= 2 && evs[evs.size() - 2].is_release &&
+			   evs[evs.size() - 2].tier == 1 && !evs.back().is_release &&
+			   evs.back().tier == 1);
+	}
+
+	// 10. Only a press restores a roll: a key held down, or a release, does
+	// not, so both runs drop it 0.5 s after the head.
+	{
+		const std::vector<ChartNote> roll = {
+			{ 0, 2.0, 3.5, true, false, true },
+		};
+		const std::vector<InputSample> held = { { 0, 2.03, true },
+												{ 0, 3.60, false } };
+		std::vector<InputSample> released = { { 0, 2.03, true },
+											  { 0, 2.40, false } };
+		for (const auto& s : RollRetaps(2.85, 0.2, 0.2, 3.4)) {
+			released.push_back(s);
+		}
+		for (const auto& inputs : { held, released }) {
+			std::vector<JudgementEvent> evs;
+			const auto res = RunRollCase(roll, inputs, 1.0, 7.0, lazer, evs);
+			EXPECT(CountHoldBreaks(evs) == 1 && res.hold_drops == 1);
+			EXPECT(res.counts[1] == 1 && res.counts[5] == 1);
 		}
 	}
 }
