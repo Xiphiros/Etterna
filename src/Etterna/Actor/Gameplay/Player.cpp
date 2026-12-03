@@ -1941,6 +1941,12 @@ Player::ScoreAllActiveHoldsLetGo()
 void
 Player::PlayKeysound(const TapNote& tn, TapNoteScore score)
 {
+	// The preference mutes the sounds that notes carry. An auto keysound is
+	// part of the song's own audio and always plays.
+	if (tn.type != TapNoteType_AutoKeysound && !PREFSMAN->ChartHitSounds) {
+		return;
+	}
+
 	// tap note must have keysound
 	if (tn.iKeysoundIndex >= 0 &&
 		tn.iKeysoundIndex < static_cast<int>(m_vKeysounds.size())) {
