@@ -21,6 +21,9 @@
 #include "Etterna/Globals/global.h"
 #include "AutoKeysounds.h"
 #include "Etterna/Singletons/GameState.h"
+#include "Etterna/Models/NoteLoaders/NotesLoaderOSU.h"
+#include "Etterna/Models/NoteLoaders/OsuSoundRules.h"
+#include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "RageUtil/Sound/RageSoundManager.h"
 #include "RageUtil/Sound/RageSoundReader_Chain.h"
 #include "RageUtil/Sound/RageSoundReader_ChannelSplit.h"
@@ -32,6 +35,7 @@
 #include "RageUtil/Sound/RageSoundReader_PostBuffering.h"
 #include "RageUtil/Sound/RageSoundReader_ThreadedBuffer.h"
 #include "Etterna/Models/Songs/Song.h"
+#include "RageUtil/Utils/RageUtil.h"
 
 #include <algorithm>
 
@@ -94,6 +98,31 @@ AutoKeysounds::LoadAutoplaySoundsInto(RageSoundReader_Chain* pChain)
 				pChain->AddSound(iIndex, fSeconds, fPan);
 			}
 		}
+	}
+}
+
+void
+AutoKeysounds::LoadStoryboardSoundsInto(RageSoundReader_Chain* pChain)
+{
+	if (GAMESTATE->m_pCurSteps == nullptr) {
+		return;
+	}
+	const auto sChartPath = GAMESTATE->m_pCurSteps->GetFilename();
+	if (make_lower(GetExtension(sChartPath)) != "osu") {
+		return;
+	}
+
+	// Storyboard sounds are not in the note data (they would count as notes
+	// in the chart key and the score total), so they are read from the chart
+	// file. Their chain time is the time the chart gives, which is audio time
+	// and needs no beat conversion.
+	const auto sChartDir = Dirname(sChartPath);
+	const auto fLatency = SOUNDMAN->GetPlayLatency();
+	for (const auto& sound : OsuLoader::LoadStoryboardSounds(sChartPath)) {
+		const auto iIndex = pChain->LoadSound(sChartDir + sound.file);
+		const auto fSeconds =
+		  OsuSoundRules::chainStartSeconds(sound.timeMs, fLatency);
+		pChain->AddSound(iIndex, static_cast<float>(fSeconds), 0.0f);
 	}
 }
 
@@ -161,7 +190,12 @@ AutoKeysounds::FinishLoading()
 		auto* pChain = new RageSoundReader_Chain;
 		pChain->SetPreferredSampleRate(SOUNDMAN->GetDriverSampleRate());
 		LoadAutoplaySoundsInto(pChain);
+		LoadStoryboardSoundsInto(pChain);
 
+		// A song without a music file has no shared sound, so its chain
+		// stands in for the music even when it holds no sound at all.
+		// RageSoundReader_Extend pads the end of the chain with silence under
+		// the Continue stop mode, which is how the song position keeps moving.
 		if (pChain->GetNumSounds() > 0 || (m_pSharedSound == nullptr)) {
 			if (m_pSharedSound != nullptr) {
 				auto iIndex = pChain->LoadSound(m_pSharedSound);
