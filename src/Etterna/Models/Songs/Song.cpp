@@ -518,6 +518,10 @@ Song::ReloadFromSongDir(const std::string& sDir)
 void
 Song::ReloadIfNoMusic()
 {
+	// A song that plays from its sounds has no music path to check.
+	if (IsSoundOnly()) {
+		return;
+	}
 	const auto sMusicPath = GetMusicPath();
 	if (sMusicPath.empty() || !DoesFileExist(sMusicPath)) {
 		ASSERT_M(ReloadFromSongDir(),
@@ -599,7 +603,7 @@ Song::TidyUpData(bool from_cache, bool /* duringCache */, Calc* calc)
 		TranslateTitles();
 
 		m_sMusicPath = GetSongAssetPath(m_sMusicFile, m_sSongDir);
-		m_bHasMusic = IsAFile(GetMusicPath());
+		m_bHasMusic = IsAFile(GetMusicPath()) || IsSoundOnly();
 		m_sBannerPath = GetSongAssetPath(m_sBannerFile, m_sSongDir);
 		m_bHasBanner = IsAFile(GetBannerPath());
 		m_sBackgroundPath = GetSongAssetPath(m_sBackgroundFile, m_sSongDir);
@@ -674,8 +678,9 @@ Song::TidyUpData(bool from_cache, bool /* duringCache */, Calc* calc)
 			}
 		}
 
-		// This must be done before radar calculation.
-		if (m_bHasMusic) {
+		// This must be done before radar calculation. A song that plays from
+		// its sounds has no file to open and takes the length guess below.
+		if (m_bHasMusic && !IsSoundOnly()) {
 			std::string error;
 			RageSoundReader* Sample =
 			  RageSoundReader_FileReader::OpenFile(GetMusicPath(), error);
@@ -1507,6 +1512,13 @@ Song::HasMusic() const
 		return true;
 
 	return !m_sMusicFile.empty() && !GetMusicPath().empty();
+}
+
+auto
+Song::IsSoundOnly() const -> bool
+{
+	return m_sMusicFile.empty() && !m_vsKeysoundFile.empty() &&
+		   make_lower(GetExtension(m_sSongFileName)) == "osu";
 }
 bool
 Song::HasBanner() const
