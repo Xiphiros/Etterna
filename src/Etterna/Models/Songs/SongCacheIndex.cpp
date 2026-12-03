@@ -7,6 +7,7 @@
 #include "Etterna/Singletons/GameManager.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "SongCacheIndex.h"
+#include "OsuCacheRefresh.h"
 #include "arch/LoadingWindow/LoadingWindow.h"
 #include "Etterna/Globals/SpecialFiles.h"
 #include "Etterna/Models/Misc/CommonMetrics.h"
@@ -55,6 +56,9 @@ const unsigned int CACHE_DB_VERSION = 248;
 SongCacheIndex* SONGINDEX; // global and accessible from anywhere in our program
 
 namespace {
+
+// Row name of the osu! loader in the loader_versions table.
+constexpr const char* kOsuLoaderName = "osu";
 
 constexpr uint32_t kMultiKeyBlobMagic = 0x4D4B4331u; // "MKC1"
 constexpr size_t kMultiKeyBlobBytes =
@@ -993,8 +997,76 @@ SongCacheIndex::CreateDBTables() const
 		db->exec("INSERT INTO dbinfo VALUES (NULL, " +
 				 std::to_string(CACHE_DB_VERSION) + ")");
 		EnsureMultiKeyTables();
+		EnsureLoaderVersionTable();
+		// A new database holds no osu! rows from an older loader.
+		WriteOsuLoaderVersionUnlocked(OsuCacheRefresh::loaderVersion);
 	} catch (SQLite::Exception& e) {
 		Locator::getLogger()->warn("Failed to create Cache DB Tables: {}",
+								   e.what());
+	}
+}
+
+// Kept apart from dbinfo: that table holds one row that older builds read by
+// position, and a database that lacks this table is a valid older database.
+void
+SongCacheIndex::EnsureLoaderVersionTable() const
+{
+	if (db == nullptr) {
+		return;
+	}
+	try {
+		db->exec("CREATE TABLE IF NOT EXISTS loader_versions ("
+				 "name TEXT PRIMARY KEY, "
+				 "version INTEGER NOT NULL) WITHOUT ROWID");
+	} catch (SQLite::Exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to create loader version Cache DB Table: {}", e.what());
+	}
+}
+
+int
+SongCacheIndex::GetOsuLoaderVersion() const
+{
+	if (db == nullptr) {
+		return 0;
+	}
+	try {
+		SQLite::Statement q(
+		  *db, "SELECT version FROM loader_versions WHERE name = ?");
+		q.bind(1, kOsuLoaderName);
+		if (q.executeStep()) {
+			return q.getColumn(0).getInt();
+		}
+	} catch (std::exception& e) {
+		// Reporting the oldest version reads the osu! songs again, which is
+		// slower than trusting the rows but never leaves a stale row in use.
+		Locator::getLogger()->warn("Failed to read osu loader version: {}",
+								   e.what());
+	}
+	return 0;
+}
+
+void
+SongCacheIndex::SetOsuLoaderVersion(int version) const
+{
+	std::lock_guard<std::mutex> cacheWriteLock(m_CacheWriteMutex);
+	WriteOsuLoaderVersionUnlocked(version);
+}
+
+void
+SongCacheIndex::WriteOsuLoaderVersionUnlocked(int version) const
+{
+	if (db == nullptr) {
+		return;
+	}
+	try {
+		SQLite::Statement q(
+		  *db, "INSERT OR REPLACE INTO loader_versions VALUES (?, ?)");
+		q.bind(1, kOsuLoaderName);
+		q.bind(2, version);
+		q.exec();
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn("Failed to store osu loader version: {}",
 								   e.what());
 	}
 }
@@ -1061,6 +1133,7 @@ SongCacheIndex::OpenDB()
 		const unsigned int cacheVersion = qDBInfo.getColumn(1);
 		if (cacheVersion == CACHE_DB_VERSION) {
 			EnsureMultiKeyTables();
+			EnsureLoaderVersionTable();
 			FinishTransaction();
 			return true;
 		}
