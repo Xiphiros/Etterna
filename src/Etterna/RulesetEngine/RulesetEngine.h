@@ -47,6 +47,9 @@ struct ChartNote
 	double tail_sec = 0.0;
 	bool is_hold = false;
 	bool is_mine = false;
+	// A hold the player keeps alive by re-tapping. Only meaningful with
+	// is_hold, and ignored by the Wife3 family.
+	bool is_roll = false;
 };
 
 struct InputSample
@@ -172,6 +175,7 @@ class LiveSession
 		double head_sec = 0.0;
 		double tail_sec = 0.0;
 		bool is_hold = false;
+		bool is_roll = false;
 		bool head_judged = false;
 		bool head_missed = false;
 		double head_offset_ms = 0.0;
@@ -196,6 +200,9 @@ class LiveSession
 		HoldState hold_state = HoldState::None;
 		size_t hold_note_idx = 0;
 		double wife_drop_deadline_sec = 0.0;
+		// Song time at which the active roll runs out of life without
+		// another press.
+		double roll_deadline_sec = 0.0;
 	};
 
 	enum class DueKind
@@ -261,12 +268,14 @@ class LiveSession
 							bool expired,
 							bool overheld,
 							std::vector<JudgementEvent>& out);
+	void ResolveRollTail(int32_t col, std::vector<JudgementEvent>& out);
 	void KillActiveHold(int32_t col, std::vector<JudgementEvent>& out);
 	auto FindHitCandidate(ColumnState& cs, double time_sec) -> int64_t;
 
 	RulesetMetadata metadata_;
 	TimingConfig cfg_;
 	double rate_ = 1.0;
+	double roll_window_sec_ = 0.0;
 	double last_advance_sec_ = 0.0;
 	std::vector<ColumnState> columns_;
 	std::array<int32_t, 6> counts_{};
