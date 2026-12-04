@@ -8,6 +8,7 @@
 #include "Etterna/Models/Songs/Song.h"
 #include "SongCacheIndex.h"
 #include "OsuCacheRefresh.h"
+#include "SongCacheRepair.h"
 #include "arch/LoadingWindow/LoadingWindow.h"
 #include "Etterna/Globals/SpecialFiles.h"
 #include "Etterna/Models/Misc/CommonMetrics.h"
@@ -29,6 +30,7 @@
 #include <cstring>
 #include <ctime>
 #include <numeric>
+#include <set>
 #include <thread>
 
 /*
@@ -57,8 +59,9 @@ SongCacheIndex* SONGINDEX; // global and accessible from anywhere in our program
 
 namespace {
 
-// Row name of the osu! loader in the loader_versions table.
+// Row names in the loader_versions table.
 constexpr const char* kOsuLoaderName = "osu";
+constexpr const char* kChartRowCheckName = "chart-row-check";
 
 constexpr uint32_t kMultiKeyBlobMagic = 0x4D4B4331u; // "MKC1"
 constexpr size_t kMultiKeyBlobBytes =
@@ -998,16 +1001,22 @@ SongCacheIndex::CreateDBTables() const
 				 std::to_string(CACHE_DB_VERSION) + ")");
 		EnsureMultiKeyTables();
 		EnsureLoaderVersionTable();
-		// A new database holds no osu! rows from an older loader.
-		WriteOsuLoaderVersionUnlocked(OsuCacheRefresh::loaderVersion);
+		// A new database holds no osu! rows from an older loader and no chart
+		// rows filed under the wrong song.
+		WriteLoaderVersionUnlocked(kOsuLoaderName,
+								   OsuCacheRefresh::loaderVersion);
+		WriteLoaderVersionUnlocked(kChartRowCheckName,
+								   SongCacheRepair::checkVersion);
 	} catch (SQLite::Exception& e) {
 		Locator::getLogger()->warn("Failed to create Cache DB Tables: {}",
 								   e.what());
 	}
 }
 
-// Kept apart from dbinfo: that table holds one row that older builds read by
-// position, and a database that lacks this table is a valid older database.
+// One row per maintenance step that runs once over the whole cache, named after
+// the step: the osu! loader and the chart row check. Kept apart from dbinfo:
+// that table holds one row that older builds read by position, and a database
+// that lacks this table is a valid older database.
 void
 SongCacheIndex::EnsureLoaderVersionTable() const
 {
@@ -1027,34 +1036,54 @@ SongCacheIndex::EnsureLoaderVersionTable() const
 int
 SongCacheIndex::GetOsuLoaderVersion() const
 {
-	if (db == nullptr) {
-		return 0;
-	}
-	try {
-		SQLite::Statement q(
-		  *db, "SELECT version FROM loader_versions WHERE name = ?");
-		q.bind(1, kOsuLoaderName);
-		if (q.executeStep()) {
-			return q.getColumn(0).getInt();
-		}
-	} catch (std::exception& e) {
-		// Reporting the oldest version reads the osu! songs again, which is
-		// slower than trusting the rows but never leaves a stale row in use.
-		Locator::getLogger()->warn("Failed to read osu loader version: {}",
-								   e.what());
-	}
-	return 0;
+	return ReadLoaderVersion(kOsuLoaderName);
 }
 
 void
 SongCacheIndex::SetOsuLoaderVersion(int version) const
 {
 	std::lock_guard<std::mutex> cacheWriteLock(m_CacheWriteMutex);
-	WriteOsuLoaderVersionUnlocked(version);
+	WriteLoaderVersionUnlocked(kOsuLoaderName, version);
+}
+
+int
+SongCacheIndex::GetChartRowCheckVersion() const
+{
+	return ReadLoaderVersion(kChartRowCheckName);
 }
 
 void
-SongCacheIndex::WriteOsuLoaderVersionUnlocked(int version) const
+SongCacheIndex::SetChartRowCheckVersion(int version) const
+{
+	std::lock_guard<std::mutex> cacheWriteLock(m_CacheWriteMutex);
+	WriteLoaderVersionUnlocked(kChartRowCheckName, version);
+}
+
+int
+SongCacheIndex::ReadLoaderVersion(const char* name) const
+{
+	if (db == nullptr) {
+		return 0;
+	}
+	try {
+		SQLite::Statement q(
+		  *db, "SELECT version FROM loader_versions WHERE name = ?");
+		q.bind(1, name);
+		if (q.executeStep()) {
+			return q.getColumn(0).getInt();
+		}
+	} catch (std::exception& e) {
+		// Reporting the oldest version runs the refresh or the check again,
+		// which is slower than trusting the rows but never leaves a stale or
+		// misfiled row in use.
+		Locator::getLogger()->warn(
+		  "Failed to read loader version '{}': {}", name, e.what());
+	}
+	return 0;
+}
+
+void
+SongCacheIndex::WriteLoaderVersionUnlocked(const char* name, int version) const
 {
 	if (db == nullptr) {
 		return;
@@ -1062,13 +1091,93 @@ SongCacheIndex::WriteOsuLoaderVersionUnlocked(int version) const
 	try {
 		SQLite::Statement q(
 		  *db, "INSERT OR REPLACE INTO loader_versions VALUES (?, ?)");
-		q.bind(1, kOsuLoaderName);
+		q.bind(1, name);
 		q.bind(2, version);
 		q.exec();
 	} catch (std::exception& e) {
-		Locator::getLogger()->warn("Failed to store osu loader version: {}",
-								   e.what());
+		Locator::getLogger()->warn(
+		  "Failed to store loader version '{}': {}", name, e.what());
 	}
+}
+
+auto
+SongCacheIndex::RemoveMisfiledCharts() const -> MisfiledCharts
+{
+	MisfiledCharts result;
+	if (db == nullptr) {
+		return result;
+	}
+	std::lock_guard<std::mutex> cacheWriteLock(m_CacheWriteMutex);
+	// The folders of the songs that own the removed charts, and later of every
+	// song left without a chart. Ordered, so a start is repeatable.
+	std::set<std::string> songDirs;
+	try {
+		// The rows are collected first and deleted afterwards: the decision
+		// is made in C++ by the rule the tests cover, and no statement stays
+		// open over the table it deletes from.
+		std::vector<int64_t> badChartIds;
+		{
+			SQLite::Statement q(
+			  *db,
+			  "SELECT s.id, s.STEPFILENAME, g.DIR, g.ID FROM steps s LEFT "
+			  "JOIN songs g ON g.ID = s.SONGID");
+			while (q.executeStep()) {
+				const auto ownerless = q.getColumn(3).isNull();
+				const std::string chartFile =
+				  q.getColumn(1).isNull() ? std::string()
+										  : q.getColumn(1).getString();
+				const std::string songDir =
+				  q.getColumn(2).isNull() ? std::string()
+										  : q.getColumn(2).getString();
+				if (!ownerless &&
+					!SongCacheRepair::isMisfiled(songDir, chartFile)) {
+					continue;
+				}
+				badChartIds.push_back(q.getColumn(0).getInt64());
+				const auto ownerDir = SongCacheRepair::chartFolder(chartFile);
+				if (!ownerDir.empty()) {
+					songDirs.insert(ownerDir);
+				}
+			}
+		}
+		{
+			SQLite::Statement deleteTiming(
+			  *db,
+			  "DELETE FROM timingdatas WHERE ID = (SELECT TIMINGDATAID FROM "
+			  "steps WHERE id = ?)");
+			SQLite::Statement deleteChart(*db,
+										  "DELETE FROM steps WHERE id = ?");
+			for (const auto chartId : badChartIds) {
+				deleteTiming.reset();
+				deleteTiming.bind(1, chartId);
+				deleteTiming.exec();
+				deleteChart.reset();
+				deleteChart.bind(1, chartId);
+				deleteChart.exec();
+				++result.removedCharts;
+			}
+		}
+		// A song without a chart row is read again whatever left it empty:
+		// it held only foreign charts, lost its own to this check, or had its
+		// rows dropped when they were written.
+		{
+			SQLite::Statement q(
+			  *db,
+			  "SELECT DIR FROM songs g WHERE NOT EXISTS (SELECT 1 FROM steps s "
+			  "WHERE s.SONGID = g.ID)");
+			while (q.executeStep()) {
+				if (!q.getColumn(0).isNull()) {
+					songDirs.insert(q.getColumn(0).getString());
+				}
+			}
+		}
+		result.completed = true;
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to remove misfiled charts from Cache DB: {}", e.what());
+	}
+	result.songDirs.assign(songDirs.begin(), songDirs.end());
+	return result;
 }
 
 void
