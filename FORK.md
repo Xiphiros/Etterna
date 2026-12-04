@@ -9,6 +9,12 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.4.4] - 2026-12-04 (based on Etterna 0.75.1)
+
+### Fixed
+
+- A song loaded from osu! files whose chart places storyboard sounds plays its music again; since 0.4.2 such a song played only those sounds when its music was an ogg file or an mp3 without a variable-bitrate header.
+
 ## [0.4.3] - 2026-12-04 (based on Etterna 0.75.1)
 
 ### Added
