@@ -1454,7 +1454,8 @@ Player::UpdateHoldNotes(int iSongRow,
 		static auto* pVolume =
 		  Preference<float>::GetPreferenceByName("SoundVolumeMaster");
 		if (pVolume != nullptr) {
-			static auto fVol = pVolume->Get();
+			// Read on every call, like the extra factor in PlayKeysound.
+			const auto fVol = pVolume->Get();
 
 			if (trtn.pTN->iKeysoundIndex >= 0 &&
 				trtn.pTN->iKeysoundIndex <
@@ -1969,7 +1970,10 @@ Player::PlayKeysound(const TapNote& tn, TapNoteScore score)
 		m_vKeysounds[tn.iKeysoundIndex].Play(false);
 		static auto* pVolume =
 		  Preference<float>::GetPreferenceByName("SoundVolumeMaster");
-		static auto fVol = pVolume->Get();
+		// The mixer already scales every sound by the master volume; this
+		// extra factor keeps note sounds below the music by the master volume
+		// and is read on every call so that balance follows the setting.
+		const auto fVol = pVolume->Get();
 		m_vKeysounds[tn.iKeysoundIndex].SetProperty("Volume", fVol);
 	}
 }
