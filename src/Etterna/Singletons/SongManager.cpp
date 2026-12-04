@@ -604,6 +604,30 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 		return RereadReason::None;
 	};
 
+	// The loader threads take one contiguous range of the list each, and a
+	// song that is read again takes far longer than one that is only checked.
+	// Spreading those songs over the list gives every thread its share.
+	{
+		std::vector<bool> readsAgain;
+		readsAgain.reserve(cache.size());
+		auto readAgainCount = 0;
+		for (const auto* entry : cache) {
+			const auto again =
+			  rereadReason(entry->second) != RereadReason::None;
+			readsAgain.push_back(again);
+			readAgainCount += again ? 1 : 0;
+		}
+		if (readAgainCount > 0) {
+			const auto order = SongCacheRepair::spreadOrder(readsAgain);
+			decltype(cache) spread;
+			spread.reserve(cache.size());
+			for (const auto index : order) {
+				spread.push_back(cache[index]);
+			}
+			cache = std::move(spread);
+		}
+	}
+
 	std::function<void(
 	  std::pair<
 		vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>,
