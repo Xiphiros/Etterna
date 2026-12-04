@@ -2231,6 +2231,16 @@ class LunaSong : public Luna<Song>
 		lua_pushstring(L, p->GetSongDir().c_str());
 		return 1;
 	}
+	/* Returns the number of entries in the song's keysound list, 0 when it
+	 * has none. The osu! loader lists each sound file once, including the
+	 * files its storyboard places; the BMS loader lists each name its notes
+	 * use, so two spellings of one file count twice; SM and SSC files list
+	 * what their keysound tag declares. The count is not of notes. */
+	static int GetNumKeysounds(T* p, lua_State* L)
+	{
+		lua_pushnumber(L, static_cast<lua_Number>(p->m_vsKeysoundFile.size()));
+		return 1;
+	}
 	static int GetMusicPath(T* p, lua_State* L)
 	{
 		const auto& s = p->GetMusicPath();
@@ -2633,6 +2643,7 @@ class LunaSong : public Luna<Song>
 		ADD_METHOD(GetAllSteps);
 		ADD_METHOD(GetStepsByStepsType);
 		ADD_METHOD(GetSongDir);
+		ADD_METHOD(GetNumKeysounds);
 		ADD_METHOD(GetMusicPath);
 		ADD_METHOD(GetBannerPath);
 		ADD_METHOD(GetBackgroundPath);
