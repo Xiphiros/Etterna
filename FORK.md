@@ -9,6 +9,16 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.4.3] - 2026-12-04 (based on Etterna 0.75.1)
+
+### Added
+
+- Themes can read how many entries a song's keysound list has, through the Lua method `Song:GetNumKeysounds`.
+
+### Fixed
+
+- A change of the master volume changes at once how loud the sounds on notes are against the music, instead of after a restart.
+
 ## [0.4.2] - 2026-12-04 (based on Etterna 0.75.1)
 
 ### Added
