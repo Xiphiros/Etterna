@@ -20,6 +20,7 @@
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/Songs/OsuCacheRefresh.h"
 #include "Etterna/Models/Songs/SongCacheIndex.h"
+#include "Etterna/Models/Songs/SongCacheRepair.h"
 #include "SongManager.h"
 #include "Etterna/Models/Songs/SongUtil.h"
 #include "Etterna/Models/Training/BenchmarkKeySet.h"
@@ -542,6 +543,25 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	const auto storedOsuLoaderVersion = SONGINDEX->GetOsuLoaderVersion();
 	std::atomic<int> refreshedOsuSongs{ 0 };
 	std::atomic<int> droppedOsuRows{ 0 };
+	std::atomic<int> repairedSongs{ 0 };
+	std::atomic<int> droppedRepairRows{ 0 };
+	// Chart rows filed under the wrong song are removed before any song row is
+	// loaded or written: a new song row takes the next free id, which can be
+	// the id a stray chart row still points at, and that song would then show
+	// the stray chart. The songs that lost a chart, or never had one, are read
+	// again from their folders. Only the main thread writes the set; the
+	// loader threads read it.
+	const auto runsChartRowCheck = SONGINDEX->GetChartRowCheckVersion() <
+								   SongCacheRepair::checkVersion;
+	auto removedChartRows = 0;
+	auto chartRowCheckCompleted = false;
+	std::unordered_set<std::string> repairDirs;
+	if (runsChartRowCheck) {
+		const auto misfiled = SONGINDEX->RemoveMisfiledCharts();
+		removedChartRows = misfiled.removedCharts;
+		chartRowCheckCompleted = misfiled.completed;
+		repairDirs.insert(misfiled.songDirs.begin(), misfiled.songDirs.end());
+	}
 	if (PREFSMAN->m_bFastLoad) {
 		SONGINDEX->LoadCache(ld, cache);
 	}
@@ -553,13 +573,48 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	}
 	auto onePercent = std::max(static_cast<int>(cache.size() / 100), 1);
 
+	// Why a cached song is read from its folder again, decided in one place
+	// for the loader threads and for the ordering below. A song both stale and
+	// flagged by the chart row check counts as stale.
+	enum class RereadReason
+	{
+		None,
+		OsuLoader,
+		ChartRows
+	};
+	const auto rereadReason =
+	  [storedOsuLoaderVersion, &repairDirs](const Song* song) -> RereadReason {
+		std::vector<std::string> chartFiles;
+		if (storedOsuLoaderVersion < OsuCacheRefresh::loaderVersion) {
+			for (const auto* steps : song->GetAllSteps()) {
+				if (steps != nullptr) {
+					chartFiles.emplace_back(steps->GetFilename());
+				}
+			}
+		}
+		if (OsuCacheRefresh::needsRefresh(storedOsuLoaderVersion,
+										  OsuCacheRefresh::loaderVersion,
+										  song->m_sSongFileName,
+										  chartFiles)) {
+			return RereadReason::OsuLoader;
+		}
+		if (repairDirs.count(song->GetSongDir()) != 0) {
+			return RereadReason::ChartRows;
+		}
+		return RereadReason::None;
+	};
+
 	std::function<void(
 	  std::pair<
 		vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>,
 		vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>>,
 	  ThreadData*)>
 	  callback =
-		[storedOsuLoaderVersion, &refreshedOsuSongs, &droppedOsuRows](
+		[rereadReason,
+		 &refreshedOsuSongs,
+		 &droppedOsuRows,
+		 &repairedSongs,
+		 &droppedRepairRows](
 		  std::pair<
 			vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>,
 			vectorIt<std::pair<std::pair<std::string, unsigned int>, Song*>*>>
@@ -589,45 +644,39 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 				// the cache row, trusted cache or not.
 				const auto verifyHash = !PREFSMAN->m_bBlindlyTrustCache.Get() ||
 										SongManager::IsPrivateSongDir(dir);
-				std::vector<std::string> chartFiles;
-				if (storedOsuLoaderVersion < OsuCacheRefresh::loaderVersion) {
-					for (const auto* steps : pNewSong->GetAllSteps()) {
-						if (steps != nullptr) {
-							chartFiles.emplace_back(steps->GetFilename());
-						}
-					}
-				}
-				const auto needsOsuRefresh =
-				  OsuCacheRefresh::needsRefresh(storedOsuLoaderVersion,
-												OsuCacheRefresh::loaderVersion,
-												pNewSong->m_sSongFileName,
-												chartFiles);
+				const auto reason = rereadReason(pNewSong);
+				const auto readsAgain = reason != RereadReason::None;
 				const auto folderMissing =
 				  !FILEMAN->IsADirectory(dir.substr(0, dir.length() - 1));
 				if (folderMissing ||
 					(verifyHash &&
 					 pair->first.second != GetHashForDirectory(dir))) {
-					// The loader version is stored once for the whole cache, so
-					// an old-loader osu! row skipped now would keep its old
-					// data on every later start, whenever its folder comes
-					// back. Deleting the row makes that song load fresh then.
-					const auto dropsStaleOsuRow =
-					  folderMissing && needsOsuRefresh;
-					if (PREFSMAN->m_bShrinkSongCache || dropsStaleOsuRow) {
+					// The loader and check versions are stored once for the
+					// whole cache, so a row that has to be read again and is
+					// skipped now would keep its old data on every later
+					// start, whenever its folder comes back. Deleting the row
+					// makes that song load fresh then.
+					const auto dropsStaleRow = folderMissing && readsAgain;
+					if (PREFSMAN->m_bShrinkSongCache || dropsStaleRow) {
 						SONGINDEX->DeleteSongFromDBByDir(dir);
 					}
-					if (dropsStaleOsuRow) {
-						++droppedOsuRows;
+					if (dropsStaleRow) {
+						if (reason == RereadReason::OsuLoader) {
+							++droppedOsuRows;
+						} else {
+							++droppedRepairRows;
+						}
 					}
 					delete pair->second;
 					continue;
 				}
 				// A row written by an older osu! loader holds data the current
-				// loader stores differently. The folder is read again and its
-				// row rewritten with the date the old row held; every other
-				// format keeps its row.
+				// loader stores differently, and a song the chart row check
+				// flagged lost or never had charts of its own. The folder is
+				// read again and its row rewritten with the date the old row
+				// held; every other row is kept.
 				auto freshlyLoaded = false;
-				if (needsOsuRefresh) {
+				if (readsAgain) {
 					if (!refreshCalc) {
 						refreshCalc = std::make_unique<Calc>();
 					}
@@ -639,7 +688,11 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 						delete pNewSong;
 						pNewSong = freshSong;
 						freshlyLoaded = true;
-						++refreshedOsuSongs;
+						if (reason == RereadReason::OsuLoader) {
+							++refreshedOsuSongs;
+						} else {
+							++repairedSongs;
+						}
 					} else {
 						// The cached song stays in the list: a failed read
 						// must not remove a song the player had.
@@ -704,6 +757,22 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 		  OsuCacheRefresh::loaderVersion,
 		  storedOsuLoaderVersion,
 		  droppedOsuRows.load());
+	}
+	// The check version is one value for the whole cache as well: a song whose
+	// folder is missing loses its row, and one that fails to load keeps the
+	// song its cached row gave it for this start. The marker is written inside
+	// the start-up transaction that holds the removed rows and the rewritten
+	// ones, so a start that ends early leaves the old marker and the old rows
+	// together. A check that stopped on an error leaves the marker alone and
+	// runs again on the next start.
+	if (runsChartRowCheck && chartRowCheckCompleted) {
+		SONGINDEX->SetChartRowCheckVersion(SongCacheRepair::checkVersion);
+		Locator::getLogger()->info(
+		  "Removed {} chart rows filed under the wrong song and read {} songs "
+		  "again; deleted {} cache rows whose song folder is missing",
+		  removedChartRows,
+		  repairedSongs.load(),
+		  droppedRepairRows.load());
 	}
 	SONGINDEX->delay_save_cache = false;
 	BackfillMultiKeyRatings(ld);
