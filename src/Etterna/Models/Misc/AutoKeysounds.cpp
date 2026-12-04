@@ -207,11 +207,12 @@ AutoKeysounds::FinishLoading()
 			delete pChain;
 		}
 
-		// The read-ahead buffer wraps the music together with its chain. The
-		// chain ends a sound on any negative read, and an empty buffer
-		// answers WOULD_BLOCK, so music buffered inside the chain would end
-		// at its first read. The buffer stays below the effects filters, so
-		// effects aren't delayed. A chain without music plays unbuffered.
+		// The read-ahead buffer wraps the music, and its chain when it has
+		// one. The chain ends a sound on any negative read, and an empty
+		// buffer answers WOULD_BLOCK, so music buffered inside the chain
+		// would end at its first read. The buffer stays below the effects
+		// filters, so effects aren't delayed. A chain without music plays
+		// unbuffered.
 		if (bHasMusic) {
 			m_pSharedSound = new RageSoundReader_ThreadedBuffer(m_pSharedSound);
 		}
