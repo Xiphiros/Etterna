@@ -1108,8 +1108,8 @@ SongCacheIndex::RemoveMisfiledCharts() const -> MisfiledCharts
 		return result;
 	}
 	std::lock_guard<std::mutex> cacheWriteLock(m_CacheWriteMutex);
-	// The folders of the songs that own the removed charts, and later of every
-	// song left without a chart. Ordered, so a start is repeatable.
+	// The folders of the songs that own or hold the removed charts, and later
+	// of every song left without a chart. Ordered, so a start is repeatable.
 	std::set<std::string> songDirs;
 	try {
 		// The rows are collected first and deleted afterwards: the decision
@@ -1138,13 +1138,23 @@ SongCacheIndex::RemoveMisfiledCharts() const -> MisfiledCharts
 				if (!ownerDir.empty()) {
 					songDirs.insert(ownerDir);
 				}
+				// The cache keeps one chart per song, difficulty, type and
+				// name, so the holding song can lack its own chart that matches
+				// the stray row; it is read again as well.
+				if (!ownerless) {
+					songDirs.insert(songDir);
+				}
 			}
 		}
 		{
+			// The timing id of a bad row can name a timing row that another
+			// chart uses, so a timing row is deleted only when no other chart
+			// points at it.
 			SQLite::Statement deleteTiming(
 			  *db,
 			  "DELETE FROM timingdatas WHERE ID = (SELECT TIMINGDATAID FROM "
-			  "steps WHERE id = ?)");
+			  "steps WHERE id = ?1) AND NOT EXISTS (SELECT 1 FROM steps "
+			  "WHERE TIMINGDATAID = timingdatas.ID AND id != ?1)");
 			SQLite::Statement deleteChart(*db,
 										  "DELETE FROM steps WHERE id = ?");
 			for (const auto chartId : badChartIds) {
@@ -1157,9 +1167,9 @@ SongCacheIndex::RemoveMisfiledCharts() const -> MisfiledCharts
 				++result.removedCharts;
 			}
 		}
-		// A song without a chart row is read again whatever left it empty:
-		// it held only foreign charts, lost its own to this check, or had its
-		// rows dropped when they were written.
+		// A song without a chart row is read again whatever left it empty: it
+		// held only stray charts, or its own rows were filed under another
+		// song or never stored.
 		{
 			SQLite::Statement q(
 			  *db,
