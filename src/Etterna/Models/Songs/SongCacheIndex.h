@@ -83,8 +83,8 @@ class SongCacheIndex
 	void SetChartRowCheckVersion(int version) const;
 
 	/* What RemoveMisfiledCharts did: how many chart rows it deleted, and the
-	 * folders of the songs that have to be read again because they lost, or
-	 * never had, a chart row of their own. */
+	 * folders of the songs that have to be read again: the songs that own or
+	 * held a deleted row, and every song left without a chart row. */
 	struct MisfiledCharts
 	{
 		int removedCharts{ 0 };
