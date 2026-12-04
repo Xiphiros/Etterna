@@ -18,7 +18,7 @@ below. The changes are not offered to the upstream project.
 
 ### Changed
 
-- The first start after updating reads every song loaded from osu! files again, keeping its date added, so it gets the osu! changes in this release; with thousands of such songs that start takes several minutes, and every song folder has to stay in place for it, because an osu! song whose folder is missing then counts as newly added when the folder returns.
+- The first start after updating reads every song loaded from osu! files again, keeping its date added, so it gets the osu! changes in this release; with thousands of such songs that start takes several minutes, and every song folder has to stay in place for it, because a song that start reads again counts as newly added if its folder is missing then and returns later.
 
 ### Fixed
 
