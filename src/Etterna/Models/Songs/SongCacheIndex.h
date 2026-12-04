@@ -10,6 +10,7 @@
 #include <SQLiteCpp/VariadicBind.h>
 
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -31,7 +32,8 @@ class SongCacheIndex
 	void CreateDBTables() const;
 	void EnsureMultiKeyTables() const;
 	void EnsureLoaderVersionTable() const;
-	void WriteOsuLoaderVersionUnlocked(int version) const;
+	int ReadLoaderVersion(const char* name) const;
+	void WriteLoaderVersionUnlocked(const char* name, int version) const;
 	void DeleteSongFromDBByDirUnlocked(const std::string& dir) const;
 	bool DBEmpty{ true };
 	SQLite::Transaction* curTransaction{ nullptr };
@@ -73,6 +75,31 @@ class SongCacheIndex
 	 * this build has no rows to refresh and stores the current version. */
 	int GetOsuLoaderVersion() const;
 	void SetOsuLoaderVersion(int version) const;
+
+	/* The version of the chart row check that last ran on this cache. A
+	 * database without a stored version reports 0. A database created by this
+	 * build holds no bad rows and stores the current version. */
+	int GetChartRowCheckVersion() const;
+	void SetChartRowCheckVersion(int version) const;
+
+	/* What RemoveMisfiledCharts did: how many chart rows it deleted, and the
+	 * folders of the songs that have to be read again because they lost, or
+	 * never had, a chart row of their own. */
+	struct MisfiledCharts
+	{
+		int removedCharts{ 0 };
+		std::vector<std::string> songDirs;
+		// False when the check stopped on an error: rows may be left, so the
+		// check has to run again on the next start.
+		bool completed{ false };
+	};
+
+	/* Deletes every chart row that belongs to no song or whose file lies
+	 * outside the folder of the song that holds it. Must run before any song
+	 * row is added in the same start: a new song row can take the id that a
+	 * stray chart row still points at. A failure is logged and the result
+	 * holds what was found until then. */
+	auto RemoveMisfiledCharts() const -> MisfiledCharts;
 
 	bool LoadMultiKeyRating(const std::string& chartkey,
 							StepsMultiKeyCache& out) const;
