@@ -548,9 +548,9 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 	// Chart rows filed under the wrong song are removed before any song row is
 	// loaded or written: a new song row takes the next free id, which can be
 	// the id a stray chart row still points at, and that song would then show
-	// the stray chart. The songs that lost a chart, or never had one, are read
-	// again from their folders. Only the main thread writes the set; the
-	// loader threads read it.
+	// the stray chart. The songs that own or held a stray chart, and every
+	// song left without a chart, are read again from their folders. Only the
+	// main thread writes the set; the loader threads read it.
 	const auto runsChartRowCheck = SONGINDEX->GetChartRowCheckVersion() <
 								   SongCacheRepair::checkVersion;
 	auto removedChartRows = 0;
@@ -696,9 +696,9 @@ SongManager::InitSongsFromDisk(LoadingWindow* ld)
 				}
 				// A row written by an older osu! loader holds data the current
 				// loader stores differently, and a song the chart row check
-				// flagged lost or never had charts of its own. The folder is
-				// read again and its row rewritten with the date the old row
-				// held; every other row is kept.
+				// flagged can lack charts of its own. The folder is read again
+				// and its row rewritten with the date the old row held; every
+				// other row is kept.
 				auto freshlyLoaded = false;
 				if (readsAgain) {
 					if (!refreshCalc) {
