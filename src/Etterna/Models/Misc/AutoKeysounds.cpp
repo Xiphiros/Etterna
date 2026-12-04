@@ -151,14 +151,11 @@ AutoKeysounds::LoadTracks(const Song* pSong,
 		vpSounds.push_back(pSongReader);
 	}
 
+	// FinishLoading adds the read-ahead buffer, above the sound chain when
+	// the song has one, so the music returned here reads from its decoder
+	// directly.
 	if (vpSounds.size() == 1) {
-		auto pSongReader = vpSounds[0];
-
-		// Load the buffering filter before the effects filters, so effects
-		// aren't delayed.
-		pSongReader = new RageSoundReader_Extend(pSongReader);
-		pSongReader = new RageSoundReader_ThreadedBuffer(pSongReader);
-		pShared = pSongReader;
+		pShared = new RageSoundReader_Extend(vpSounds[0]);
 	} else if (!vpSounds.empty()) {
 		auto* pMerge = new RageSoundReader_Merge;
 
@@ -166,13 +163,7 @@ AutoKeysounds::LoadTracks(const Song* pSong,
 			pMerge->AddSound(so);
 		pMerge->Finish(SOUNDMAN->GetDriverSampleRate());
 
-		RageSoundReader* pSongReader = pMerge;
-
-		// Load the buffering filter before the effects filters, so effects
-		// aren't delayed.
-		pSongReader = new RageSoundReader_Extend(pSongReader);
-		pSongReader = new RageSoundReader_ThreadedBuffer(pSongReader);
-		pShared = pSongReader;
+		pShared = new RageSoundReader_Extend(pMerge);
 	}
 
 	return;
@@ -195,12 +186,14 @@ AutoKeysounds::FinishLoading()
 		LoadAutoplaySoundsInto(pChain);
 		LoadStoryboardSoundsInto(pChain);
 
+		const auto bHasMusic = m_pSharedSound != nullptr;
+
 		// A song without a music file has no shared sound, so its chain
 		// stands in for the music even when it holds no sound at all.
 		// RageSoundReader_Extend pads the end of the chain with silence under
 		// the Continue stop mode, which is how the song position keeps moving.
-		if (pChain->GetNumSounds() > 0 || (m_pSharedSound == nullptr)) {
-			if (m_pSharedSound != nullptr) {
+		if (pChain->GetNumSounds() > 0 || !bHasMusic) {
+			if (bHasMusic) {
 				// The chain plays copies of its sounds, made afresh on every
 				// seek, so the exact-seek setting gameplay asks for must be on
 				// the music it copies from.
@@ -212,6 +205,15 @@ AutoKeysounds::FinishLoading()
 			m_pSharedSound = new RageSoundReader_Extend(pChain);
 		} else {
 			delete pChain;
+		}
+
+		// The read-ahead buffer wraps the music together with its chain. The
+		// chain ends a sound on any negative read, and an empty buffer
+		// answers WOULD_BLOCK, so music buffered inside the chain would end
+		// at its first read. The buffer stays below the effects filters, so
+		// effects aren't delayed. A chain without music plays unbuffered.
+		if (bHasMusic) {
+			m_pSharedSound = new RageSoundReader_ThreadedBuffer(m_pSharedSound);
 		}
 	}
 	ASSERT_M(m_pSharedSound != nullptr,
