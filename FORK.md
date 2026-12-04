@@ -9,7 +9,7 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
-## [0.4.2] - 2026-12-03 (based on Etterna 0.75.1)
+## [0.4.2] - 2026-12-04 (based on Etterna 0.75.1)
 
 ### Added
 
@@ -18,13 +18,14 @@ below. The changes are not offered to the upstream project.
 
 ### Changed
 
-- The first start after updating reads every song loaded from osu! files again, keeping its date added, so it gets the osu! changes in this release; keep every song folder in place for that start, because an osu! song whose folder is missing then counts as newly added when the folder returns.
+- The first start after updating reads every song loaded from osu! files again, keeping its date added, so it gets the osu! changes in this release; with thousands of such songs that start takes several minutes, and every song folder has to stay in place for it, because an osu! song whose folder is missing then counts as newly added when the folder returns.
 
 ### Fixed
 
 - Under osu!, StepMania and Quaver rules a roll stays alive while it is tapped, as under Wife3, and its end scores the same as its start, instead of counting each tap as letting go and ending the roll in a miss.
 - Each chart of a song loaded from osu! files plays its own audio file when the charts name different files, instead of every chart playing the first chart's audio.
 - The charts of a song loaded from osu! files take their difficulty slots from easiest to hardest instead of in file-name order.
+- Charts that the song cache had filed under another song, or under no song, are back under their own song: the first start after updating removes those entries and reads the affected songs again, keeping their date added.
 
 ## [0.4.1] - 2026-12-03 (based on Etterna 0.75.1)
 
