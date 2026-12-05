@@ -525,6 +525,30 @@ TestPlacement()
 	CheckEq(h[19294], 0, "placement: an unknown character is empty");
 }
 
+// Keys 5 to 7 of a seven-key row are heard like keys 1 to 4.
+void
+TestSevenColumnRows()
+{
+	ClickTrackSynth::Input input;
+	input.bpm = 120.0;
+	input.mode = ClickTrackSynth::Mode::Pattern;
+	input.rows.assign(16, std::string(7, '0'));
+	const std::vector<std::int16_t> silent = ClickTrackSynth::synthesize(input);
+
+	input.rows[2] = "0000010";
+	Check(ClickTrackSynth::synthesize(input) != silent,
+		  "seven columns: a tap on key 6 clicks");
+	input.rows[2] = "0000001";
+	Check(ClickTrackSynth::synthesize(input) != silent,
+		  "seven columns: a tap on key 7 clicks");
+	input.rows[2] = "0000101";
+	const std::vector<std::int16_t> rightChord =
+	  ClickTrackSynth::synthesize(input);
+	input.rows[2] = "1010000";
+	Check(rightChord == ClickTrackSynth::synthesize(input),
+		  "seven columns: keys 5 and 7 click like keys 1 and 3");
+}
+
 void
 TestClipping()
 {
@@ -662,6 +686,7 @@ main()
 	TestDuration();
 	TestInvalidAndEmpty();
 	TestPlacement();
+	TestSevenColumnRows();
 	TestClipping();
 	TestDeterminism();
 	TestMetronomeGrid();
