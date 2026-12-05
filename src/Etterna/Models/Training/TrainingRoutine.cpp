@@ -164,6 +164,43 @@ isCountedPass(const ScoreAttempt& a) -> bool
 		case VerdictKind::Demoted:
 		case VerdictKind::SoftFailWarning:
 		case VerdictKind::NotPassed:
+		case VerdictKind::ClosedForDay:
+			return false;
+	}
+	return false;
+}
+
+// True when the progression counted the attempt as a miss of its hand, which
+// closes the hand for the play day. The verdict decides, not the play's
+// numbers: a failing play of a closed hand is ClosedForDay and is no miss.
+auto
+isMissAttempt(const ScoreAttempt& a) -> bool
+{
+	return a.verdict.kind == VerdictKind::Demoted ||
+		   a.verdict.kind == VerdictKind::SoftFailWarning;
+}
+
+// True when the progression counted the attempt: a pass, a miss, or a play at
+// the working tempo that was only not a pass. The attempts the rules ignore
+// (another tempo, an incomplete play, non-finite metrics, a closed hand) are
+// not counted, though playedToday is true for them on the step's chart.
+auto
+isCountedAttempt(const ScoreAttempt& a) -> bool
+{
+	switch (a.verdict.kind) {
+		case VerdictKind::CleanPassProgress:
+		case VerdictKind::CleanPassAtMaxBpm:
+		case VerdictKind::Advanced:
+		case VerdictKind::CappedByOtherHand:
+		case VerdictKind::Demoted:
+		case VerdictKind::SoftFailWarning:
+		case VerdictKind::NotPassed:
+			return true;
+		case VerdictKind::None:
+		case VerdictKind::NonFiniteIgnored:
+		case VerdictKind::OffWorkingBpm:
+		case VerdictKind::IncompleteIgnored:
+		case VerdictKind::ClosedForDay:
 			return false;
 	}
 	return false;
@@ -285,6 +322,36 @@ latestPassedChartToday(const std::vector<ScoreAttempt>& attempts,
 	return latest;
 }
 
+// The chart of the latest attempt of the step's hand from today that the
+// predicate accepts, whose chart the catalog holds, or null when there is none.
+// A both-hands step reads the attempts of either hand, each as its own attempt:
+// a miss of one hand misses the step whatever the other hand did.
+auto
+latestChartTodayWhere(const std::vector<ScoreAttempt>& attempts,
+					  const Benchmark::CatalogIndex& catalog,
+					  std::string_view pillar,
+					  std::string_view stepHand,
+					  std::string_view today,
+					  int dayStartHour,
+					  bool (*accepts)(const ScoreAttempt&))
+  -> const Benchmark::Chart*
+{
+	if (today.empty()) {
+		return nullptr;
+	}
+	const Benchmark::Chart* latest = nullptr;
+	for (const ScoreAttempt& a : attempts) {
+		if (!accepts(a) || !isDatedOn(a.dateTime, today, dayStartHour)) {
+			continue;
+		}
+		if (const Benchmark::Chart* chart =
+			  findChartOfStep(catalog, a.chartKey, pillar, stepHand)) {
+			latest = chart;
+		}
+	}
+	return latest;
+}
+
 // What today's attempts say about one chart, whether or not they passed.
 struct TodayActivity
 {
@@ -331,8 +398,17 @@ todayActivityOfChart(const std::vector<ScoreAttempt>& attempts,
 	return activity;
 }
 
-// The first step that is not done is Next, whether or not it was played; the
-// steps after it are Played or Queued.
+// A step is settled once a counted play of its hand is from today: a pass, a
+// miss, or a play that was only not a pass. playedToday is not read, because an
+// ignored play of the step's chart sets it too.
+auto
+isSettled(const RoutineStep& step) -> bool
+{
+	return step.passedToday || step.missedToday || step.countedPlayToday;
+}
+
+// The settled steps show what happened; the first step that is not settled is
+// Next and the others are Queued.
 void
 assignStates(std::vector<RoutineStep>& steps)
 {
@@ -340,11 +416,13 @@ assignStates(std::vector<RoutineStep>& steps)
 	for (RoutineStep& step : steps) {
 		if (step.passedToday) {
 			step.state = StepState::Done;
+		} else if (step.missedToday) {
+			step.state = StepState::Missed;
+		} else if (step.countedPlayToday) {
+			step.state = StepState::Played;
 		} else if (!nextTaken) {
 			step.state = StepState::Next;
 			nextTaken = true;
-		} else if (step.playedToday) {
-			step.state = StepState::Played;
 		} else {
 			step.state = StepState::Queued;
 		}
@@ -373,6 +451,8 @@ stepStateId(StepState state) -> std::string_view
 	switch (state) {
 		case StepState::Done:
 			return "done";
+		case StepState::Missed:
+			return "missed";
 		case StepState::Played:
 			return "played";
 		case StepState::Next:
@@ -413,6 +493,27 @@ buildDailySteps(const EvaluationResult& result,
 		  const Benchmark::Chart* chart = latestPassedChartToday(
 			attempts, catalog, slot.pillar, hand, today, dayStartHour);
 		  step.passedToday = chart != nullptr;
+		  // Without a pass, a counted miss today makes the step that miss's
+		  // chart, wherever the hand's working tempo has moved since.
+		  if (!chart) {
+			  chart = latestChartTodayWhere(attempts,
+											catalog,
+											slot.pillar,
+											hand,
+											today,
+											dayStartHour,
+											isMissAttempt);
+			  step.missedToday = chart != nullptr;
+		  }
+		  step.countedPlayToday =
+			step.passedToday || step.missedToday ||
+			latestChartTodayWhere(attempts,
+								  catalog,
+								  slot.pillar,
+								  hand,
+								  today,
+								  dayStartHour,
+								  isCountedAttempt) != nullptr;
 		  if (!chart) {
 			  chart = findChartFor(catalog, slot.pillar, hand, workingBpm);
 		  }
@@ -498,6 +599,9 @@ summarizeRoutine(std::string_view id, const std::vector<RoutineStep>& fullSteps)
 		total += steps[i].durationSec;
 		if (steps[i].passedToday) {
 			++summary.doneCount;
+		}
+		if (isSettled(steps[i])) {
+			++summary.settledCount;
 		} else {
 			remaining += steps[i].durationSec;
 			if (!summary.firstOpenIndex) {
