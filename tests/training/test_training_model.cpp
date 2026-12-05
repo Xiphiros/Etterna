@@ -617,7 +617,17 @@ testCatalogAgreement()
 		for (std::string_view id : pillarIds) {
 			knownPillar = knownPillar || family.pillarId == id;
 		}
-		check(knownPillar, "pillar of " + family.titleStem + " is known");
+		// A family of a key mode the progression covers must be in the pillar
+		// list. The progression covers the four-key mode only, so the other
+		// families must stay out of it; the change that teaches the progression
+		// another key mode moves that mode's families to the first check.
+		if (family.keyMode == Benchmark::fourKeyModeId) {
+			check(knownPillar, "pillar of " + family.titleStem + " is known");
+		} else {
+			check(!knownPillar,
+				  "the progression does not cover the key mode of " +
+					family.titleStem);
+		}
 		// A family played by both hands yields one attempt per hand.
 		check(family.hand == handLeft || family.hand == handRight ||
 				family.hand == handBoth,
