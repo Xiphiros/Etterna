@@ -44,6 +44,17 @@ writeChartFile(const std::string& title,
 			   const std::vector<std::string>& rows,
 			   const ChartFileOptions& options) -> std::string;
 
+/** As above, with the #NOTES block of the given steps type, for example
+ * "kb7-single". The rows must be as wide as the steps type has columns. */
+auto
+writeChartFile(const std::string& title,
+			   int bpm,
+			   const std::vector<std::string>& rows,
+			   const ChartFileOptions& options,
+			   const std::string& stepsType) -> std::string;
+
+/** The chart file of a catalog chart, with the steps type of its key mode. The
+ * file of a four-key chart is the text of the first overload. */
 auto
 writeChartFile(const Chart& chart, const ChartFileOptions& options)
   -> std::string;
