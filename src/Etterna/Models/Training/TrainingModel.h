@@ -23,6 +23,15 @@
  * hand never works more than one step above the other: a move down pulls the
  * other hand down to within one step of the hand that moved.
  *
+ * A counted play is an attempt the rules do not ignore: finite metrics, played
+ * at the hand's working tempo, completion at or above minCompletionRatio. A
+ * miss is a counted play that moves the hand down by its own failure or is a
+ * tension or spread-gap failure. Per pillar and hand, only the first miss of a
+ * play day counts: it acts as above and closes the hand for the rest of that
+ * play day, and every later attempt of the hand that play day changes nothing.
+ * A pass or a play that is only not a pass does not close the hand, and a
+ * move down caused by the other hand neither closes nor reopens a hand.
+ *
  * Every threshold is a named constant below, and the tempo-to-rating mapping
  * and the rank table are data, so tuning them is an edit of one table.
  *
@@ -54,6 +63,10 @@ constexpr double demoteMaxCbShare = 3.0;
 constexpr int passDaysToAdvance = 2;
 /** This many tension or spread-gap failures in a row demote. */
 constexpr int softFailStreakLimit = 2;
+/** Per pillar and hand, this many misses count in one play day: the first
+ * closes the hand for the rest of that day. The rules are written for one; the
+ * constant names the rule for readers of the rules table. */
+constexpr int countedMissesPerDay = 1;
 /** A hard failure moves the hand down this many tempo steps. */
 constexpr int demoteStepsHard = 2;
 /** A hard failure with an overall score below demoteVeryRoughWifeMax moves the
@@ -73,6 +86,8 @@ static_assert(demoteStepsSoftStreak >= 1 &&
 			  "the severity of the failure");
 static_assert(demoteVeryRoughWifeMax <= demoteOverallWifeMin,
 			  "a very rough overall score must also fail hard");
+static_assert(countedMissesPerDay == 1,
+			  "the replay closes a hand on its first miss of a play day");
 
 /** One point of the tempo-to-rating mapping. Between two points the rating is
  * linear in the tempo; outside the first and last point it is flat. Points are
@@ -231,7 +246,9 @@ struct EvaluationResult
  * value so a caller that no longer needs it can move it in.
  *
  * A pass counts for the play day playDayOf(dateTime, dayStartHour) of its
- * attempt; 0 counts calendar days. Attempts are ordered by their own dateTime
+ * attempt, and so does a miss that closes the hand; 0 counts calendar days.
+ * An attempt whose play day is empty (a date-time of white space only) neither
+ * closes a hand nor is closed. Attempts are ordered by their own dateTime
  * text, not by play day. */
 auto
 evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
