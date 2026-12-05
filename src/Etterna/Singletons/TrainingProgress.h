@@ -164,7 +164,8 @@ class TrainingProgress
 	}
 
 	/** The center-key hand, "left" or "right", the saved plays are measured
-	 * with; the one of the last StartRebuild. */
+	 * with: the one of the last successful StartRebuild, or
+	 * Training::defaultCenterKeyHand before one and after Reset. */
 	[[nodiscard]] auto GetCenterKeyHand() const -> const std::string&
 	{
 		return m_sCenterKeyHand;
