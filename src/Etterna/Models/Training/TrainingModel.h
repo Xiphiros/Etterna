@@ -236,7 +236,7 @@ struct EvaluationResult
 	/** Per pillar id, the attempts of that pillar in evaluation order with
 	 * qualifiesPass, triggersDemote and verdict filled in. Every id in
 	 * pillarIds is present, possibly with an empty list. Attempts of other
-	 * pillars are dropped. */
+	 * pillars are not here: they are in attemptsByLayout or dropped. */
 	std::map<std::string, std::vector<ScoreAttempt>> attemptsByPillar;
 	/** One summary per entry of layoutPillarDefs, in that order, always three:
 	 * an entry without attempts stands at the lowest tempo. Each is the
