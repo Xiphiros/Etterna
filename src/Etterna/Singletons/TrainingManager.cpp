@@ -85,6 +85,21 @@ CurrentDayStartHour() -> int
 			 : Training::clampDayStartHour(profile->m_iDayStartHour);
 }
 
+/** The center-key hand, "left" or "right", of the current profile: the
+ * profile's own setting, or the default when no profile is loaded. */
+auto
+CurrentCenterKeyHand() -> std::string
+{
+	if (PROFILEMAN == nullptr ||
+		PROFILEMAN->GetProfileDir(ProfileSlot_Player1).empty()) {
+		return std::string(Training::defaultCenterKeyHand);
+	}
+	const auto* profile = PROFILEMAN->GetProfile(PLAYER_1);
+	return profile == nullptr
+			 ? std::string(Training::defaultCenterKeyHand)
+			 : Training::validCenterKeyHand(profile->m_sCenterKeyHand);
+}
+
 /** The current play day as "YYYY-MM-DD", from the clock and the formatter that
  * write the date-time of a finished score (DateTime::GetNowDateTime in
  * FillInHighScore, DateTime::GetString in the saved text), read through the
@@ -262,7 +277,8 @@ TrainingManager::UpdateProgressBinding()
 		m_Progress.Reset();
 		return;
 	}
-	m_Progress.StartRebuild(profileId, GetCatalog(), CurrentDayStartHour());
+	m_Progress.StartRebuild(
+	  profileId, GetCatalog(), CurrentDayStartHour(), CurrentCenterKeyHand());
 }
 
 void
@@ -293,6 +309,21 @@ TrainingManager::CheckDayChange(float deltaSeconds)
 		return;
 	}
 	m_fSecondsSinceDayCheck = 0.F;
+	// The center-key hand decides which hand plays the center column of a
+	// both-hands seven-key chart, and every saved play was measured with the
+	// old one, so a bound progress whose hand differs from the profile's
+	// measures every saved score again. The rebuild changes the revision,
+	// which Update announces, and it takes the hour too, so the hour check
+	// below then finds nothing to do.
+	if (!m_sProgressProfileId.empty()) {
+		const auto centerKeyHand = CurrentCenterKeyHand();
+		if (centerKeyHand != m_Progress.GetCenterKeyHand()) {
+			m_Progress.StartRebuild(m_sProgressProfileId,
+									GetCatalog(),
+									CurrentDayStartHour(),
+									centerKeyHand);
+		}
+	}
 	// A profile whose hour differs from the one the progress is evaluated with
 	// (its setting changed, or the profile did) has the progress evaluated
 	// again from the attempts it holds. That changes the revision, which Update
@@ -750,11 +781,14 @@ RankIdAt(int index) -> std::string_view
 
 /** closedToday is true when the hand's miss closed it for playDay. The caller
  * passes the current play day, which it takes from the clock, because the
- * published result does not know the time. */
+ * published result does not know the time. The finger measure
+ * latestSpreadGapMs is pushed only when the hand has finger measures, so a
+ * script that tests it for a number finds none for a hand without. */
 void
 PushHand(lua_State* L,
 		 const Training::HandProgress& hand,
-		 const std::string& playDay)
+		 const std::string& playDay,
+		 bool hasFingerMeasures = true)
 {
 	lua_createtable(L, 0, 13);
 	SetString(L, "hand", hand.hand);
@@ -769,14 +803,19 @@ PushHand(lua_State* L,
 	SetString(L, "nextGate", Training::nextGateId(hand.nextGate));
 	SetNumber(L, "latestHalf1Wife", hand.latestHalf1Wife);
 	SetNumber(L, "latestHalf2Wife", hand.latestHalf2Wife);
-	SetNumber(L, "latestSpreadGapMs", hand.latestSpreadGapMs);
+	if (hasFingerMeasures) {
+		SetNumber(L, "latestSpreadGapMs", hand.latestSpreadGapMs);
+	}
 	SetBool(L, "closedToday", !playDay.empty() && hand.closedDay == playDay);
 }
 
+/** One summary table. A layout entry (layoutPillarDefs) holds seven-key hands,
+ * which have no finger measures, so the caller passes false for it. */
 void
 PushPillar(lua_State* L,
 		   const Training::PillarSummary& pillar,
-		   const std::string& playDay)
+		   const std::string& playDay,
+		   bool hasFingerMeasures = true)
 {
 	lua_createtable(L, 0, 11);
 	SetString(L, "id", pillar.id);
@@ -788,9 +827,9 @@ PushPillar(lua_State* L,
 	SetString(L, "rankId", RankIdAt(pillar.rankIndex));
 	SetString(L, "gating", Training::gatingId(pillar.gating));
 	SetInteger(L, "attempts", pillar.totalAttempts);
-	PushHand(L, pillar.left, playDay);
+	PushHand(L, pillar.left, playDay, hasFingerMeasures);
 	lua_setfield(L, -2, "left");
-	PushHand(L, pillar.right, playDay);
+	PushHand(L, pillar.right, playDay, hasFingerMeasures);
 	lua_setfield(L, -2, "right");
 }
 
@@ -847,9 +886,13 @@ PushAttempt(lua_State* L, const Training::ScoreAttempt& attempt)
 		++index;
 	}
 	lua_setfield(L, -2, "columns");
-	SetNumber(L, "fingerSpreadGapMs", attempt.fingerSpreadGapMs);
-	SetNumber(L, "maxFingerCbShare", attempt.maxFingerCbShare);
-	SetInteger(L, "orderSwaps", attempt.orderSwaps);
+	// The three finger measures exist only for an attempt whose hand has
+	// finger measures; for any other they are left out, not pushed as 0.
+	if (attempt.hasFingerMeasures) {
+		SetNumber(L, "fingerSpreadGapMs", attempt.fingerSpreadGapMs);
+		SetNumber(L, "maxFingerCbShare", attempt.maxFingerCbShare);
+		SetInteger(L, "orderSwaps", attempt.orderSwaps);
+	}
 	SetBool(L, "tensionFlagged", attempt.tensionFlagged);
 	SetBool(L, "qualifiesPass", attempt.qualifiesPass);
 	SetBool(L, "triggersDemote", attempt.triggersDemote);
@@ -861,6 +904,19 @@ PushAttempt(lua_State* L, const Training::ScoreAttempt& attempt)
 	SetInteger(L, "verdictPassDays", attempt.verdict.passDays);
 	SetString(L, "verdictOtherHand", attempt.verdict.otherHand);
 	SetInteger(L, "verdictOtherHandBpm", attempt.verdict.otherHandBpm);
+}
+
+/** The layout entry with this id (Training::layoutPillarId), or null. */
+auto
+FindLayoutDef(const std::string& entryId) -> const Training::LayoutPillarDef*
+{
+	for (const auto& def : Training::layoutPillarDefs) {
+		if (Training::layoutPillarId(def.pillarId, def.centerKeyHand) ==
+			entryId) {
+			return &def;
+		}
+	}
+	return nullptr;
 }
 
 } // namespace
@@ -915,7 +971,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		lua_createtable(L, static_cast<int>(charts.size()), 0);
 		int index = 1;
 		for (const auto& chart : charts) {
-			lua_createtable(L, 0, 9);
+			lua_createtable(L, 0, 10);
 			LuaHelpers::Push(L, chart.chartKey);
 			lua_setfield(L, -2, "chartKey");
 			LuaHelpers::Push(L, chart.pillarId);
@@ -933,6 +989,14 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			lua_setfield(L, -2, "installed");
 			SetString(L, "keyMode", chart.keyMode);
 			SetString(L, "centerKeyHand", chart.centerKeyHand);
+			// The id of the progress entry the chart's plays count in: the
+			// pillar for a four-key chart, the layout entry for any other.
+			SetString(L,
+					  "progressId",
+					  chart.keyMode == Benchmark::fourKeyModeId
+						? chart.pillarId
+						: Training::layoutPillarId(chart.pillarId,
+												   chart.centerKeyHand));
 			lua_rawseti(L, -2, index);
 			++index;
 		}
@@ -978,10 +1042,11 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	}
 
 	// The key modes in catalog order, four-key first. Keys are numbered from 1
-	// from the left, unlike the zero-based column indexes of the catalog:
-	// leftKeys and rightKeys list the keys each hand plays in ascending order,
-	// and centerKey is the key that belongs to either hand, or 0 when the key
-	// mode has none. stepsType is the engine's steps type name of the mode.
+	// from the left, unlike the zero-based column indexes of the catalog and of
+	// the col field of GetAttempts (key k is col k - 1): leftKeys and rightKeys
+	// list the keys each hand plays in ascending order, and centerKey is the
+	// key that belongs to either hand, or 0 when the key mode has none.
+	// stepsType is the engine's steps type name of the mode.
 	static int GetKeyModes(T* /* p */, lua_State* L)
 	{
 		const auto& modes = Benchmark::keyModes();
@@ -1073,6 +1138,13 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The nine four-key pillars, or with the argument "7k" the three seven-key
+	// layout entries in the order of Training::layoutPillarDefs. A layout
+	// entry's table is a pillar table whose id is the entry id, plus pillarId
+	// (the catalog pillar), centerKeyHand ("left", "right" or "" for the
+	// both-hands entry), keyMode and inUse, which is true when the entry
+	// is played under the hand the progress measures with. Its hands have no
+	// latestSpreadGapMs: a seven-key hand has no finger measures.
 	static int GetPillars(T* p, lua_State* L)
 	{
 		const auto& progress = p->GetProgress();
@@ -1081,6 +1153,30 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		// The day start hour the result and the daily steps use, so a hand's
 		// closedToday and its steps' today name the same play day.
 		const auto playDay = CurrentPlayDay(progress.GetDayStartHour());
+		std::string keyMode;
+		if (Lua_StringArg(L, 1, keyMode) &&
+			keyMode == Benchmark::sevenKeyModeId) {
+			const auto& entries = result.layoutPillars;
+			lua_createtable(L, static_cast<int>(entries.size()), 0);
+			int entryIndex = 1;
+			for (std::size_t i = 0;
+				 i < entries.size() && i < Training::layoutPillarDefs.size();
+				 ++i) {
+				const auto& def = Training::layoutPillarDefs[i];
+				PushPillar(L, entries[i], playDay, false);
+				SetString(L, "pillarId", def.pillarId);
+				SetString(L, "centerKeyHand", entries[i].centerKeyHand);
+				SetString(L, "keyMode", def.keyMode);
+				SetBool(L,
+						"inUse",
+						entries[i].centerKeyHand.empty() ||
+						  entries[i].centerKeyHand ==
+							progress.GetCenterKeyHand());
+				lua_rawseti(L, -2, entryIndex);
+				++entryIndex;
+			}
+			return 1;
+		}
 		lua_createtable(L, static_cast<int>(result.pillars.size()), 0);
 		int index = 1;
 		for (const auto& pillar : result.pillars) {
@@ -1125,16 +1221,29 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The attempts of a four-key pillar id or of a layout entry id (an id of
+	// GetPillars("7k")), in evaluation order. An attempt of a layout entry also
+	// has centerKeyHand, keyMode and hasFingerMeasures, and no finger measure
+	// fields (fingerSpreadGapMs, maxFingerCbShare, orderSwaps) when its hand
+	// has no finger measures. Any other id gives an empty list.
 	static int GetAttempts(T* p, lua_State* L)
 	{
 		std::string pillarId;
 		const auto& progress = p->GetProgress();
 		const std::vector<Training::ScoreAttempt>* attempts = nullptr;
+		const Training::LayoutPillarDef* layout = nullptr;
 		if (Lua_StringArg(L, 1, pillarId) && progress.HasResult()) {
 			const auto& byPillar = progress.GetResult().attemptsByPillar;
 			const auto found = byPillar.find(pillarId);
 			if (found != byPillar.end()) {
 				attempts = &found->second;
+			} else if (const auto* def = FindLayoutDef(pillarId)) {
+				const auto& byLayout = progress.GetResult().attemptsByLayout;
+				const auto entry = byLayout.find(pillarId);
+				if (entry != byLayout.end()) {
+					attempts = &entry->second;
+					layout = def;
+				}
 			}
 		}
 		lua_createtable(
@@ -1143,6 +1252,11 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			int index = 1;
 			for (const auto& attempt : *attempts) {
 				PushAttempt(L, attempt);
+				if (layout != nullptr) {
+					SetString(L, "centerKeyHand", attempt.centerKeyHand);
+					SetString(L, "keyMode", layout->keyMode);
+					SetBool(L, "hasFingerMeasures", attempt.hasFingerMeasures);
+				}
 				lua_rawseti(L, -2, index);
 				++index;
 			}
