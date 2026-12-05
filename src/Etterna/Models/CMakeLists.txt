@@ -235,6 +235,7 @@ list(APPEND TRAINING_HPP
 	"Training/TrainingIds.h"
 	"Training/TrainingModel.h"
 	"Training/TrainingRoutine.h"
+	"Training/TrainingScoring.h"
 	"Training/TrainingTypes.h")
 
 list(APPEND ALL_DATA_SRC
