@@ -9,6 +9,17 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.5.0] - 2026-12-05 (based on Etterna 0.75.1)
+
+### Added
+
+- The training catalog has two seven-key bracket families, one with a drill for each hand and one for both hands, whose charts are written and installed as seven-key charts and, like the four-key training charts, are left out of ratings and recommendations.
+- A profile keeps which hand presses the center key in seven-key play, read and set with the Lua methods `Profile:GetCenterKeyHand` and `Profile:SetCenterKeyHand` and saved with the profile; a profile that never chose reads as the left hand.
+- Seven-key plays of training charts are measured and counted per note layout: a one-hand drill counts in the entry of the center-key hand it was built for, and the both-hands drill is measured again with the profile's hand whenever that hand changes.
+- Themes read the seven-key progress with `TRAININGMAN:GetPillars("7k")`, `TRAININGMAN:GetAttempts` given a layout entry id, and `TRAININGMAN:GetRatingSummary("7k")`, a rating of its own on the same tempo line as the four-key one, built from the layouts in use.
+- `TRAININGMAN:GetKeyModes` lists the catalog's key modes with the keys each hand plays and the center key, the chart and family tables carry `keyMode` and `centerKeyHand`, and a chart table carries `progressId`, the progress entry its plays count in.
+- The click track of a seven-key training chart clicks on keys 5 to 7 as well.
+
 ## [0.4.6] - 2026-12-05 (based on Etterna 0.75.1)
 
 ### Added
