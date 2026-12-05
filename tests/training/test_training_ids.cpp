@@ -74,7 +74,7 @@ main()
 	  epochCauseId);
 	checkEnumeration<VerdictKind>(
 	  "VerdictKind",
-	  static_cast<int>(VerdictKind::CappedByOtherHand) + 1,
+	  static_cast<int>(VerdictKind::ClosedForDay) + 1,
 	  verdictKindId);
 	checkEnumeration<NextGateKind>(
 	  "NextGateKind", static_cast<int>(NextGateKind::Mastered) + 1, nextGateId);
@@ -83,6 +83,8 @@ main()
 
 	check(passCheckId(PassCheck::CleanPass) == "clean_pass", "clean pass id");
 	check(verdictKindId(VerdictKind::Advanced) == "advanced", "advanced id");
+	check(verdictKindId(VerdictKind::ClosedForDay) == "closed_for_day",
+		  "closed for day id");
 	check(gatingId(GatingKind::Balanced) == "balanced", "balanced id");
 
 	if (failures != 0) {
