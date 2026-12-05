@@ -39,7 +39,7 @@ struct Input
 {
 	/** Tempo in beats per minute; must be finite and positive. */
 	double bpm = 0.0;
-	/** One string per chart row, in order. The first four characters are the
+	/** One string per chart row, in order. The first eight characters are the
 	 * columns: '0' is empty, '1' and '2' are notes. Other characters count as
 	 * empty. */
 	std::vector<std::string> rows;
