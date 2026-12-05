@@ -266,8 +266,8 @@ TrainingManager::UpdateProgressBinding()
 	// frames a profile id seen here has final scores, rescored where needed.
 	// Scripts can change the validity of saved scores while the game runs
 	// (Profile:UnInvalidateAllScores and HighScore:ToggleEtternaValidation);
-	// the progress then stays as measured until the profile changes or the game
-	// restarts.
+	// the progress then stays as measured until the profile changes, its
+	// center-key hand changes (CheckDayChange) or the game restarts.
 	const auto profileId = CurrentProfileId();
 	if (profileId == m_sProgressProfileId) {
 		return;
