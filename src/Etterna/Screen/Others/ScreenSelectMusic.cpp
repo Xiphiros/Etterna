@@ -84,6 +84,11 @@ REGISTER_SCREEN_CLASS(ScreenSelectMusic);
 void
 ScreenSelectMusic::Init()
 {
+	// The actors built below read the active scoring, and BeginScreen runs
+	// after them.
+	if (TRAININGMAN != nullptr) {
+		TRAININGMAN->EndScoring();
+	}
 	GAMESTATE->m_bPlayingMulti = false;
 	GAMESTATE->TogglePracticeMode(false);
 	g_ScreenStartedLoadingAt.Touch();
