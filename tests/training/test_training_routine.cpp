@@ -2607,8 +2607,15 @@ testBothHandsStepClosedByOneHand()
 				VerdictKind::CleanPassProgress,
 			  "both hands: the right hand passes");
 		std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
-		checkStep(
-		  steps, 12, pillarHandoff, handBoth, 60, 60, true, false, "one closed");
+		checkStep(steps,
+				  12,
+				  pillarHandoff,
+				  handBoth,
+				  60,
+				  60,
+				  true,
+				  false,
+				  "one closed");
 		check(steps.size() == 15 && steps[12].missedToday &&
 				!steps[12].passedToday,
 			  "both hands: the step is missed");
@@ -2633,7 +2640,8 @@ testBothHandsStepClosedByOneHand()
 			  "both hands: the step stays missed");
 	}
 	{
-		// Neither hand passes or misses: the play counts, so the step is played.
+		// Neither hand passes or misses: the play counts, so the step is
+		// played.
 		const EvaluationResult r = evaluateAll(
 		  { attempt(pillarHandoff, handLeft, 60, first, "B3", 96.0, false),
 			attempt(pillarHandoff, handRight, 60, first, "B3", 96.0, false) });
