@@ -3,10 +3,12 @@
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "Etterna/Models/Training/TrainingRoutine.h"
+#include "Etterna/Models/Training/TrainingScoring.h"
 #include "Etterna/Singletons/TrainingProgress.h"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -66,6 +68,22 @@ class TrainingManager
 	 * select is entered. The profile's last song and the preferred song are
 	 * never set to a private chart, so they need no restoring. */
 	void RestoreAfterPlay();
+
+	/** The scoring the running training play is judged, shown and saved with,
+	 * whatever ruleset and judge the player has selected; empty when no scoring
+	 * is in force. A scoring is in force from StartChart until EndScoring or
+	 * RestoreAfterPlay, and only while the current song is the play's private
+	 * song, so a reset of the game state ends it at once. Never changes the
+	 * player's own selection or any preference. Safe to call before the game
+	 * state exists. */
+	[[nodiscard]] auto GetScoringInForce() const
+	  -> std::optional<RulesetEngine::RulesetSpec>;
+
+	/** Ends the scoring in force, keeping the play session for
+	 * RestoreAfterPlay. Called first when song select is built: the screen's
+	 * actors read the scoring while they are built, before RestoreAfterPlay
+	 * runs. Does nothing without a play session. */
+	void EndScoring();
 
 	/** Adds a play that the score manager has just stored to the progress.
 	 * Called after the score is stored and its input data file is written, so
