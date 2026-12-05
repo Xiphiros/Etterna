@@ -98,6 +98,8 @@ verdictKindId(VerdictKind value) -> std::string_view
 			return "advanced";
 		case VerdictKind::CappedByOtherHand:
 			return "capped_by_other_hand";
+		case VerdictKind::ClosedForDay:
+			return "closed_for_day";
 	}
 	return unknownId;
 }
