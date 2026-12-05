@@ -1071,6 +1071,61 @@ catalogChart(const std::vector<Benchmark::Chart>& catalog,
 	return catalog.front();
 }
 
+// The measurement is built for four columns, so a play of a chart of another
+// key mode gives no attempts, whatever the replay holds. The same facts and
+// replay shape give attempts for a four-key chart, so the empty result is the
+// key mode's doing and not the facts'.
+void
+testSevenKeyPlayGivesNoAttempts(const PointsFn& points,
+								const std::string& label)
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+
+	const auto replayOf = [](const Benchmark::Chart& chart) {
+		Replay replay;
+		double seconds = 1.0;
+		for (const auto& n : chart.layout->notes) {
+			replay.events.push_back(press(n.col, seconds, n.noteRow, 0.001));
+			seconds += 0.1;
+		}
+		return replay;
+	};
+
+	const auto& trill = catalogChart(catalog, "trill", "left", 120);
+	const auto& handoff = catalogChart(catalog, "handoff", "both", 120);
+	const auto control = facts("S_control", 0.99, "Tier02", 8);
+	check(!evaluatePlay(control, trill, replayOf(trill), points).empty(),
+		  label + " a four-key play with a replay gives attempts");
+	check(!evaluatePlay(control, trill, std::nullopt, points).empty(),
+		  label + " a four-key play without a replay gives attempts");
+	checkEqual(evaluatePlay(control, handoff, replayOf(handoff), points).size(),
+			   std::size_t{ 2 },
+			   label + " a four-key play of both hands gives two attempts");
+
+	std::size_t sevenKeyCharts = 0;
+	for (const auto& chart : catalog) {
+		if (chart.keyMode == "4k" || chart.bpm != 60) {
+			continue;
+		}
+		++sevenKeyCharts;
+		check(evaluatePlay(control, chart, replayOf(chart), points).empty(),
+			  label + " no attempts with a replay for " + chart.title);
+		check(evaluatePlay(control, chart, std::nullopt, points).empty(),
+			  label + " no attempts without a replay for " + chart.title);
+	}
+	checkEqual(sevenKeyCharts,
+			   std::size_t{ 5 },
+			   label + " seven-key charts at 60 BPM");
+
+	// The guard reads the key mode alone: the same four-key chart marked as
+	// seven-key gives nothing.
+	auto relabeled = trill;
+	relabeled.keyMode = "7k";
+	check(evaluatePlay(control, relabeled, replayOf(trill), points).empty(),
+		  label + " a chart of the seven-key mode gives no attempts");
+}
+
 // Every note hit 1 ms late, in order, then the same replay cut at the end of
 // the first half.
 void
@@ -1309,6 +1364,7 @@ main()
 		testChartWithoutLayout(points, label);
 		testGeneratedCases(points, label);
 		testCatalogChart(points, label);
+		testSevenKeyPlayGivesNoAttempts(points, label);
 		testPaddingChangesNothing(points, label);
 	}
 
