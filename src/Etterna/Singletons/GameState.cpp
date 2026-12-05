@@ -30,6 +30,7 @@
 #include "Etterna/Models/Misc/TimingData.h"
 #include "ThemeManager.h"
 #include "SongManager.h"
+#include "TrainingManager.h"
 #include "Etterna/Models/Misc/Profile.h"
 #include "Etterna/Models/Songs/SongOptions.h"
 #include "Etterna/Globals/rngthing.h"
@@ -1680,6 +1681,14 @@ GameState::IsPracticeMode()
 auto
 GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
 {
+	// A training play's scoring wins over the stored selection, which stays
+	// untouched. The Wife3 branch below would otherwise replace the judge with
+	// the one derived from the timing window preference.
+	if (TRAININGMAN != nullptr) {
+		if (const auto scoring = TRAININGMAN->GetScoringInForce()) {
+			return *scoring;
+		}
+	}
 	RulesetEngine::RulesetSpec spec;
 	if (PREFSMAN == nullptr) {
 		return spec;
@@ -1722,6 +1731,15 @@ GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
 void
 GameState::SetActiveRulesetSpec(const RulesetEngine::RulesetSpec& rawSpec)
 {
+	// A caller that read the scoring in force through GetActiveRulesetSpec must
+	// not store it as the player's own selection.
+	if (TRAININGMAN != nullptr &&
+		TRAININGMAN->GetScoringInForce().has_value()) {
+		Locator::getLogger()->warn(
+		  "ERR_TRAINING_SCORING_LOCKED the active ruleset cannot change during "
+		  "a training play");
+		return;
+	}
 	const auto meta = RulesetEngine::DescribeRuleset(rawSpec);
 	if (PREFSMAN != nullptr) {
 		PREFSMAN->m_sActiveRulesetFamily.Set(meta.family_id);
