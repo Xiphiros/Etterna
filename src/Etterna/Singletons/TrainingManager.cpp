@@ -723,6 +723,21 @@ SetBool(lua_State* L, const char* key, bool value)
 	lua_setfield(L, -2, key);
 }
 
+/** Sets key to an array of key numbers counted from 1, one per zero-based
+ * column index in columns. */
+void
+SetKeyNumbers(lua_State* L, const char* key, const std::vector<int>& columns)
+{
+	lua_createtable(L, static_cast<int>(columns.size()), 0);
+	int index = 1;
+	for (const int column : columns) {
+		lua_pushinteger(L, static_cast<lua_Integer>(column) + 1);
+		lua_rawseti(L, -2, index);
+		++index;
+	}
+	lua_setfield(L, -2, key);
+}
+
 /** The rank id at a zero-based index of the rank table. */
 auto
 RankIdAt(int index) -> std::string_view
@@ -900,7 +915,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		lua_createtable(L, static_cast<int>(charts.size()), 0);
 		int index = 1;
 		for (const auto& chart : charts) {
-			lua_createtable(L, 0, 7);
+			lua_createtable(L, 0, 9);
 			LuaHelpers::Push(L, chart.chartKey);
 			lua_setfield(L, -2, "chartKey");
 			LuaHelpers::Push(L, chart.pillarId);
@@ -916,6 +931,8 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			lua_setfield(L, -2, "durationSec");
 			lua_pushboolean(L, p->IsChartInstalled(chart.chartKey));
 			lua_setfield(L, -2, "installed");
+			SetString(L, "keyMode", chart.keyMode);
+			SetString(L, "centerKeyHand", chart.centerKeyHand);
 			lua_rawseti(L, -2, index);
 			++index;
 		}
@@ -924,19 +941,24 @@ class LunaTrainingManager : public Luna<TrainingManager>
 
 	// The family table in catalog order, so a script can show the pattern of a
 	// pillar and hand without a chart: each section's loop is the notation of
-	// Benchmark::parseLoop, one row per sixteenth note.
+	// Benchmark::parseLoop, one row per sixteenth note. keyMode is the id of an
+	// entry of GetKeyModes, whose width the loop rows have; centerKeyHand is
+	// "left", "right" or "" when the family does not depend on the owner of the
+	// center key.
 	static int GetFamilies(T* /* p */, lua_State* L)
 	{
 		const auto& families = Benchmark::families();
 		lua_createtable(L, static_cast<int>(families.size()), 0);
 		int index = 1;
 		for (const auto& family : families) {
-			lua_createtable(L, 0, 6);
+			lua_createtable(L, 0, 8);
 			SetString(L, "pillarId", family.pillarId);
 			SetString(L, "hand", family.hand);
 			SetString(L, "title", family.titleStem);
 			SetInteger(L, "leadInBars", family.leadInBars);
 			SetInteger(L, "restBars", family.restBars);
+			SetString(L, "keyMode", family.keyMode);
+			SetString(L, "centerKeyHand", family.centerKeyHand);
 			lua_createtable(L, static_cast<int>(family.sections.size()), 0);
 			int sectionIndex = 1;
 			for (const auto& section : family.sections) {
@@ -949,6 +971,32 @@ class LunaTrainingManager : public Luna<TrainingManager>
 				++sectionIndex;
 			}
 			lua_setfield(L, -2, "sections");
+			lua_rawseti(L, -2, index);
+			++index;
+		}
+		return 1;
+	}
+
+	// The key modes in catalog order, four-key first. Keys are numbered from 1
+	// from the left, unlike the zero-based column indexes of the catalog:
+	// leftKeys and rightKeys list the keys each hand plays in ascending order,
+	// and centerKey is the key that belongs to either hand, or 0 when the key
+	// mode has none. stepsType is the engine's steps type name of the mode.
+	static int GetKeyModes(T* /* p */, lua_State* L)
+	{
+		const auto& modes = Benchmark::keyModes();
+		lua_createtable(L, static_cast<int>(modes.size()), 0);
+		int index = 1;
+		for (const auto& mode : modes) {
+			lua_createtable(L, 0, 6);
+			SetString(L, "id", mode.id);
+			SetInteger(L, "columns", mode.columns);
+			SetString(L, "stepsType", mode.stepsType);
+			SetKeyNumbers(L, "leftKeys", mode.leftColumns);
+			SetKeyNumbers(L, "rightKeys", mode.rightColumns);
+			SetInteger(L,
+					   "centerKey",
+					   mode.centerColumn < 0 ? 0 : mode.centerColumn + 1);
 			lua_rawseti(L, -2, index);
 			++index;
 		}
@@ -1196,6 +1244,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		ADD_METHOD(GetChartCount);
 		ADD_METHOD(GetCharts);
 		ADD_METHOD(GetFamilies);
+		ADD_METHOD(GetKeyModes);
 		ADD_METHOD(GetProgressStatus);
 		ADD_METHOD(GetProgressionRules);
 		ADD_METHOD(GetPillars);
