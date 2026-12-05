@@ -2,6 +2,7 @@
 #define TRAINING_ATTEMPT_EVALUATOR_H
 
 #include "BenchmarkCatalog.h"
+#include "CenterKeyHand.h"
 #include "TrainingTypes.h"
 
 #include <functional>
@@ -16,15 +17,26 @@
  * spread, the share of combo breaks per finger, order swaps between
  * neighbouring notes, and how much of the chart was played.
  *
- * A chart for both hands gives two attempts, the left hand on columns 0 and 1
- * and the right hand on columns 2 and 3. The attempts carry every measured
- * field of ScoreAttempt; the rules in TrainingModel.h fill the verdict fields.
+ * A chart for both hands gives two attempts. A hand plays the columns its
+ * hand has in the chart's key mode (Benchmark::KeyMode): in four-key the left
+ * hand columns 0 and 1 and the right hand columns 2 and 3. A key mode with a
+ * center column gives that column to one hand, see centerKeyOwner(). The
+ * attempts carry every measured field of ScoreAttempt that applies; the rules
+ * in TrainingModel.h fill the verdict fields.
+ *
+ * Accuracy overall and per half, the hits and misses of every column, timing
+ * mean and deviation, combo breaks and the completion are measured for every
+ * key mode. The three per-finger measures (finger spread gap, largest
+ * combo-break share of a finger and order swaps) are defined for a hand with
+ * exactly two columns, so a four-key attempt carries them and an attempt of a
+ * hand with another number of columns does not: its
+ * ScoreAttempt::hasFingerMeasures is false and the three fields stay 0.
  *
  * A play comes with its saved facts and, when it exists, its replay. Without a
  * replay only the saved accuracy and the completion are known, and the other
  * measured fields keep their defaults.
  *
- * This unit includes only the C++ standard library and the two Training and
+ * This unit includes only the C++ standard library and the Training and
  * Benchmark headers above. The measurement is a pure function of its input: no
  * global state, no locale, no clock. */
 namespace Training {
@@ -57,7 +69,8 @@ constexpr double judgeScaleTolerance = 0.005;
  * engine keeps them as float, also after a profile load, and writes them with
  * printf "%f" (six decimals), so the caller formats each float that way and
  * parses the text as a double; a float passed directly measures differently.
- * Columns are 0-based, 0 to 3; columns 0 and 1 are the left hand. */
+ * Columns are 0-based, 0 to the last column of the chart's key mode (3 in
+ * four-key); in four-key columns 0 and 1 are the left hand. */
 struct PlayFacts
 {
 	std::string scoreKey;
@@ -93,7 +106,7 @@ struct PlayFacts
  * decimals, so the caller passes the double parsed from that text. */
 struct ReplayEvent
 {
-	/** InputDataEvent::column, 0 to 3. */
+	/** InputDataEvent::column, 0 to the last column of the key mode. */
 	int column = 0;
 	/** InputDataEvent::is_press. A press claims a note; a release claims
 	 * nothing. */
@@ -111,7 +124,7 @@ struct ReplayEvent
 /** A note the replay lists as missed: a MissReplayResult, track and row. */
 struct ReplayMiss
 {
-	/** MissReplayResult::track, 0 to 3. */
+	/** MissReplayResult::track, 0 to the last column of the key mode. */
 	int column = 0;
 	/** MissReplayResult::row, in engine note rows. */
 	int noteRow = 0;
@@ -140,47 +153,77 @@ isCountedPlay(const PlayFacts& facts) -> bool;
 auto
 handsForChart(std::string_view chartHand) -> std::vector<std::string_view>;
 
+/** The hand that presses the key mode's center key in this chart, "left" or
+ * "right". A chart of a family that names a center-key hand is played with the
+ * center key on that hand, whatever the player's setting is now, because the
+ * chart's notes are what was played. A chart of a family that does not name
+ * one gives the center key to the hand of the setting, read through
+ * validCenterKeyHand(), so an empty or unknown text means the default. */
+auto
+centerKeyOwner(const Benchmark::Chart& chart,
+			   std::string_view playerCenterKeyHand) -> std::string;
+
+/** The columns a hand plays in this chart, lower first: the hand's columns in
+ * the chart's key mode, plus the key mode's center column when
+ * centerKeyOwner() is that hand. Any hand other than handRight is the left
+ * hand. A four-key mode has no center column, so the setting has no effect
+ * there. Empty when the catalog does not know the chart's key mode. */
+auto
+handColumns(const Benchmark::Chart& chart,
+			std::string_view hand,
+			std::string_view playerCenterKeyHand) -> std::vector<int>;
+
 /** Measures one hand of one play. Any hand other than handRight measures the
  * left columns; the attempt keeps the name it was given. Does not check
  * isCountedPlay().
  *
+ * The notes of the hand are those on handColumns(). A chart whose key mode the
+ * catalog does not know has no columns, so its attempt carries the saved
+ * accuracy and the completion only.
+ *
  * A hit is a press within replayHitWindowSeconds of a chart note of the hand.
  * The first such press on a note and column claims it; later ones, releases,
- * and presses with a column outside 0 to 3 or a non-finite time or offset are
- * ignored, as are presses that match no note of the hand. A note nothing
- * claims is a miss. Hits score pointsFn(offset, 1); a miss scores
+ * and presses with a column outside the key mode or a non-finite time or
+ * offset are ignored, as are presses that match no note of the hand. A note
+ * nothing claims is a miss. Hits score pointsFn(offset, 1); a miss scores
  * wife3MissPoints. A chart without a layout has no notes, so its attempt
  * carries the saved accuracy and the completion only.
  *
  * Deviations are population deviations over the hits of a column. A column
- * with no hits has mean and deviation 0. fingerSpreadGapMs is the absolute
- * difference of the two columns' deviations, measured only when both columns
- * have notes. An order swap is a hit on a note alone in its row whose song
- * time is not after the previous such hit, which sat on an earlier row and
- * another column.
+ * with no hits has mean and deviation 0. The attempt's columns cover every
+ * column of the key mode; those the hand does not play stay at their zero
+ * values. For a hand with exactly two columns, fingerSpreadGapMs is the
+ * absolute difference of the two columns' deviations, measured only when both
+ * columns have notes, and an order swap is a hit on a note alone in its row
+ * whose song time is not after the previous such hit, which sat on an earlier
+ * row and another column. For a hand with another number of columns these
+ * finger measures are not computed and hasFingerMeasures is false.
  *
  * The completion is judgedTaps over the chart's notes when both are positive,
  * else, with a replay, the share of the hand's notes the replay judged (hits
  * and listed misses), else 1, or 0 for a "Failed" grade.
  *
+ * playerCenterKeyHand is the player's setting, see centerKeyOwner().
  * pointsFn must not be empty. */
 auto
-evaluateHandAttempt(const PlayFacts& facts,
-					const Benchmark::Chart& chart,
-					std::string_view hand,
-					const std::optional<Replay>& replay,
-					const PointsFn& pointsFn) -> ScoreAttempt;
+evaluateHandAttempt(
+  const PlayFacts& facts,
+  const Benchmark::Chart& chart,
+  std::string_view hand,
+  const std::optional<Replay>& replay,
+  const PointsFn& pointsFn,
+  std::string_view playerCenterKeyHand = defaultCenterKeyHand) -> ScoreAttempt;
 
 /** Measures every hand of a counted play, in handsForChart() order. A play
  * that isCountedPlay() rejects gives no attempts. Neither does a play of a
- * chart that is not four-key: the per-column fields and the hand columns above
- * are those of four columns, and plays of other key modes are not measured by
- * this unit. */
+ * chart whose key mode the catalog does not know. */
 auto
 evaluatePlay(const PlayFacts& facts,
 			 const Benchmark::Chart& chart,
 			 const std::optional<Replay>& replay,
-			 const PointsFn& pointsFn) -> std::vector<ScoreAttempt>;
+			 const PointsFn& pointsFn,
+			 std::string_view playerCenterKeyHand = defaultCenterKeyHand)
+  -> std::vector<ScoreAttempt>;
 
 } // namespace Training
 
