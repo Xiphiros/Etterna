@@ -402,17 +402,19 @@ testDemoteAndConsecutiveSoftFail()
 	ScoreAttempt a4 = makeAttempt(
 	  pillarDouble, handLeft, 65, "2026-11-01 10:06:00", "S4", 97.6);
 	a4.tensionFlagged = true;
+	// The rest happens on the next play day: the first failure closed Left for
+	// the first day.
 	// An incomplete play does not break the streak and does not demote.
 	ScoreAttempt a5 = makeAttempt(
-	  pillarDouble, handLeft, 65, "2026-11-01 10:07:00", "S5", 80.0);
+	  pillarDouble, handLeft, 65, "2026-11-02 10:07:00", "S5", 80.0);
 	a5.completion = 0.50;
 	// The second tension or spread-gap failure in a row demotes 65 -> 60.
 	ScoreAttempt a6 = makeAttempt(
-	  pillarDouble, handLeft, 65, "2026-11-01 10:08:00", "S6", 97.6);
+	  pillarDouble, handLeft, 65, "2026-11-02 10:08:00", "S6", 97.6);
 	a6.fingerSpreadGapMs = 3.5;
 	// Right takes a hard demotion through two order swaps.
 	ScoreAttempt a7 = makeAttempt(
-	  pillarDouble, handRight, 65, "2026-11-01 10:09:00", "S7", 97.6);
+	  pillarDouble, handRight, 65, "2026-11-02 10:09:00", "S7", 97.6);
 	a7.orderSwaps = 2;
 
 	const EvaluationResult r = evaluateAll({ a1, a2, a3, a4, a5, a6, a7 });
@@ -726,7 +728,7 @@ testSpreadGapMarvelousSdCeilingGuard()
 	}
 
 	// A 19.5 ms finger with a 4.5 ms gap fails the gate; the second failure in
-	// a row demotes.
+	// a row, on the next play day, demotes.
 	ScoreAttempt bad1 = makeAttempt(
 	  pillarDouble, handLeft, 65, "2026-11-10 10:05:00", "S_LD_BAD1", 98.9);
 	bad1.columns[0].col = 0;
@@ -738,7 +740,7 @@ testSpreadGapMarvelousSdCeilingGuard()
 	bad1.fingerSpreadGapMs = 4.5;
 
 	ScoreAttempt bad2 = makeAttempt(
-	  pillarDouble, handLeft, 65, "2026-11-10 10:06:00", "S_LD_BAD2", 98.9);
+	  pillarDouble, handLeft, 65, "2026-11-11 10:06:00", "S_LD_BAD2", 98.9);
 	bad2.columns[0].col = 0;
 	bad2.columns[0].hits = 512;
 	bad2.columns[0].sdMs = 19.5;
@@ -749,7 +751,7 @@ testSpreadGapMarvelousSdCeilingGuard()
 
 	// A NaN deviation on a column with hits is rejected.
 	ScoreAttempt nanCol = makeAttempt(
-	  pillarDouble, handRight, 65, "2026-11-10 10:07:00", "S_RD_NANCOL", 99.2);
+	  pillarDouble, handRight, 65, "2026-11-11 10:07:00", "S_RD_NANCOL", 99.2);
 	nanCol.columns[2].col = 2;
 	nanCol.columns[2].hits = 512;
 	nanCol.columns[2].sdMs = qnan;
@@ -872,7 +874,9 @@ testSpreadGateWithNanZeroHitColumn()
 
 // Grade text is compared after trimming white space and ignoring case. Failed
 // and invalid plays withhold a pass but never demote, and any play at the
-// working tempo that is not a soft failure resets the soft-fail streak.
+// working tempo that is not a soft failure resets the soft-fail streak. Every
+// play has its own play day, because a soft failure closes the hand for its
+// day.
 void
 testFailedGradeInvalidAndStreakReset()
 {
@@ -880,22 +884,22 @@ testFailedGradeInvalidAndStreakReset()
 	  pillarDouble, handLeft, 60, "2026-11-10 10:00:00", "G2a", 99.0);
 	f1.grade = " failed ";
 	ScoreAttempt t1 = makeAttempt(
-	  pillarDouble, handLeft, 60, "2026-11-10 10:01:00", "G2b", 97.5);
+	  pillarDouble, handLeft, 60, "2026-11-11 10:01:00", "G2b", 97.5);
 	t1.tensionFlagged = true;
 	ScoreAttempt f2 = makeAttempt(
-	  pillarDouble, handLeft, 60, "2026-11-10 10:02:00", "G2c", 99.0);
+	  pillarDouble, handLeft, 60, "2026-11-12 10:02:00", "G2c", 99.0);
 	f2.grade = "FAILED\xC2\xA0";
 	ScoreAttempt t2 = makeAttempt(
-	  pillarDouble, handLeft, 60, "2026-11-10 10:03:00", "G2d", 97.5);
+	  pillarDouble, handLeft, 60, "2026-11-13 10:03:00", "G2d", 97.5);
 	t2.tensionFlagged = true;
 	ScoreAttempt inv = makeAttempt(
-	  pillarDouble, handLeft, 60, "2026-11-10 10:04:00", "G2e", 99.0);
+	  pillarDouble, handLeft, 60, "2026-11-14 10:04:00", "G2e", 99.0);
 	inv.etternaValid = false;
 	ScoreAttempt t3 = makeAttempt(
-	  pillarDouble, handLeft, 60, "2026-11-10 10:05:00", "G2f", 97.5);
+	  pillarDouble, handLeft, 60, "2026-11-15 10:05:00", "G2f", 97.5);
 	t3.tensionFlagged = true;
 	ScoreAttempt t4 = makeAttempt(
-	  pillarDouble, handLeft, 60, "2026-11-10 10:06:00", "G2g", 97.5);
+	  pillarDouble, handLeft, 60, "2026-11-16 10:06:00", "G2g", 97.5);
 	t4.tensionFlagged = true;
 
 	const EvaluationResult r = evaluateAll({ f1, t1, f2, t2, inv, t3, t4 });
@@ -952,7 +956,7 @@ testFailedGradeInvalidAndStreakReset()
 	const PillarSummary& p = pillarById(r, pillarDouble);
 	HandWant left;
 	left.epoch = 1;
-	left.startedAt = "2026-11-10 10:06:00";
+	left.startedAt = "2026-11-16 10:06:00";
 	left.latestHalf1 = 97.5;
 	left.latestHalf2 = 97.5;
 	left.events = 1;
@@ -961,7 +965,7 @@ testFailedGradeInvalidAndStreakReset()
 	checkEvent(p.left,
 			   0,
 			   1,
-			   "2026-11-10 10:06:00",
+			   "2026-11-16 10:06:00",
 			   60,
 			   60,
 			   EpochEventType::Demote,
@@ -3134,7 +3138,9 @@ testSoftFailStreakMovesOneStep()
 	Script s;
 	s.climbTo(start);
 	s.play(handLeft, start, 97.5, "W1").tensionFlagged = true;
+	s.nextDay();
 	s.play(handLeft, start, 97.5, "W2").tensionFlagged = true;
+	s.nextDay();
 	s.play(handLeft, start - bpmStep, 97.5, "W3").tensionFlagged = true;
 	const EvaluationResult r = evaluateAll(s.plays);
 	const PillarSummary& p = pillarById(r, pillarDouble);
@@ -3354,9 +3360,14 @@ testMoveDownThenClimb()
 		s.play(handLeft, start, 97.5, "P1");
 		s.play(handLeft, start, 97.5, "S1").tensionFlagged = true;
 		const std::vector<ScoreAttempt> beforeMove = s.plays;
+		// Each failure has a play day of its own, because a failure closes the
+		// hand for its day.
+		s.nextDay();
 		s.play(handLeft, start, 92.0, "F");
 		const std::vector<ScoreAttempt> atMove = s.plays;
+		s.nextDay();
 		s.play(handLeft, 90, 97.5, "S2").tensionFlagged = true;
+		s.nextDay();
 		s.play(handLeft, 90, 99.0, "U1");
 		s.play(handLeft, 95, 99.0, "U2");
 		s.play(handLeft, 100, 99.0, "U3");
@@ -3420,6 +3431,7 @@ testMoveDownThenClimb()
 		Script s;
 		s.climbTo(start);
 		s.play(handLeft, start, 92.0, "F");
+		s.nextDay();
 		s.play(handLeft, 90, 97.5, "T1");
 		s.play(handLeft, 90, 97.5, "T2");
 		s.nextDay();
@@ -3622,6 +3634,7 @@ testMoveDownVerdictTempos()
 		}
 		if (c.streak) {
 			s.play(handLeft, leftBpm, c.overall, "F1").tensionFlagged = true;
+			s.nextDay();
 			s.play(handLeft, leftBpm, c.overall, "F2").tensionFlagged = true;
 		} else {
 			s.play(handLeft, leftBpm, c.overall, "F2");
@@ -3695,6 +3708,7 @@ testVerdictFieldsByKind()
 		s.play(handLeft, 100, 97.5, "K2").completion = 0.5;
 		s.play(handLeft, 100, 96.0, "K3");
 		s.play(handLeft, 100, 97.5, "K4").tensionFlagged = true;
+		s.nextDay();
 		s.play(handLeft, 100, 97.5, "K5");
 		const EvaluationResult r = evaluateAll(s.plays);
 		checkVerdict(playByKey(r, "K1"),
@@ -3792,6 +3806,383 @@ testVerdictsRepeatExactly()
 	  x.verdict.otherHandBpm, y.verdict.otherHandBpm, "repeat: down hand bpm");
 }
 
+// ---------------------------------------------------------------------------
+// One counted miss per hand per play day.
+
+// An attempt of a closed hand changes nothing and states the hand's tempo at
+// that moment; its pass check and qualifiesPass describe the play itself.
+void
+checkClosed(const ScoreAttempt& a,
+			bool pass,
+			PassCheck passCheck,
+			int workingBpm,
+			const std::string& what)
+{
+	checkVerdict(a,
+				 pass,
+				 false,
+				 VerdictKind::ClosedForDay,
+				 what,
+				 passCheck,
+				 EpochCause::FastTrack,
+				 workingBpm);
+}
+
+// A hard failure closes the hand for the play day. Every later attempt of that
+// day is closed, at the new tempo, at the old tempo, clean or failing, and the
+// tempo, the pass days, the streak and the other hand stay as the miss left
+// them. The next play day counts again.
+void
+testHardMissClosesTheDay()
+{
+	const int start = 100;
+	const int advances = stepsFromFloor(start);
+	const int moved = start - demoteStepsHard * bpmStep;
+	Script s;
+	s.climbTo(start);
+	s.play(handLeft, start, 92.0, "M1");
+	// A soft failure at the new tempo: the order of the checks decides this
+	// one, because the tempo already differs from the miss's tempo and a
+	// counted play would add to the streak.
+	s.play(handLeft, moved, 97.5, "C1").tensionFlagged = true;
+	s.play(handLeft, start, 97.5, "C2");
+	s.play(handLeft, moved, 99.0, "C3");
+	s.play(handLeft, moved, 92.0, "C4");
+	s.nextDay();
+	s.play(handLeft, moved, 97.5, "N1").tensionFlagged = true;
+	s.play(handLeft, moved, 97.5, "N2").tensionFlagged = true;
+	const EvaluationResult r = evaluateAll(s.plays);
+	const PillarSummary& p = pillarById(r, pillarDouble);
+
+	checkVerdict(playByKey(r, "M1"),
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "closed M1",
+				 PassCheck::CleanPass,
+				 EpochCause::OverallWifeLow,
+				 moved,
+				 0,
+				 std::string(handRight),
+				 moved + bpmStep);
+	checkClosed(
+	  playByKey(r, "C1"), false, PassCheck::TensionFlagged, moved, "closed C1");
+	checkClosed(
+	  playByKey(r, "C2"), true, PassCheck::CleanPass, moved, "closed C2");
+	checkClosed(
+	  playByKey(r, "C3"), true, PassCheck::CleanPass, moved, "closed C3");
+	checkClosed(
+	  playByKey(r, "C4"), false, PassCheck::BelowWifeFloor, moved, "closed C4");
+	checkVerdict(playByKey(r, "N1"),
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "closed N1",
+				 PassCheck::TensionFlagged);
+	checkClosed(
+	  playByKey(r, "N2"), false, PassCheck::TensionFlagged, moved, "closed N2");
+
+	checkHandMoves(p.left, moved, start, 1, advances + 1, "closed left");
+	check(p.left.passDaysAtWorking.empty(), "closed left pass days");
+	checkEqual(p.left.closedDay, std::string("2026-03-02"), "closed left day");
+	checkHandMoves(
+	  p.right, moved + bpmStep, start, 1, advances + 1, "closed right");
+	checkEqual(p.right.closedDay, std::string(), "closed right day");
+}
+
+// A soft failure closes the hand too: the second one of the same play day does
+// not count towards the streak, and one on the next play day does.
+void
+testSoftMissClosesTheDay()
+{
+	const int start = 100;
+	const int advances = stepsFromFloor(start);
+	Script s;
+	s.climbTo(start);
+	s.play(handLeft, start, 97.5, "W1").tensionFlagged = true;
+	s.play(handLeft, start, 97.5, "W2").tensionFlagged = true;
+	const std::vector<ScoreAttempt> sameDay = s.plays;
+	s.nextDay();
+	s.play(handLeft, start, 97.5, "W3").tensionFlagged = true;
+
+	const EvaluationResult closed = evaluateAll(sameDay);
+	checkVerdict(playByKey(closed, "W1"),
+				 false,
+				 false,
+				 VerdictKind::SoftFailWarning,
+				 "soft closed W1",
+				 PassCheck::TensionFlagged);
+	checkClosed(playByKey(closed, "W2"),
+				false,
+				PassCheck::TensionFlagged,
+				start,
+				"soft closed W2");
+	checkHandMoves(pillarById(closed, pillarDouble).left,
+				   start,
+				   start,
+				   0,
+				   advances,
+				   "soft closed left");
+
+	const EvaluationResult r = evaluateAll(s.plays);
+	checkVerdict(playByKey(r, "W3"),
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "soft next day W3",
+				 PassCheck::CleanPass,
+				 EpochCause::SoftFailStreak,
+				 start - bpmStep);
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	checkHandMoves(
+	  p.left, start - bpmStep, start, 1, advances + 1, "soft next day left");
+	checkEqual(p.left.closedDay,
+			   std::string("2026-03-02"),
+			   "soft next day closed day");
+}
+
+// A pass does not close the hand, so a miss after it counts and closes. A play
+// that is only not a pass does not close it either.
+void
+testPassDoesNotCloseTheDay()
+{
+	const int start = 100;
+	{
+		Script s;
+		s.climbTo(start);
+		s.play(handLeft, start, 97.5, "P1");
+		s.play(handLeft, start, 92.0, "X1");
+		s.play(handLeft, start - 2 * bpmStep, 97.5, "X2");
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "P1"),
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "pass then miss P1",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 start,
+					 1);
+		checkVerdict(playByKey(r, "X1"),
+					 false,
+					 true,
+					 VerdictKind::Demoted,
+					 "pass then miss X1",
+					 PassCheck::CleanPass,
+					 EpochCause::OverallWifeLow,
+					 start - 2 * bpmStep,
+					 0,
+					 std::string(handRight),
+					 start - bpmStep);
+		checkClosed(playByKey(r, "X2"),
+					true,
+					PassCheck::CleanPass,
+					start - 2 * bpmStep,
+					"pass then miss X2");
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		check(p.left.passDaysAtWorking.empty(),
+			  "pass then miss: pass days cleared and kept empty");
+		checkEqual(p.left.closedDay,
+				   std::string("2026-03-01"),
+				   "pass then miss closed day");
+	}
+	{
+		Script s;
+		s.climbTo(start);
+		s.play(handLeft, start, 96.0, "Q1");
+		s.play(handLeft, start, 97.5, "Q2");
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "Q1"),
+					 false,
+					 false,
+					 VerdictKind::NotPassed,
+					 "not passed then pass Q1",
+					 PassCheck::BelowWifeFloor);
+		checkVerdict(playByKey(r, "Q2"),
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "not passed then pass Q2",
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 start,
+					 1);
+		checkEqual(pillarById(r, pillarDouble).left.closedDay,
+				   std::string(),
+				   "not passed then pass closed day");
+	}
+}
+
+// A move down caused by the other hand neither closes the pulled hand nor
+// reopens it.
+void
+testPullDoesNotChangeTheClosedDay()
+{
+	const int start = 100;
+	const int moved = start - demoteStepsHard * bpmStep;
+	{
+		Script s;
+		s.climbTo(start);
+		s.play(handLeft, start, 92.0, "L1");
+		// The right hand was pulled to moved + bpmStep and plays on its own.
+		s.play(handRight, moved + bpmStep, 97.5, "R1").tensionFlagged = true;
+		s.play(handRight, moved + bpmStep, 97.5, "R2").tensionFlagged = true;
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkVerdict(playByKey(r, "R1"),
+					 false,
+					 false,
+					 VerdictKind::SoftFailWarning,
+					 "pulled R1",
+					 PassCheck::TensionFlagged);
+		checkClosed(playByKey(r, "R2"),
+					false,
+					PassCheck::TensionFlagged,
+					moved + bpmStep,
+					"pulled R2");
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		checkEqual(p.left.closedDay, std::string("2026-03-01"), "pulled left");
+		checkEqual(
+		  p.right.closedDay, std::string("2026-03-01"), "pulled right");
+	}
+	{
+		Script s;
+		s.climbTo(start);
+		s.play(handRight, start, 97.5, "R1").tensionFlagged = true;
+		s.play(handLeft, start, 92.0, "L1");
+		s.play(handRight, moved + bpmStep, 97.5, "R2").tensionFlagged = true;
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkClosed(playByKey(r, "R2"),
+					false,
+					PassCheck::TensionFlagged,
+					moved + bpmStep,
+					"closed then pulled R2");
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		checkHandMoves(p.right,
+					   moved + bpmStep,
+					   start,
+					   1,
+					   stepsFromFloor(start) + 1,
+					   "closed then pulled right");
+		checkEqual(p.right.closedDay,
+				   std::string("2026-03-01"),
+				   "closed then pulled right day");
+	}
+	{
+		// The pulled hand is not closed by the pull alone.
+		Script s;
+		s.climbTo(start);
+		s.play(handLeft, start, 92.0, "L1");
+		const EvaluationResult r = evaluateAll(s.plays);
+		checkEqual(pillarById(r, pillarDouble).right.closedDay,
+				   std::string(),
+				   "pulled hand is not closed");
+	}
+}
+
+// The day starts at the hour the caller passes: a miss at 03:00 and a miss at
+// 05:00 of one calendar date are two play days when the day starts at 4 and
+// one play day when it starts at midnight.
+void
+testClosedDayFollowsTheDayStartHour()
+{
+	const std::vector<ScoreAttempt> plays = {
+		makeAttempt(
+		  pillarDouble, handLeft, 60, "2026-03-11 03:00:00", "D1", 92.0),
+		makeAttempt(
+		  pillarDouble, handLeft, 60, "2026-03-11 05:00:00", "D2", 92.0),
+	};
+
+	EvaluationResult r = evaluateAll(plays, 4);
+	checkEnum(attemptsOf(r, pillarDouble)[1].verdict.kind,
+			  VerdictKind::Demoted,
+			  "day start 4: the 05:00 miss counts");
+	checkEqual(pillarById(r, pillarDouble).left.closedDay,
+			   std::string("2026-03-11"),
+			   "day start 4: closed day");
+	checkEqual(pillarById(r, pillarDouble).left.currentEpoch,
+			   2,
+			   "day start 4: two misses counted");
+
+	r = evaluateAll(plays, 0);
+	checkEnum(attemptsOf(r, pillarDouble)[1].verdict.kind,
+			  VerdictKind::ClosedForDay,
+			  "day start 0: the 05:00 miss is closed");
+	checkEqual(pillarById(r, pillarDouble).left.currentEpoch,
+			   1,
+			   "day start 0: one miss counted");
+}
+
+// One sitting of five plays of the right hand, both hands at 80: only the first
+// failure counts, and the tempos stay where it left them.
+void
+testOneSittingCountsOneMiss()
+{
+	Script s;
+	s.climbTo(80);
+	s.play(handRight, 80, 94.13, "S1");
+	s.play(handRight, 70, 97.5, "S2").tensionFlagged = true;
+	s.play(handRight, 70, 97.5, "S3").tensionFlagged = true;
+	s.play(handRight, 65, 97.5, "S4").tensionFlagged = true;
+	s.play(handRight, 65, 97.5, "S5").tensionFlagged = true;
+	const EvaluationResult r = evaluateAll(s.plays);
+	checkVerdict(playByKey(r, "S1"),
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "sitting S1",
+				 PassCheck::CleanPass,
+				 EpochCause::OverallWifeLow,
+				 70,
+				 0,
+				 std::string(handLeft),
+				 75);
+	for (const char* key : { "S2", "S3", "S4", "S5" }) {
+		checkClosed(playByKey(r, key),
+					false,
+					PassCheck::TensionFlagged,
+					70,
+					std::string("sitting ") + key);
+	}
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	checkEqual(p.right.workingBpm, 70, "sitting right");
+	checkEqual(p.left.workingBpm, 75, "sitting left");
+	checkEqual(p.right.currentEpoch, 1, "sitting right epoch");
+	checkEqual(p.left.currentEpoch, 1, "sitting left epoch");
+}
+
+// An attempt with no usable date neither closes a hand nor is closed.
+void
+testUnusableDateNeitherClosesNorIsClosed()
+{
+	const std::string blank = " ";
+	// Trims to nothing and sorts after every real date.
+	const std::string spaceLast = "\xC2\xA0";
+	const std::vector<ScoreAttempt> plays = {
+		makeAttempt(pillarDouble, handLeft, 60, blank, "U1", 92.0),
+		makeAttempt(
+		  pillarDouble, handLeft, 60, "2026-03-01 10:00:00", "U2", 92.0),
+		makeAttempt(
+		  pillarDouble, handLeft, 60, "2026-03-01 10:01:00", "U3", 92.0),
+		makeAttempt(pillarDouble, handLeft, 60, spaceLast, "U4", 92.0),
+	};
+	const EvaluationResult r = evaluateAll(plays);
+	checkEnum(playByKey(r, "U1").verdict.kind,
+			  VerdictKind::Demoted,
+			  "no date U1 counts");
+	checkEnum(playByKey(r, "U2").verdict.kind,
+			  VerdictKind::Demoted,
+			  "no date U2 counts: U1 closed nothing");
+	checkEnum(playByKey(r, "U3").verdict.kind,
+			  VerdictKind::ClosedForDay,
+			  "no date U3 is closed by U2");
+	checkEnum(playByKey(r, "U4").verdict.kind,
+			  VerdictKind::Demoted,
+			  "no date U4 counts: it is never closed");
+	const PillarSummary& p = pillarById(r, pillarDouble);
+	checkEqual(p.left.currentEpoch, 3, "no date epochs");
+	checkEqual(p.left.closedDay, std::string("2026-03-01"), "no date day");
+}
+
 } // namespace
 
 int
@@ -3835,6 +4226,13 @@ main()
 	testMoveDownVerdictTempos();
 	testVerdictFieldsByKind();
 	testVerdictsRepeatExactly();
+	testHardMissClosesTheDay();
+	testSoftMissClosesTheDay();
+	testPassDoesNotCloseTheDay();
+	testPullDoesNotChangeTheClosedDay();
+	testClosedDayFollowsTheDayStartHour();
+	testOneSittingCountsOneMiss();
+	testUnusableDateNeitherClosesNorIsClosed();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
