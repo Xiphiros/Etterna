@@ -28,6 +28,7 @@
 #include "Etterna/Models/Training/TrainingAttemptEvaluator.h"
 #include "sha1_for_tests.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1071,59 +1072,457 @@ catalogChart(const std::vector<Benchmark::Chart>& catalog,
 	return catalog.front();
 }
 
-// The measurement is built for four columns, so a play of a chart of another
-// key mode gives no attempts, whatever the replay holds. The same facts and
-// replay shape give attempts for a four-key chart, so the empty result is the
-// key mode's doing and not the facts'.
+// The seven-key chart of the family with this pillar, hand and center-key hand
+// (empty for a family that names none), at 60 BPM.
+const Benchmark::Chart&
+sevenKeyChart(const std::vector<Benchmark::Chart>& catalog,
+			  std::string_view pillar,
+			  std::string_view hand,
+			  std::string_view centerKeyHand)
+{
+	for (const auto& chart : catalog) {
+		if (chart.keyMode == Benchmark::sevenKeyModeId &&
+			chart.pillarId == pillar && chart.hand == hand &&
+			chart.centerKeyHand == centerKeyHand && chart.bpm == 60) {
+			return chart;
+		}
+	}
+	std::printf("FAIL: no seven-key chart %s %s [%s]\n",
+				std::string(pillar).c_str(),
+				std::string(hand).c_str(),
+				std::string(centerKeyHand).c_str());
+	++failures;
+	return catalog.front();
+}
+
+// Every note of the chart pressed 1 ms late, in row order, except the notes of
+// skipColumn (-1 skips none).
+Replay
+replayOfChart(const Benchmark::Chart& chart, int skipColumn)
+{
+	Replay replay;
+	double seconds = 1.0;
+	for (const auto& n : chart.layout->notes) {
+		if (n.col != skipColumn) {
+			replay.events.push_back(press(n.col, seconds, n.noteRow, 0.001));
+		}
+		seconds += 0.1;
+	}
+	return replay;
+}
+
+// How many notes of the chart sit on these columns.
+int
+notesOn(const Benchmark::Chart& chart, const std::vector<int>& columns)
+{
+	int count = 0;
+	for (const auto& n : chart.layout->notes) {
+		if (std::find(columns.begin(), columns.end(), n.col) != columns.end()) {
+			++count;
+		}
+	}
+	return count;
+}
+
+// Bit-for-bit equality of everything an attempt measures.
+bool
+sameAttempt(const ScoreAttempt& a, const ScoreAttempt& b)
+{
+	const auto same = [](double x, double y) {
+		return std::memcmp(&x, &y, sizeof x) == 0;
+	};
+	if (a.hand != b.hand || a.familyName != b.familyName ||
+		a.hasReplay != b.hasReplay ||
+		a.hasFingerMeasures != b.hasFingerMeasures ||
+		!same(a.overallWife, b.overallWife) ||
+		!same(a.completion, b.completion) ||
+		!same(a.fingerSpreadGapMs, b.fingerSpreadGapMs) ||
+		!same(a.maxFingerCbShare, b.maxFingerCbShare) ||
+		a.orderSwaps != b.orderSwaps ||
+		a.half1.totalNotes != b.half1.totalNotes ||
+		a.half1.hits != b.half1.hits ||
+		!same(a.half1.wifePercent, b.half1.wifePercent) ||
+		a.half2.totalNotes != b.half2.totalNotes ||
+		a.half2.hits != b.half2.hits ||
+		!same(a.half2.wifePercent, b.half2.wifePercent) ||
+		a.columns.size() != b.columns.size()) {
+		return false;
+	}
+	for (std::size_t c = 0; c < a.columns.size(); ++c) {
+		const auto& x = a.columns[c];
+		const auto& y = b.columns[c];
+		if (x.col != y.col || x.hits != y.hits || x.misses != y.misses ||
+			x.cbCount != y.cbCount || !same(x.meanMs, y.meanMs) ||
+			!same(x.sdMs, y.sdMs) || !same(x.cbShare, y.cbShare)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// A chart of a key mode the catalog does not know gives no attempts, whatever
+// the replay holds. The same facts and replay shape give attempts for a
+// four-key chart, so the empty result is the key mode's doing and not the
+// facts'.
 void
-testSevenKeyPlayGivesNoAttempts(const PointsFn& points,
-								const std::string& label)
+testUnknownKeyModeGivesNoAttempts(const PointsFn& points,
+								  const std::string& label)
 {
 	const auto catalog = Benchmark::buildCatalog(
 	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
 
-	const auto replayOf = [](const Benchmark::Chart& chart) {
-		Replay replay;
-		double seconds = 1.0;
-		for (const auto& n : chart.layout->notes) {
-			replay.events.push_back(press(n.col, seconds, n.noteRow, 0.001));
-			seconds += 0.1;
-		}
-		return replay;
-	};
-
 	const auto& trill = catalogChart(catalog, "trill", "left", 120);
 	const auto& handoff = catalogChart(catalog, "handoff", "both", 120);
 	const auto control = facts("S_control", 0.99, "Tier02", 8);
-	check(!evaluatePlay(control, trill, replayOf(trill), points).empty(),
+	check(!evaluatePlay(control, trill, replayOfChart(trill, -1), points)
+		     .empty(),
 		  label + " a four-key play with a replay gives attempts");
 	check(!evaluatePlay(control, trill, std::nullopt, points).empty(),
 		  label + " a four-key play without a replay gives attempts");
-	checkEqual(evaluatePlay(control, handoff, replayOf(handoff), points).size(),
-			   std::size_t{ 2 },
-			   label + " a four-key play of both hands gives two attempts");
+	checkEqual(
+	  evaluatePlay(control, handoff, replayOfChart(handoff, -1), points).size(),
+	  std::size_t{ 2 },
+	  label + " a four-key play of both hands gives two attempts");
 
-	std::size_t sevenKeyCharts = 0;
-	for (const auto& chart : catalog) {
-		if (chart.keyMode == "4k" || chart.bpm != 60) {
+	for (const char* unknown : { "9k", "", "4K", "7k " }) {
+		auto relabeled = trill;
+		relabeled.keyMode = unknown;
+		const auto what = label + " key mode [" + unknown + "]";
+		check(
+		  evaluatePlay(control, relabeled, replayOfChart(trill, -1), points)
+			.empty(),
+		  what + " gives no attempts with a replay");
+		check(evaluatePlay(control, relabeled, std::nullopt, points).empty(),
+			  what + " gives no attempts without a replay");
+		check(handColumns(relabeled, "left", "left").empty(),
+			  what + " has no hand columns");
+
+		const auto attempt = evaluateHandAttempt(
+		  control, relabeled, "left", replayOfChart(trill, -1), points);
+		check(attempt.columns.empty(), what + " has no column entries");
+		check(!attempt.hasFingerMeasures, what + " has no finger measures");
+		check(!attempt.hasReplay, what + " measures no notes");
+	}
+}
+
+// The columns each hand plays: four-key is fixed, seven-key gives the center
+// column to the hand centerKeyOwner() names.
+void
+testHandColumns()
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+	const auto& trill = catalogChart(catalog, "trill", "left", 120);
+	const auto& both = sevenKeyChart(catalog, "twohandbracket7k", "both", "");
+	const auto& leftOwns =
+	  sevenKeyChart(catalog, "bracket7k", "left", "left");
+	const auto& rightOwns =
+	  sevenKeyChart(catalog, "bracket7k", "left", "right");
+	using Columns = std::vector<int>;
+
+	for (const char* setting : { "left", "right", "", "junk" }) {
+		const std::string at = std::string("[") + setting + "] ";
+		check(handColumns(trill, "left", setting) == Columns{ 0, 1 },
+			  at + "four-key left columns");
+		check(handColumns(trill, "right", setting) == Columns{ 2, 3 },
+			  at + "four-key right columns");
+		check(handColumns(trill, "both", setting) == Columns{ 0, 1 },
+			  at + "an unknown hand plays the left columns");
+		check(handColumns(leftOwns, "left", setting) == Columns{ 0, 1, 2, 3 },
+			  at + "the family that names left gives the center column left");
+		check(handColumns(leftOwns, "right", setting) == Columns{ 4, 5, 6 },
+			  at + "the family that names left keeps it from the right hand");
+		check(handColumns(rightOwns, "left", setting) == Columns{ 0, 1, 2 },
+			  at + "the family that names right keeps it from the left hand");
+		check(handColumns(rightOwns, "right", setting) ==
+				Columns{ 3, 4, 5, 6 },
+			  at + "the family that names right gives the center column right");
+	}
+	check(handColumns(both, "left", "left") == Columns{ 0, 1, 2, 3 },
+		  "both-hands family, setting left: left columns");
+	check(handColumns(both, "right", "left") == Columns{ 4, 5, 6 },
+		  "both-hands family, setting left: right columns");
+	check(handColumns(both, "left", "right") == Columns{ 0, 1, 2 },
+		  "both-hands family, setting right: left columns");
+	check(handColumns(both, "right", "right") == Columns{ 3, 4, 5, 6 },
+		  "both-hands family, setting right: right columns");
+	for (const char* wrong : { "", "LEFT", "Right", " right", "middle" }) {
+		check(handColumns(both, "left", wrong) ==
+				handColumns(both, "left", defaultCenterKeyHand),
+			  std::string("a wrong setting [") + wrong +
+				"] reads as the default for the left hand");
+		check(handColumns(both, "right", wrong) ==
+				handColumns(both, "right", defaultCenterKeyHand),
+			  std::string("a wrong setting [") + wrong +
+				"] reads as the default for the right hand");
+	}
+
+	checkEqual(centerKeyOwner(trill, "right"),
+			   std::string("right"),
+			   "a chart that names no hand follows the setting");
+	checkEqual(centerKeyOwner(leftOwns, "right"),
+			   std::string("left"),
+			   "a chart that names left ignores the setting");
+	checkEqual(centerKeyOwner(rightOwns, "left"),
+			   std::string("right"),
+			   "a chart that names right ignores the setting");
+	checkEqual(centerKeyOwner(both, "nonsense"),
+			   std::string(defaultCenterKeyHand),
+			   "an unknown setting reads as the default");
+}
+
+// One hand of a seven-key chart, every note hit: the hand's accuracy and both
+// halves count exactly the chart's notes, the columns are seven, the finger
+// measures are not computed, and no attempt exists for the other hand. The
+// family names the center key's hand, so the setting changes nothing.
+void
+testSevenKeySingleHand(const PointsFn& points, const std::string& label)
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+
+	struct Case
+	{
+		const char* hand;
+		const char* centerKeyHand;
+		const char* title;
+		std::vector<int> columns;
+	};
+	const Case cases[] = {
+		{ "left", "right", "Left Bracket 7K", { 0, 1, 2 } },
+		{ "left", "left", "Left Bracket 7K Center", { 0, 1, 2, 3 } },
+		{ "right", "left", "Right Bracket 7K", { 4, 5, 6 } },
+		{ "right", "right", "Right Bracket 7K Center", { 3, 4, 5, 6 } },
+	};
+	for (const auto& c : cases) {
+		const auto& chart =
+		  sevenKeyChart(catalog, "bracket7k", c.hand, c.centerKeyHand);
+		const auto play = facts("S_seven", 0.99, "Tier02", chart.totalNotes);
+		const auto replay = replayOfChart(chart, -1);
+		const auto wanted = notesOn(chart, c.columns);
+		checkEqual(wanted,
+				   chart.totalNotes,
+				   label + " " + c.title + " every note is the hand's");
+
+		std::vector<ScoreAttempt> first;
+		for (const char* setting : { "left", "right", "", "junk" }) {
+			const auto at = label + " " + c.title + " [" + setting + "]";
+			const auto attempts =
+			  evaluatePlay(play, chart, replay, points, setting);
+			checkEqual(attempts.size(), std::size_t{ 1 }, at + " attempts");
+			if (attempts.size() != 1) {
+				continue;
+			}
+			const auto& a = attempts[0];
+			checkEqual(a.hand, std::string(c.hand), at + " hand");
+			checkEqual(a.familyName, std::string(c.title), at + " family");
+			check(a.hasReplay, at + " hasReplay");
+			checkEqual(a.half1.totalNotes + a.half2.totalNotes,
+					   wanted,
+					   at + " half totals count the chart's notes");
+			checkEqual(a.half1.hits + a.half2.hits,
+					   wanted,
+					   at + " half hits count the chart's notes");
+			check(a.half1.totalNotes > 0 && a.half2.totalNotes > 0,
+				  at + " both halves have notes");
+			checkBits(a.overallWife, 100.0, at + " overall accuracy");
+			checkBits(a.half1.wifePercent, 100.0, at + " half 1 accuracy");
+			checkBits(a.half2.wifePercent, 100.0, at + " half 2 accuracy");
+			checkBits(a.completion, 1.0, at + " completion");
+			checkEqual(a.columns.size(), std::size_t{ 7 }, at + " columns");
+			for (std::size_t col = 0; col < a.columns.size(); ++col) {
+				const auto owned =
+				  std::find(c.columns.begin(),
+							c.columns.end(),
+							static_cast<int>(col)) != c.columns.end();
+				checkEqual(a.columns[col].col,
+						   static_cast<int>(col),
+						   at + " column index");
+				checkEqual(a.columns[col].hits,
+						   owned ? notesOn(chart, { static_cast<int>(col) })
+								 : 0,
+						   at + " column hits");
+				checkEqual(a.columns[col].misses, 0, at + " column misses");
+			}
+			check(!a.hasFingerMeasures, at + " finger measures flag");
+			checkBits(a.fingerSpreadGapMs, 0.0, at + " spread gap");
+			checkBits(a.maxFingerCbShare, 0.0, at + " max cb share");
+			checkEqual(a.orderSwaps, 0, at + " order swaps");
+
+			if (first.empty()) {
+				first.push_back(a);
+			} else {
+				check(sameAttempt(first[0], a),
+					  at + " measures like the first setting");
+			}
+		}
+
+		const auto noReplay =
+		  evaluatePlay(play, chart, std::nullopt, points, "left");
+		checkEqual(
+		  noReplay.size(), std::size_t{ 1 }, label + " no replay: attempts");
+		if (noReplay.size() == 1) {
+			const auto& a = noReplay[0];
+			check(!a.hasReplay, label + " no replay: hasReplay");
+			checkEqual(a.half1.totalNotes + a.half2.totalNotes,
+					   wanted,
+					   label + " no replay: half totals");
+			checkEqual(a.columns.size(),
+					   std::size_t{ 7 },
+					   label + " no replay: columns");
+			check(!a.hasFingerMeasures, label + " no replay: finger flag");
+		}
+
+		// A miss on a column the hand plays lowers its accuracy; the first
+		// column of the hand is one of them.
+		const auto missing = c.columns.front();
+		const auto missed = evaluatePlay(
+		  play, chart, replayOfChart(chart, missing), points, "left");
+		if (missed.size() == 1) {
+			check(missed[0].overallWife < 100.0,
+				  label + " " + c.title + " a missed column lowers accuracy");
+			const auto& column =
+			  missed[0].columns[static_cast<std::size_t>(missing)];
+			checkEqual(column.misses,
+					   notesOn(chart, { missing }),
+					   label + " " + c.title + " misses are counted");
+		}
+	}
+}
+
+// Both hands at once: the center column's notes count for the hand the
+// setting names and for the other hand not at all.
+void
+testSevenKeyBothHands(const PointsFn& points, const std::string& label)
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+	const auto& chart = sevenKeyChart(catalog, "twohandbracket7k", "both", "");
+	const auto play = facts("S_both", 0.99, "Tier02", chart.totalNotes);
+	const std::vector<int> leftBase = { 0, 1, 2 };
+	const std::vector<int> rightBase = { 4, 5, 6 };
+	const int center = Benchmark::findKeyMode(Benchmark::sevenKeyModeId)
+						 ->centerColumn;
+	const auto centerNotes = notesOn(chart, { center });
+	check(centerNotes > 0, label + " the chart plays the center column");
+
+	for (const char* setting : { "left", "right" }) {
+		const bool leftOwns = std::string(setting) == "left";
+		const auto at = label + " both hands [" + setting + "]";
+		auto leftColumns = leftBase;
+		auto rightColumns = rightBase;
+		(leftOwns ? leftColumns : rightColumns).push_back(center);
+		const auto leftNotes = notesOn(chart, leftColumns);
+		const auto rightNotes = notesOn(chart, rightColumns);
+		checkEqual(leftNotes + rightNotes,
+				   chart.totalNotes,
+				   at + " the hands share every note once");
+
+		const auto attempts = evaluatePlay(
+		  play, chart, replayOfChart(chart, -1), points, setting);
+		checkEqual(attempts.size(), std::size_t{ 2 }, at + " attempts");
+		if (attempts.size() != 2) {
 			continue;
 		}
-		++sevenKeyCharts;
-		check(evaluatePlay(control, chart, replayOf(chart), points).empty(),
-			  label + " no attempts with a replay for " + chart.title);
-		check(evaluatePlay(control, chart, std::nullopt, points).empty(),
-			  label + " no attempts without a replay for " + chart.title);
-	}
-	checkEqual(sevenKeyCharts,
-			   std::size_t{ 5 },
-			   label + " seven-key charts at 60 BPM");
+		checkEqual(attempts[0].hand, std::string("left"), at + " first hand");
+		checkEqual(attempts[1].hand, std::string("right"), at + " second hand");
+		checkEqual(attempts[0].half1.totalNotes + attempts[0].half2.totalNotes,
+				   leftNotes,
+				   at + " left half totals");
+		checkEqual(attempts[1].half1.totalNotes + attempts[1].half2.totalNotes,
+				   rightNotes,
+				   at + " right half totals");
+		for (const auto& a : attempts) {
+			checkEqual(a.columns.size(), std::size_t{ 7 }, at + " columns");
+			check(!a.hasFingerMeasures, at + " finger measures flag");
+			checkBits(a.overallWife, 100.0, at + " perfect accuracy");
+		}
+		const auto& owner = leftOwns ? attempts[0] : attempts[1];
+		const auto& other = leftOwns ? attempts[1] : attempts[0];
+		checkEqual(owner.columns[3].hits,
+				   centerNotes,
+				   at + " the owner hits the center column");
+		checkEqual(other.columns[3].hits + other.columns[3].misses,
+				   0,
+				   at + " the other hand has no center notes");
 
-	// The guard reads the key mode alone: the same four-key chart marked as
-	// seven-key gives nothing.
-	auto relabeled = trill;
-	relabeled.keyMode = "7k";
-	check(evaluatePlay(control, relabeled, replayOf(trill), points).empty(),
-		  label + " a chart of the seven-key mode gives no attempts");
+		const auto missed = evaluatePlay(
+		  play, chart, replayOfChart(chart, center), points, setting);
+		checkEqual(missed.size(), std::size_t{ 2 }, at + " attempts, a miss");
+		if (missed.size() != 2) {
+			continue;
+		}
+		const auto& missedOwner = leftOwns ? missed[0] : missed[1];
+		const auto& missedOther = leftOwns ? missed[1] : missed[0];
+		check(missedOwner.overallWife < 100.0,
+			  at + " a center miss lowers the owner's accuracy");
+		checkEqual(missedOwner.columns[3].misses,
+				   centerNotes,
+				   at + " the center misses are the owner's");
+		checkBits(
+		  missedOther.overallWife, 100.0, at + " the other hand is untouched");
+		checkEqual(missedOther.columns[3].misses,
+				   0,
+				   at + " the other hand has no center misses");
+	}
+
+	// A setting that is not exactly "left" or "right" reads as the default.
+	const auto reference =
+	  evaluatePlay(play,
+				   chart,
+				   replayOfChart(chart, center),
+				   points,
+				   std::string(defaultCenterKeyHand));
+	for (const char* wrong : { "", "LEFT", "Right", " right", "middle" }) {
+		const auto got = evaluatePlay(
+		  play, chart, replayOfChart(chart, center), points, wrong);
+		checkEqual(got.size(), reference.size(), label + " wrong setting size");
+		for (std::size_t i = 0; i < got.size() && i < reference.size(); ++i) {
+			check(sameAttempt(got[i], reference[i]),
+				  label + " the wrong setting [" + wrong +
+					"] reads as the default");
+		}
+	}
+	const auto differing = evaluatePlay(play,
+										chart,
+										replayOfChart(chart, center),
+										points,
+										std::string(centerKeyHandRight));
+	check(differing.size() == 2 && reference.size() == 2 &&
+			!sameAttempt(differing[0], reference[0]),
+		  label + " the other valid setting does change the result");
+}
+
+// A four-key attempt keeps its four column entries and its finger measures,
+// and the center key hand has no effect on it.
+void
+testFourKeyIgnoresCenterKeyHand(const PointsFn& points,
+								const std::string& label)
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+	for (const auto* chart :
+		 { &catalogChart(catalog, "trill", "left", 120),
+		   &catalogChart(catalog, "handoff", "both", 120) }) {
+		const auto play = facts("S_four", 0.99, "Tier02", chart->totalNotes);
+		const auto replay = replayOfChart(*chart, -1);
+		const auto reference = evaluatePlay(play, *chart, replay, points);
+		check(!reference.empty(), label + " four-key attempts");
+		for (const char* setting : { "left", "right", "", "junk" }) {
+			const auto got = evaluatePlay(play, *chart, replay, points, setting);
+			checkEqual(got.size(), reference.size(), label + " attempt count");
+			for (std::size_t i = 0; i < got.size() && i < reference.size();
+				 ++i) {
+				check(sameAttempt(got[i], reference[i]),
+					  label + " four-key setting [" + setting + "]");
+				checkEqual(got[i].columns.size(),
+						   std::size_t{ 4 },
+						   label + " four column entries");
+				check(got[i].hasFingerMeasures,
+					  label + " four-key finger measures flag");
+			}
+		}
+	}
 }
 
 // Every note hit 1 ms late, in order, then the same replay cut at the end of
@@ -1348,6 +1747,7 @@ main()
 	testPointsFunctions();
 	testCountedPlays();
 	testHands();
+	testHandColumns();
 
 	const std::pair<const char*, PointsFn> functions[] = {
 #ifdef __GLIBCXX__
@@ -1364,7 +1764,10 @@ main()
 		testChartWithoutLayout(points, label);
 		testGeneratedCases(points, label);
 		testCatalogChart(points, label);
-		testSevenKeyPlayGivesNoAttempts(points, label);
+		testUnknownKeyModeGivesNoAttempts(points, label);
+		testSevenKeySingleHand(points, label);
+		testSevenKeyBothHands(points, label);
+		testFourKeyIgnoresCenterKeyHand(points, label);
 		testPaddingChangesNothing(points, label);
 	}
 
