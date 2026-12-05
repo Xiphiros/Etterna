@@ -9,6 +9,17 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.4.5] - 2026-12-04 (based on Etterna 0.75.1)
+
+### Added
+
+- Themes can read the scoring a play started with `TRAININGMAN:StartChart` is judged with, and whether it is in force, through the Lua method `TRAININGMAN:GetActiveScoring`.
+
+### Changed
+
+- A play started with `TRAININGMAN:StartChart` is judged, shown and saved with Wife at judge 4 whatever ruleset and judge are selected; the selection is not changed or written to disk, and it applies again when song select is built.
+- While that scoring is in force, `GAMESTATE:SetActiveRuleset` and `SetTimingDifficulty` change nothing.
+
 ## [0.4.4] - 2026-12-04 (based on Etterna 0.75.1)
 
 ### Fixed
