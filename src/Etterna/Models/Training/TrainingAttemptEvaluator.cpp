@@ -364,6 +364,7 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.scoreKey = facts.scoreKey;
 	attempt.chartKey = facts.chartKey;
 	attempt.pillarId = chart.pillarId;
+	attempt.centerKeyHand = chart.centerKeyHand;
 	if (const auto* family = familyOf(chart)) {
 		attempt.familyName = family->titleStem;
 	}
