@@ -84,8 +84,8 @@ REGISTER_SCREEN_CLASS(ScreenSelectMusic);
 void
 ScreenSelectMusic::Init()
 {
-	// The actors built below read the active scoring, and BeginScreen runs
-	// after them.
+	// The actors built below read the active scoring and must see the
+	// player's own; RestoreAfterPlay runs only later, in BeginScreen.
 	if (TRAININGMAN != nullptr) {
 		TRAININGMAN->EndScoring();
 	}
