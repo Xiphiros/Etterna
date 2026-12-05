@@ -1,8 +1,9 @@
 // sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 //
-// Standalone test of the benchmark catalog: the loop parser, the layout, and
-// the chart keys against tests/training/benchmark_keys.tsv and
-// tests/training/benchmark_keys_added.tsv. Run from the repository root.
+// Standalone test of the benchmark catalog: the key modes, the loop parser, the
+// layout, and the chart keys against tests/training/benchmark_keys.tsv,
+// tests/training/benchmark_keys_added.tsv and, for the seven-key charts,
+// tests/training/benchmark_keys_7k.tsv. Run from the repository root.
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "sha1_for_tests.h"
@@ -148,6 +149,98 @@ testParseLoop()
 	check(Benchmark::parseLoop("").empty(), "empty text has no rows");
 	check(Benchmark::parseLoop("11") == Rows({ "1000", "1000" }),
 		  "repeated digits are repeated rows");
+
+	// The width is a parameter; four columns are the default.
+	check(Benchmark::parseLoop("[1357][246]", 7) ==
+			Rows({ "1010101", "0101010" }),
+		  "seven-column chords");
+	check(Benchmark::parseLoop("7.1", 7) ==
+			Rows({ "0000001", "0000000", "1000000" }),
+		  "seven-column singles and an empty row");
+	check(Benchmark::parseLoop("7") == Rows(),
+		  "key 7 names no column of the default four");
+	check(Benchmark::parseLoop("[1357]") == Rows({ "1010" }),
+		  "keys beyond the width are skipped in a four-column chord");
+	check(Benchmark::parseLoop("[1357]", 4) == Benchmark::parseLoop("[1357]"),
+		  "the default width is four");
+	check(Benchmark::parseLoop("1.", 3) == Rows({ "100", "000" }),
+		  "a three-column row is three characters");
+	check(Benchmark::parseLoop("19", 20) == Rows({ "100000000", "000000001" }),
+		  "a row is at most nine columns wide");
+	check(Benchmark::parseLoop("1", 0).empty(), "a width of zero names no key");
+}
+
+void
+testKeyModes()
+{
+	const auto& modes = Benchmark::keyModes();
+	checkEqual(modes.size(), size_t(2), "key mode count");
+	if (modes.size() != 2) {
+		return;
+	}
+	checkEqual(modes[0].id, "4k", "first key mode id");
+	checkEqual(modes[0].columns, 4, "four-key columns");
+	checkEqual(modes[0].stepsType, "dance-single", "four-key steps type");
+	check(modes[0].leftColumns == std::vector<int>({ 0, 1 }),
+		  "four-key left hand");
+	check(modes[0].rightColumns == std::vector<int>({ 2, 3 }),
+		  "four-key right hand");
+	checkEqual(modes[0].centerColumn, -1, "four-key mode has no center column");
+	checkEqual(modes[1].id, "7k", "second key mode id");
+	checkEqual(modes[1].columns, 7, "seven-key columns");
+	checkEqual(modes[1].stepsType, "kb7-single", "seven-key steps type");
+	check(modes[1].leftColumns == std::vector<int>({ 0, 1, 2 }),
+		  "seven-key left hand");
+	check(modes[1].rightColumns == std::vector<int>({ 4, 5, 6 }),
+		  "seven-key right hand");
+	checkEqual(modes[1].centerColumn, 3, "seven-key center column");
+	checkEqual(Benchmark::columnCount,
+			   modes[0].columns,
+			   "the four-key width constant");
+
+	const auto* four = Benchmark::findKeyMode("4k");
+	const auto* seven = Benchmark::findKeyMode("7k");
+	check(four == &modes[0], "lookup of the four-key mode");
+	check(seven == &modes[1], "lookup of the seven-key mode");
+	check(Benchmark::findKeyMode("") == nullptr, "an empty id is no key mode");
+	check(Benchmark::findKeyMode("5k") == nullptr, "an unknown id");
+	check(Benchmark::findKeyMode("4K") == nullptr, "ids are lowercase");
+	checkEqual(Benchmark::fourKeyModeId, "4k", "four-key id constant");
+	checkEqual(Benchmark::sevenKeyModeId, "7k", "seven-key id constant");
+
+	// Every column belongs to exactly one hand or is the center column.
+	for (const auto& mode : modes) {
+		std::vector<int> owners(static_cast<size_t>(mode.columns), 0);
+		for (const auto col : mode.leftColumns) {
+			check(col >= 0 && col < mode.columns, "left column in " + mode.id);
+			if (col >= 0 && col < mode.columns) {
+				++owners[static_cast<size_t>(col)];
+			}
+		}
+		for (const auto col : mode.rightColumns) {
+			check(col >= 0 && col < mode.columns, "right column in " + mode.id);
+			if (col >= 0 && col < mode.columns) {
+				++owners[static_cast<size_t>(col)];
+			}
+		}
+		if (mode.centerColumn >= 0 && mode.centerColumn < mode.columns) {
+			++owners[static_cast<size_t>(mode.centerColumn)];
+		}
+		for (size_t col = 0; col < owners.size(); ++col) {
+			checkEqual(owners[col],
+					   1,
+					   "owners of column " + std::to_string(col) + " in " +
+						 mode.id);
+		}
+	}
+
+	// Defaults of the two types: four-key, no center-key dependence.
+	const Benchmark::FamilyDef family;
+	checkEqual(family.keyMode, "4k", "a family is four-key by default");
+	checkEqual(family.centerKeyHand, "", "a family has no center-key hand");
+	const Benchmark::Chart chart;
+	checkEqual(chart.keyMode, "4k", "a chart is four-key by default");
+	checkEqual(chart.centerKeyHand, "", "a chart has no center-key hand");
 }
 
 void
@@ -193,6 +286,41 @@ testLayoutOfSyntheticFamily()
 	family.sections.clear();
 	check(Benchmark::buildLayout(family).rows.empty(),
 		  "a family without sections has no rows");
+
+	// A seven-key family has rows of seven characters, and its loop digits run
+	// up to 7.
+	family.keyMode = "7k";
+	family.leadInBars = 1;
+	family.restBars = 0;
+	family.sections = { { "wide", 1, "[17]4", 1 } };
+	const auto wide = Benchmark::buildLayout(family);
+	checkEqual(wide.rows.size(), size_t(32), "seven-key synthetic row count");
+	if (wide.rows.size() == 32) {
+		checkEqual(wide.rows[0], "0000000", "seven-key lead-in row");
+		checkEqual(wide.rows[16], "1000001", "seven-key chord row");
+		checkEqual(wide.rows[17], "0001000", "seven-key center key");
+		checkEqual(wide.rows[30], "1000001", "seven-key last chord row");
+		checkEqual(wide.rows[31], "0001000", "seven-key last row");
+	}
+	// 8 repetitions of a two-tap chord and a single.
+	checkEqual(wide.notes.size(), size_t(8 * 2 + 8), "seven-key note count");
+	for (const auto& note : wide.notes) {
+		check(note.col == 0 || note.col == 3 || note.col == 6,
+			  "seven-key note column " + std::to_string(note.col));
+	}
+
+	// An unknown key mode has no rows, whatever its sections say.
+	family.keyMode = "9k";
+	const auto unknown = Benchmark::buildLayout(family);
+	check(unknown.rows.empty() && unknown.sections.empty() &&
+			unknown.notes.empty(),
+		  "an unknown key mode has no layout");
+	const auto unknownChart =
+	  Benchmark::buildChart(family,
+							std::make_shared<const Benchmark::Layout>(unknown),
+							60,
+							sha1_for_tests::sha1Hex);
+	checkEqual(unknownChart.keyMode, "9k", "a chart keeps its family's mode");
 }
 
 void
@@ -221,6 +349,14 @@ testKeyPreimage()
 
 	Benchmark::computeChartKey({ "0000", "0000" }, 120, recorder);
 	checkEqual(seen, "", "a chart of empty rows hashes the empty text");
+
+	// Rows are hashed as they are, whatever their width.
+	Benchmark::computeChartKey(
+	  { "0000000", "1010000", "0001000" }, 65, recorder);
+	checkEqual(seen,
+			   "101000065"
+			   "000100065",
+			   "preimage of seven-character rows");
 }
 
 void
@@ -262,7 +398,7 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 {
 	const auto index = Benchmark::indexCatalog(catalog);
 	checkEqual(index.charts.size(), catalog.size(), "indexed chart count");
-	checkEqual(index.byKey.size(), size_t(735), "indexed key count");
+	checkEqual(index.byKey.size(), size_t(980), "indexed key count");
 
 	for (const auto& entry : fixture) {
 		const auto* chart = Benchmark::findChart(index, entry.second.chartKey);
@@ -287,18 +423,44 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 			check((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-',
 				  "folder character in " + folder);
 		}
-		checkEqual(
-		  folder,
-		  Benchmark::chartFolderName(chart.pillarId, chart.hand, chart.bpm),
-		  "folder name depends on pillar, hand and tempo");
+		checkEqual(folder,
+				   Benchmark::chartFolderName(chart.keyMode,
+											  chart.pillarId,
+											  chart.hand,
+											  chart.centerKeyHand,
+											  chart.bpm),
+				   "folder name depends on its parts");
+		if (chart.keyMode == "4k") {
+			checkEqual(
+			  folder,
+			  Benchmark::chartFolderName(chart.pillarId, chart.hand, chart.bpm),
+			  "four-key folder depends on pillar, hand and tempo");
+		} else {
+			check(folder.rfind(chart.keyMode + "-", 0) == 0,
+				  "folder starts with the key mode: " + folder);
+		}
 	}
-	checkEqual(folders.size(), size_t(735), "distinct folder names");
+	checkEqual(folders.size(), size_t(980), "distinct folder names");
 	checkEqual(Benchmark::chartFolderName("trill", "left", 65),
 			   "trill-left-065",
 			   "folder name shape");
 	checkEqual(Benchmark::chartFolderName("handoff", "both", 300),
 			   "handoff-both-300",
 			   "folder name at the top tempo");
+	checkEqual(Benchmark::chartFolderName("4k", "trill", "left", "", 65),
+			   "trill-left-065",
+			   "the four-key folder name keeps its shape");
+	checkEqual(Benchmark::chartFolderName("4k", "trill", "left", "right", 65),
+			   "trill-left-065",
+			   "a four-key folder name ignores the center-key hand");
+	checkEqual(
+	  Benchmark::chartFolderName("7k", "bracket7k", "left", "right", 85),
+	  "7k-bracket7k-left-center-right-085",
+	  "folder name of a seven-key family with a center-key hand");
+	checkEqual(
+	  Benchmark::chartFolderName("7k", "twohandbracket7k", "both", "", 300),
+	  "7k-twohandbracket7k-both-300",
+	  "folder name of a seven-key family without one");
 
 	// The folder name is independent of the title text.
 	auto retitled = catalog.front();
@@ -587,6 +749,334 @@ testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
 	}
 }
 
+struct ExpectedSevenKeyFamily
+{
+	std::string pillarId;
+	std::string hand;
+	std::string centerKeyHand;
+	std::string titleStem;
+	int notes;
+	/* The rows one repetition of each half's loop makes, written out by hand
+	 * from the approved loops; the half repeats them for all 256 rows. */
+	std::vector<std::string> half1Period;
+	std::vector<std::string> half2Period;
+};
+
+// Written by hand, not from the catalog, so a changed loop fails here even
+// when its chart keys are re-pinned. A hand with the center key owned by the
+// other hand plays keys 1+3 against key 2 (5+7 against 6); with the center key
+// of its own it plays 1+3 against 2+4 (5+7 against 4+6).
+auto
+expectedSevenKeyFamilies() -> std::vector<ExpectedSevenKeyFamily>
+{
+	return {
+		{ "bracket7k",
+		  "left",
+		  "right",
+		  "Left Bracket 7K",
+		  768,
+		  { "1010000", "0100000" },
+		  { "0100000", "1010000" } },
+		{ "bracket7k",
+		  "left",
+		  "left",
+		  "Left Bracket 7K Center",
+		  1024,
+		  { "1010000", "0101000" },
+		  { "0101000", "1010000" } },
+		{ "bracket7k",
+		  "right",
+		  "left",
+		  "Right Bracket 7K",
+		  768,
+		  { "0000101", "0000010" },
+		  { "0000010", "0000101" } },
+		{ "bracket7k",
+		  "right",
+		  "right",
+		  "Right Bracket 7K Center",
+		  1024,
+		  { "0000101", "0001010" },
+		  { "0001010", "0000101" } },
+		{ "twohandbracket7k",
+		  "both",
+		  "",
+		  "Two-Hand Bracket 7K",
+		  1792,
+		  { "1010101", "0101010" },
+		  { "0101010", "1010101" } },
+	};
+}
+
+void
+testSevenKeyFamilies(const Benchmark::CatalogIndex& index)
+{
+	const std::string empty(7, '0');
+	const auto expectedFamilies = expectedSevenKeyFamilies();
+	const auto& families = Benchmark::families();
+	checkEqual(families.size(), size_t(15 + expectedFamilies.size()),
+			   "the seven-key families follow the fifteen four-key ones");
+	if (families.size() != 15 + expectedFamilies.size()) {
+		return;
+	}
+
+	for (size_t f = 0; f < expectedFamilies.size(); ++f) {
+		const auto& expected = expectedFamilies[f];
+		const auto label = expected.titleStem;
+		const auto& family = families[15 + f];
+		checkEqual(family.pillarId, expected.pillarId, "pillar of " + label);
+		checkEqual(family.hand, expected.hand, "hand of " + label);
+		checkEqual(family.centerKeyHand,
+				   expected.centerKeyHand,
+				   "center-key hand of " + label);
+		checkEqual(family.titleStem, expected.titleStem, "title stem " + label);
+		checkEqual(family.keyMode, "7k", "key mode of " + label);
+		checkEqual(family.leadInBars, 1, "lead-in bars of " + label);
+		checkEqual(family.restBars, 1, "rest bars of " + label);
+		checkEqual(family.sections.size(), size_t(2), "sections of " + label);
+		if (family.sections.size() != 2) {
+			continue;
+		}
+		checkEqual(family.sections[0].name, "Odd keys first", "half 1 " + label);
+		checkEqual(
+		  family.sections[1].name, "Even keys first", "half 2 " + label);
+		checkEqual(family.sections[0].half, 1, "half number 1 of " + label);
+		checkEqual(family.sections[1].half, 2, "half number 2 of " + label);
+		checkEqual(family.sections[0].bars, 16, "bars of half 1 of " + label);
+		checkEqual(family.sections[1].bars, 16, "bars of half 2 of " + label);
+
+		const auto layout = Benchmark::buildLayout(family);
+		// 1 lead-in bar, 16, 1 rest bar, 16.
+		checkEqual(layout.rows.size(), size_t(34 * 16), "row count of " + label);
+		checkEqual(layout.sections.size(), size_t(2), "spans of " + label);
+		if (layout.rows.size() != 34 * 16 || layout.sections.size() != 2) {
+			continue;
+		}
+		for (const auto& row : layout.rows) {
+			if (row.size() != 7) {
+				checkEqual(row.size(), size_t(7), "row width of " + label);
+				break;
+			}
+		}
+		for (size_t r = 0; r < 16; ++r) {
+			checkEqual(layout.rows[r], empty, "lead-in row in " + label);
+		}
+		for (size_t r = 16 + 256; r < 16 + 256 + 16; ++r) {
+			checkEqual(layout.rows[r], empty, "rest row in " + label);
+		}
+		checkEqual(layout.sections[0].firstRow, 16, "first row of half 1");
+		checkEqual(layout.sections[0].rowCount, 256, "rows of half 1");
+		checkEqual(layout.sections[1].firstRow, 16 + 256 + 16, "first row 2");
+		checkEqual(layout.sections[1].rowCount, 256, "rows of half 2");
+		checkEqual(layout.sections[0].half, 1, "span half 1 of " + label);
+		checkEqual(layout.sections[1].half, 2, "span half 2 of " + label);
+
+		const std::vector<std::string>* periods[2] = { &expected.half1Period,
+													   &expected.half2Period };
+		for (size_t s = 0; s < 2; ++s) {
+			const auto& period = *periods[s];
+			for (size_t n = 0; n < 256; ++n) {
+				const auto row = layout.rows[static_cast<size_t>(
+				  layout.sections[s].firstRow) + n];
+				if (row != period[n % period.size()]) {
+					checkEqual(row,
+							   period[n % period.size()],
+							   "row " + std::to_string(n) + " of half " +
+								 std::to_string(s + 1) + " of " + label);
+					break;
+				}
+			}
+		}
+
+		// Notes: the taps of the rows, on the engine's row grid, half by half.
+		checkEqual(static_cast<int>(layout.notes.size()),
+				   expected.notes,
+				   "note count of " + label);
+		std::vector<std::string> fromNotes(layout.rows.size(), empty);
+		int notesPerHalf[3] = {};
+		for (const auto& note : layout.notes) {
+			const auto row = static_cast<size_t>(note.noteRow / 12);
+			check(note.noteRow % 12 == 0 && row < fromNotes.size() &&
+					note.col >= 0 && note.col < 7,
+				  "note position in " + label);
+			if (row >= fromNotes.size() || note.col < 0 || note.col >= 7) {
+				continue;
+			}
+			fromNotes[row][static_cast<size_t>(note.col)] = '1';
+			if (note.half >= 1 && note.half <= 2) {
+				++notesPerHalf[note.half];
+			}
+		}
+		check(fromNotes == layout.rows, "notes rebuild the rows of " + label);
+		checkEqual(notesPerHalf[1], expected.notes / 2, "half 1 notes " + label);
+		checkEqual(notesPerHalf[2], expected.notes / 2, "half 2 notes " + label);
+
+		// A hand's family plays only its own columns, and the center column
+		// when the center key is its own. The both-hands family plays all.
+		for (const auto& note : layout.notes) {
+			const auto leftPlays =
+			  note.col <= 2 || (note.col == 3 && expected.centerKeyHand == "left");
+			const auto rightPlays =
+			  note.col >= 4 ||
+			  (note.col == 3 && expected.centerKeyHand == "right");
+			if (expected.hand == "left") {
+				check(leftPlays, "left hand column in " + label);
+			} else if (expected.hand == "right") {
+				check(rightPlays, "right hand column in " + label);
+			}
+		}
+
+		int count = 0;
+		for (const auto& chart : index.charts) {
+			// A title stem is a prefix of another ("Left Bracket 7K" and
+			// "Left Bracket 7K Center"), so the whole title is compared.
+			if (chart.keyMode != "7k" ||
+				chart.title != Benchmark::chartTitle(family, chart.bpm)) {
+				continue;
+			}
+			checkEqual(chart.pillarId, expected.pillarId, "chart pillar " + label);
+			checkEqual(chart.hand, expected.hand, "chart hand " + label);
+			checkEqual(chart.centerKeyHand,
+					   expected.centerKeyHand,
+					   "chart center-key hand " + label);
+			++count;
+			checkEqual(chart.totalNotes, expected.notes, "chart notes " + label);
+			check(chart.layout != nullptr && chart.layout->rows == layout.rows,
+				  "chart layout of " + chart.title);
+		}
+		checkEqual(count, 49, "charts of " + label);
+	}
+}
+
+void
+testCenterKeyLookup(const Benchmark::CatalogIndex& index)
+{
+	struct Query
+	{
+		std::string pillarId;
+		std::string hand;
+		std::string centerKeyHand;
+		// Title stem of the family found, or empty for none.
+		std::string want;
+	};
+	const std::vector<Query> queries = {
+		{ "bracket7k", "left", "right", "Left Bracket 7K" },
+		{ "bracket7k", "left", "left", "Left Bracket 7K Center" },
+		{ "bracket7k", "right", "left", "Right Bracket 7K" },
+		{ "bracket7k", "right", "right", "Right Bracket 7K Center" },
+		{ "bracket7k", "left", "", "" },
+		{ "bracket7k", "right", "", "" },
+		{ "bracket7k", "left", "both", "" },
+		{ "bracket7k", "both", "left", "" },
+		{ "twohandbracket7k", "both", "left", "Two-Hand Bracket 7K" },
+		{ "twohandbracket7k", "both", "right", "Two-Hand Bracket 7K" },
+		{ "twohandbracket7k", "both", "", "Two-Hand Bracket 7K" },
+		{ "twohandbracket7k", "left", "left", "" },
+		{ "trill", "left", "", "Left Trill" },
+		{ "trill", "left", "left", "Left Trill" },
+		{ "trill", "right", "right", "Right Trill" },
+		{ "handoff", "both", "left", "Handoff Rolls" },
+		{ "bracket", "left", "right", "Left Bracket" },
+		{ "bracket", "right", "", "Right Bracket" },
+		{ "trill", "both", "", "" },
+		{ "nope", "left", "left", "" },
+	};
+	for (const auto& q : queries) {
+		const auto where =
+		  q.pillarId + " " + q.hand + " owner [" + q.centerKeyHand + "]";
+		const auto* family =
+		  Benchmark::findFamily(q.pillarId, q.hand, q.centerKeyHand);
+		if (q.want.empty()) {
+			check(family == nullptr, "no family for " + where);
+		} else {
+			check(family != nullptr, "family for " + where);
+			if (family != nullptr) {
+				checkEqual(family->titleStem, q.want, "family for " + where);
+			}
+		}
+
+		for (const auto bpm : { 60, 65, 300, 61, 305 }) {
+			const auto* chart = Benchmark::findChartByCenterKey(
+			  index, q.pillarId, q.hand, bpm, q.centerKeyHand);
+			const auto atBpm = where + " at " + std::to_string(bpm);
+			if (q.want.empty() || bpm == 61 || bpm == 305) {
+				check(chart == nullptr, "no chart for " + atBpm);
+				continue;
+			}
+			check(chart != nullptr, "chart for " + atBpm);
+			if (chart == nullptr) {
+				continue;
+			}
+			checkEqual(chart->bpm, bpm, "tempo of the chart for " + atBpm);
+			if (family != nullptr) {
+				checkEqual(chart->title,
+						   Benchmark::chartTitle(*family, bpm),
+						   "title of the chart for " + atBpm);
+			}
+			check(Benchmark::findChart(index, chart->chartKey) == chart,
+				  "the chart for " + atBpm + " is indexed by its key");
+		}
+	}
+}
+
+void
+testSevenKeyFixture(const Benchmark::CatalogIndex& index)
+{
+	// key_mode, pillar, hand, center_key_hand, bpm, chart_key, notes_sha1,
+	// note_lines. The center-key hand cell is empty for a family that does not
+	// depend on it.
+	std::ifstream in("tests/training/benchmark_keys_7k.tsv");
+	check(in.is_open(), "the seven-key fixture opens");
+	std::set<std::string> seen;
+	std::string line;
+	while (std::getline(in, line)) {
+		if (line.empty() || line[0] == '#') {
+			continue;
+		}
+		std::vector<std::string> fields;
+		size_t from = 0;
+		while (true) {
+			const auto tab = line.find('\t', from);
+			fields.push_back(line.substr(from, tab - from));
+			if (tab == std::string::npos) {
+				break;
+			}
+			from = tab + 1;
+		}
+		if (fields.size() != 8) {
+			check(false, "seven-key fixture row has 8 fields: " + line);
+			continue;
+		}
+		const auto bpm = std::stoi(fields[4]);
+		const auto* chart = Benchmark::findChart(index, fields[5]);
+		check(chart != nullptr, "seven-key fixture key found: " + fields[5]);
+		check(seen.insert(fields[5]).second, "fixture key once: " + fields[5]);
+		if (chart == nullptr) {
+			continue;
+		}
+		checkEqual(chart->keyMode, fields[0], "fixture key mode " + fields[5]);
+		checkEqual(chart->pillarId, fields[1], "fixture pillar " + fields[5]);
+		checkEqual(chart->hand, fields[2], "fixture hand " + fields[5]);
+		checkEqual(chart->centerKeyHand, fields[3], "fixture owner " + fields[5]);
+		checkEqual(chart->bpm, bpm, "fixture tempo " + fields[5]);
+	}
+	checkEqual(seen.size(), size_t(245), "seven-key fixture rows");
+
+	// Every seven-key chart of the catalog has its row, and none shares a key
+	// with a four-key chart.
+	size_t sevenKeyCharts = 0;
+	for (const auto& chart : index.charts) {
+		if (chart.keyMode == "4k") {
+			continue;
+		}
+		++sevenKeyCharts;
+		check(seen.count(chart.chartKey) == 1,
+			  "fixture row exists for " + chart.title + " (" +
+				chart.centerKeyHand + ")");
+	}
+	checkEqual(sevenKeyCharts, size_t(245), "seven-key charts in the catalog");
+}
+
 } // namespace
 
 int
@@ -597,6 +1087,7 @@ main()
 	testLayoutOfSyntheticFamily();
 	testKeyPreimage();
 	testBadInput();
+	testKeyModes();
 
 	std::map<Key, FixtureRow> fixture;
 	checkEqual(loadFixtureFile("tests/training/benchmark_keys.tsv", fixture),
@@ -609,11 +1100,34 @@ main()
 	checkEqual(fixture.size(), size_t(735), "fixture row count");
 
 	const auto& families = Benchmark::families();
-	checkEqual(families.size(), size_t(15), "family count");
+	checkEqual(families.size(), size_t(20), "family count");
+	for (const auto& family : families) {
+		check(Benchmark::findKeyMode(family.keyMode) != nullptr,
+			  "key mode of " + family.titleStem + " exists");
+		check(family.centerKeyHand.empty() || family.centerKeyHand == "left" ||
+				family.centerKeyHand == "right",
+			  "center-key hand of " + family.titleStem);
+	}
+	// The four-key families come first and keep their order, so their charts
+	// keep their place in the catalog.
+	for (size_t f = 0; f < families.size(); ++f) {
+		checkEqual(families[f].keyMode == "4k",
+				   f < 15,
+				   "key mode of family " + std::to_string(f));
+		if (f < 15) {
+			checkEqual(families[f].centerKeyHand,
+					   "",
+					   "four-key family " + std::to_string(f) + " has no owner");
+		}
+	}
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(735), "catalog size");
+	checkEqual(catalog.size(), size_t(980), "catalog size");
+	const auto catalogIndex = Benchmark::indexCatalog(catalog);
 	testIndexAndFolders(catalog, fixture);
 	testAddedFamilies(catalog);
+	testSevenKeyFamilies(catalogIndex);
+	testCenterKeyLookup(catalogIndex);
+	testSevenKeyFixture(catalogIndex);
 
 	std::map<std::pair<std::string, std::string>, int> perFamily;
 	std::set<std::string> keys;
@@ -624,9 +1138,9 @@ main()
 		{ "anchor", 512 },		{ "jumptrill", 2048 }, { "twohandtrill", 1024 }
 	};
 
+	size_t fourKeyCharts = 0;
 	for (const auto& chart : catalog) {
 		const auto name = chart.title;
-		++perFamily[{ chart.pillarId, chart.hand }];
 		check(keys.insert(chart.chartKey).second, "duplicate key at " + name);
 		check(titles.insert(name).second, "duplicate title " + name);
 		check(chart.chartKey.size() == 41 && chart.chartKey[0] == 'X',
@@ -639,6 +1153,12 @@ main()
 		checkEqual(chart.totalNotes,
 				   static_cast<int>(layout.notes.size()),
 				   "total notes of " + name);
+		// The seven-key charts have their own checks and fixture.
+		if (chart.keyMode != "4k") {
+			continue;
+		}
+		++fourKeyCharts;
+		++perFamily[{ chart.pillarId, chart.hand }];
 		checkEqual(chart.totalNotes,
 				   expectedNotes[chart.pillarId],
 				   "expected notes of " + name);
@@ -658,12 +1178,30 @@ main()
 				   49,
 				   "tempos of " + entry.first.first + " " + entry.first.second);
 	}
-	checkEqual(keys.size(), size_t(735), "distinct keys");
-	if (!catalog.empty()) {
+	checkEqual(fourKeyCharts, size_t(735), "four-key charts");
+	checkEqual(keys.size(), size_t(980), "distinct keys");
+	checkEqual(titles.size(), size_t(980), "distinct titles");
+	if (catalog.size() == 980) {
+		// The four-key charts come first, in the order they had before the
+		// seven-key families existed.
+		for (size_t i = 0; i < 735; ++i) {
+			check(catalog[i].keyMode == "4k", "four-key chart first at " +
+												std::to_string(i));
+		}
+		for (size_t i = 735; i < 980; ++i) {
+			check(catalog[i].keyMode == "7k", "seven-key chart last at " +
+												std::to_string(i));
+		}
 		checkEqual(catalog.front().title, "Left Trill 060 BPM", "first title");
 		checkEqual(
-		  catalog.back().title, "Two-Hand Trills 300 BPM", "last title");
+		  catalog[734].title, "Two-Hand Trills 300 BPM", "last four-key title");
+		checkEqual(
+		  catalog[735].title, "Left Bracket 7K 060 BPM", "first seven-key title");
+		checkEqual(catalog.back().title,
+				   "Two-Hand Bracket 7K 300 BPM",
+				   "last title");
 		checkEqual(catalog.front().bpm, 60, "first tempo");
+		checkEqual(catalog[734].bpm, 300, "last four-key tempo");
 		checkEqual(catalog.back().bpm, 300, "last tempo");
 	}
 
@@ -672,6 +1210,12 @@ main()
 	for (const auto& family : families) {
 		const auto name = family.titleStem;
 		const auto layout = Benchmark::buildLayout(family);
+		const auto* keyMode = Benchmark::findKeyMode(family.keyMode);
+		if (keyMode == nullptr) {
+			continue;
+		}
+		const auto columns = keyMode->columns;
+		const std::string emptyRow(static_cast<size_t>(columns), '0');
 		checkEqual(layout.sections.size(),
 				   family.sections.size(),
 				   "sections of " + name);
@@ -698,7 +1242,7 @@ main()
 			checkEqual(span.rowCount,
 					   family.sections[s].bars * Benchmark::rowsPerBar,
 					   "section rows of " + name);
-			check(!Benchmark::parseLoop(span.loop).empty(),
+			check(!Benchmark::parseLoop(span.loop, columns).empty(),
 				  "section loop has rows in " + name);
 			previousEnd = span.firstRow + span.rowCount;
 			for (auto r = span.firstRow;
@@ -722,21 +1266,24 @@ main()
 		for (size_t r = 0; r < layout.rows.size(); ++r) {
 			if (owner[r] < 0) {
 				checkEqual(
-				  layout.rows[r], "0000", "row outside sections in " + name);
+				  layout.rows[r], emptyRow, "row outside sections in " + name);
 			}
 		}
 		for (const auto& note : layout.notes) {
 			check(note.noteRow % 12 == 0, "note row grid in " + name);
-			check(note.col >= 0 && note.col < 4, "note column in " + name);
+			check(note.col >= 0 && note.col < columns,
+				  "note column in " + name);
 		}
 		for (const auto& row : layout.rows) {
-			check(row.size() == 4, "row width in " + name);
+			check(row.size() == static_cast<size_t>(columns),
+				  "row width in " + name);
 		}
-		// Hand columns: left uses 0-1, right 2-3, both uses all four. An anchor
-		// chart is named for the hand of its repeated key and plays the other
-		// keys too.
+		// Hand columns of the four-key families: left uses 0-1, right 2-3,
+		// both uses all four. An anchor chart is named for the hand of its
+		// repeated key and plays the other keys too. The seven-key families
+		// are checked in testSevenKeyFamilies.
 		for (const auto& note : layout.notes) {
-			if (family.pillarId == "anchor") {
+			if (family.pillarId == "anchor" || family.keyMode != "4k") {
 				continue;
 			}
 			if (family.hand == "left") {
