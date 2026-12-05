@@ -22,7 +22,9 @@
  * hand columns 0 and 1 and the right hand columns 2 and 3. A key mode with a
  * center column gives that column to one hand, see centerKeyOwner(). The
  * attempts carry every measured field of ScoreAttempt that applies; the rules
- * in TrainingModel.h fill the verdict fields.
+ * in TrainingModel.h fill the verdict fields. An attempt also carries the
+ * chart family's center-key hand (ScoreAttempt::centerKeyHand), empty for a
+ * family that names none, which the rules use to pick its layout entry.
  *
  * Accuracy overall and per half, the hits and misses of every column, timing
  * mean and deviation, combo breaks and the completion are measured for every
