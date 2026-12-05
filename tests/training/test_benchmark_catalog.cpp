@@ -757,7 +757,8 @@ struct ExpectedSevenKeyFamily
 	std::string titleStem;
 	int notes;
 	/* The rows one repetition of each half's loop makes, written out by hand
-	 * from the approved loops; the half repeats them for all 256 rows. */
+	 * from each family's loop notation; the half repeats them for all 256
+	 * rows. */
 	std::vector<std::string> half1Period;
 	std::vector<std::string> half2Period;
 };
@@ -837,7 +838,8 @@ testSevenKeyFamilies(const Benchmark::CatalogIndex& index)
 		if (family.sections.size() != 2) {
 			continue;
 		}
-		checkEqual(family.sections[0].name, "Odd keys first", "half 1 " + label);
+		checkEqual(
+		  family.sections[0].name, "Odd keys first", "half 1 " + label);
 		checkEqual(
 		  family.sections[1].name, "Even keys first", "half 2 " + label);
 		checkEqual(family.sections[0].half, 1, "half number 1 of " + label);
@@ -847,7 +849,8 @@ testSevenKeyFamilies(const Benchmark::CatalogIndex& index)
 
 		const auto layout = Benchmark::buildLayout(family);
 		// 1 lead-in bar, 16, 1 rest bar, 16.
-		checkEqual(layout.rows.size(), size_t(34 * 16), "row count of " + label);
+		checkEqual(
+		  layout.rows.size(), size_t(34 * 16), "row count of " + label);
 		checkEqual(layout.sections.size(), size_t(2), "spans of " + label);
 		if (layout.rows.size() != 34 * 16 || layout.sections.size() != 2) {
 			continue;
@@ -908,14 +911,17 @@ testSevenKeyFamilies(const Benchmark::CatalogIndex& index)
 			}
 		}
 		check(fromNotes == layout.rows, "notes rebuild the rows of " + label);
-		checkEqual(notesPerHalf[1], expected.notes / 2, "half 1 notes " + label);
-		checkEqual(notesPerHalf[2], expected.notes / 2, "half 2 notes " + label);
+		checkEqual(
+		  notesPerHalf[1], expected.notes / 2, "half 1 notes " + label);
+		checkEqual(
+		  notesPerHalf[2], expected.notes / 2, "half 2 notes " + label);
 
 		// A hand's family plays only its own columns, and the center column
 		// when the center key is its own. The both-hands family plays all.
 		for (const auto& note : layout.notes) {
 			const auto leftPlays =
-			  note.col <= 2 || (note.col == 3 && expected.centerKeyHand == "left");
+			  note.col <= 2 ||
+			  (note.col == 3 && expected.centerKeyHand == "left");
 			const auto rightPlays =
 			  note.col >= 4 ||
 			  (note.col == 3 && expected.centerKeyHand == "right");
@@ -934,13 +940,15 @@ testSevenKeyFamilies(const Benchmark::CatalogIndex& index)
 				chart.title != Benchmark::chartTitle(family, chart.bpm)) {
 				continue;
 			}
-			checkEqual(chart.pillarId, expected.pillarId, "chart pillar " + label);
+			checkEqual(
+			  chart.pillarId, expected.pillarId, "chart pillar " + label);
 			checkEqual(chart.hand, expected.hand, "chart hand " + label);
 			checkEqual(chart.centerKeyHand,
 					   expected.centerKeyHand,
 					   "chart center-key hand " + label);
 			++count;
-			checkEqual(chart.totalNotes, expected.notes, "chart notes " + label);
+			checkEqual(
+			  chart.totalNotes, expected.notes, "chart notes " + label);
 			check(chart.layout != nullptr && chart.layout->rows == layout.rows,
 				  "chart layout of " + chart.title);
 		}
@@ -1057,7 +1065,8 @@ testSevenKeyFixture(const Benchmark::CatalogIndex& index)
 		checkEqual(chart->keyMode, fields[0], "fixture key mode " + fields[5]);
 		checkEqual(chart->pillarId, fields[1], "fixture pillar " + fields[5]);
 		checkEqual(chart->hand, fields[2], "fixture hand " + fields[5]);
-		checkEqual(chart->centerKeyHand, fields[3], "fixture owner " + fields[5]);
+		checkEqual(
+		  chart->centerKeyHand, fields[3], "fixture owner " + fields[5]);
 		checkEqual(chart->bpm, bpm, "fixture tempo " + fields[5]);
 	}
 	checkEqual(seen.size(), size_t(245), "seven-key fixture rows");
@@ -1117,7 +1126,8 @@ main()
 		if (f < 15) {
 			checkEqual(families[f].centerKeyHand,
 					   "",
-					   "four-key family " + std::to_string(f) + " has no owner");
+					   "four-key family " + std::to_string(f) +
+						 " has no owner");
 		}
 	}
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
@@ -1195,8 +1205,9 @@ main()
 		checkEqual(catalog.front().title, "Left Trill 060 BPM", "first title");
 		checkEqual(
 		  catalog[734].title, "Two-Hand Trills 300 BPM", "last four-key title");
-		checkEqual(
-		  catalog[735].title, "Left Bracket 7K 060 BPM", "first seven-key title");
+		checkEqual(catalog[735].title,
+				   "Left Bracket 7K 060 BPM",
+				   "first seven-key title");
 		checkEqual(catalog.back().title,
 				   "Two-Hand Bracket 7K 300 BPM",
 				   "last title");
