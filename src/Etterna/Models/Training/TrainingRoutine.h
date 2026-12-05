@@ -14,8 +14,9 @@
  * for each hand of a pillar with a left and a right chart and one step for a
  * pillar with a single chart for both hands, in a fixed order. A step is the
  * chart of the hand's working tempo, the tempo the progression rules currently
- * hold, until the hand has a counted pass today; from then on it is the chart
- * of that pass. A step carries what today's attempts say about it.
+ * hold, until the hand has a counted pass or a counted miss today; from then on
+ * it is the chart of that pass or miss. A step carries what today's attempts
+ * say about it.
  *
  * A routine is a selection of those steps in the order of the full routine.
  * Playing a chart from any routine counts exactly like playing it from the
@@ -32,21 +33,28 @@ namespace Training {
 /** The id of the routine that holds every step. */
 constexpr std::string_view fullRoutineId = "full";
 
-/** What a step shows today. Exactly one step per routine is Next while the
- * routine has a step that is not done. */
+/** What a step shows today. Done, Missed and Played steps are settled: one
+ * counted play of a step is enough for the routine to go on. An attempt the
+ * rules ignore (another tempo, an incomplete play, a non-finite metric, or a
+ * hand closed for the day) settles nothing. Exactly one step per routine is
+ * Next while the routine has a step that is not settled. */
 enum class StepState
 {
 	/** The step's hand has a counted pass today. */
 	Done,
-	/** Attempted today without a pass, and not the next step. */
+	/** No counted pass today, and a counted play of the step's hand today is a
+	 * miss: the hand is closed for the day. */
+	Missed,
+	/** No pass and no miss today, and a counted play of the step's hand today
+	 * did not pass. */
 	Played,
-	/** The first step of the routine that is not done, played or not. */
+	/** The first step of the routine that is not settled. */
 	Next,
-	/** Not done, not the next step, and not attempted today. */
+	/** Not settled and not the next step. */
 	Queued,
 };
 
-/** The stable id of a state: "done", "played", "next" or "queued". */
+/** The stable id of a state: "done", "missed", "played", "next" or "queued". */
 auto
 stepStateId(StepState state) -> std::string_view;
 
@@ -63,13 +71,14 @@ struct RoutineStep
 	 * hands. */
 	std::string hand;
 	/** The tempo of the step's chart. It is workingBpm until the hand has a
-	 * counted pass today, then the tempo of the chart of the latest one. It is
-	 * workingBpm when the catalog has no chart for the step. */
+	 * counted pass today, then the tempo of the chart of the latest one; with
+	 * no pass but a counted miss today, the tempo of the chart of the miss. It
+	 * is workingBpm when the catalog has no chart for the step. */
 	int bpm = 0;
 	/** The tempo the hand works at now: the hand's working tempo, or the slower
 	 * hand's for a both-hands step (PillarSummary::unlockedWorkingBpm). It
-	 * differs from bpm only when the step is done and the hand's tempo has
-	 * moved, up or down, since that pass. */
+	 * differs from bpm only when the step is done or missed and the hand's
+	 * tempo has moved, up or down, since that pass or miss. */
 	int workingBpm = 0;
 	/** False when the catalog has no chart for this pillar, hand and tempo.
 	 * The step is still listed, with an empty key and title, no duration, and
@@ -87,6 +96,12 @@ struct RoutineStep
 	/** The hand has a counted pass today, on the step's chart; see
 	 * buildDailySteps(). */
 	bool passedToday = false;
+	/** The hand has no counted pass today and a counted miss today; see
+	 * buildDailySteps(). */
+	bool missedToday = false;
+	/** A counted play of the step's hand is from today, whatever its outcome.
+	 * Rebuilding the states of a selection of steps reads it. */
+	bool countedPlayToday = false;
 	/** The best overall accuracy of today's attempts with a finite value, per
 	 * hand. A one-hand step fills only its own hand; a both-hands step fills
 	 * both. Empty when there is none. */
@@ -102,13 +117,15 @@ struct RoutineSummary
 	int stepCount = 0;
 	/** Steps passed today. */
 	int doneCount = 0;
+	/** Steps that are done, missed or played today. */
+	int settledCount = 0;
 	/** Sum of the step durations, rounded to hundredths. */
 	double totalSeconds = 0.0;
-	/** Sum of the durations of the steps that are not done, rounded to
+	/** Sum of the durations of the steps that are not settled, rounded to
 	 * hundredths. */
 	double remainingSeconds = 0.0;
-	/** Index into the routine's own steps of the first one that is not done;
-	 * empty when every step is done or the routine has no step. */
+	/** Index into the routine's own steps of the first one that is not settled;
+	 * empty when every step is settled or the routine has no step. */
 	std::optional<int> firstOpenIndex;
 };
 
@@ -138,8 +155,19 @@ struct RoutineSummary
  * that chart when the pass moved the hand up and when the hand was moved down
  * later, and a later play of the hand today, passed or not, never reopens it;
  * only a later counted pass at another tempo changes which chart the step is.
- * Without a counted pass the step is the chart of the working tempo, played
- * when an attempt on that chart is from today, and not passed.
+ *
+ * Without a counted pass, a counted miss of the hand today makes the step
+ * Missed. The step is then the chart of the latest miss, wherever the hand's
+ * working tempo has moved since, with the day's best accuracies taken from
+ * today's attempts on that chart; workingBpm stays the hand's tempo now. With
+ * no pass and no miss, a counted play of the hand today that did not pass makes
+ * the step Played; it stays the chart of the working tempo. Whether a play is
+ * counted, and whether it is a miss, is read from the attempt's verdict as for
+ * a pass: an attempt the rules ignore (OffWorkingBpm, IncompleteIgnored,
+ * NonFiniteIgnored, ClosedForDay) settles nothing, although playedToday is true
+ * for it when it is on the step's chart. Without a pass, a miss or a counted
+ * play, the step is the chart of the working tempo, played when an attempt on
+ * that chart is from today, and not passed.
  *
  * A one-hand step looks at the attempts on the charts of its pillar and hand.
  * A both-hands step looks at one play at a time (attempts sharing a scoreKey):
@@ -147,7 +175,9 @@ struct RoutineSummary
  * cleanly and at least one of them at its working tempo; a hand whose working
  * tempo is above the chart's played it cleanly when its verdict says so. Any
  * other play passes when one of its attempts counts. An attempt with an empty
- * scoreKey passes on its own.
+ * scoreKey passes on its own. The step is Missed when the attempt of either
+ * hand of a play is a miss and no play passed, and Played when an attempt of
+ * either hand is a counted play and no play passed or missed.
  *
  * result is the output of evaluateAll(), so the verdicts are filled. Rebuild
  * the steps after every change of the result, the catalog, the play day or the
@@ -171,7 +201,7 @@ routineIds() -> std::vector<std::string_view>;
 
 /** The steps of one routine, a selection of the full routine's steps in their
  * order, with the states worked out again inside the routine: its first step
- * that is not done is Next. An unknown id gives an empty list. */
+ * that is not settled is Next. An unknown id gives an empty list. */
 auto
 stepsOfRoutine(std::string_view id, const std::vector<RoutineStep>& fullSteps)
   -> std::vector<RoutineStep>;
