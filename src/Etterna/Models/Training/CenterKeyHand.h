@@ -8,8 +8,8 @@
  *
  * The center key is the fourth of seven. One thumb presses it, the left or the
  * right one, depending on the player, so a profile records the choice. Training
- * reads it to pick the chart of a hand and to give the center key's notes to
- * that hand.
+ * reads it to give the center key's notes of a both-hands chart to that hand and
+ * to tell which seven-key layout entries the player uses now.
  *
  * The value is kept as text because the profile file stores it as text. Only
  * the exact texts below are valid; a damaged or unknown text reads as the
