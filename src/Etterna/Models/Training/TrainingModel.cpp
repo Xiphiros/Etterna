@@ -241,6 +241,16 @@ newHandState(std::string_view hand) -> HandState
 	return state;
 }
 
+// The three finger fields are read only when the attempt was measured from a
+// replay and its hand has finger measures. A hand without them (a seven-key
+// hand has three or four columns) counts on the overall percent and both
+// halves alone, and its column list is never read as a pair of fingers.
+auto
+usesFingerMeasures(const ScoreAttempt& a) -> bool
+{
+	return a.hasReplay && a.hasFingerMeasures;
+}
+
 auto
 hasFiniteMetrics(const ScoreAttempt& a) -> bool
 {
@@ -248,10 +258,11 @@ hasFiniteMetrics(const ScoreAttempt& a) -> bool
 		!isFinite(a.half1.wifePercent) || !isFinite(a.half2.wifePercent)) {
 		return false;
 	}
+	if (usesFingerMeasures(a) &&
+		(!isFinite(a.fingerSpreadGapMs) || !isFinite(a.maxFingerCbShare))) {
+		return false;
+	}
 	if (a.hasReplay) {
-		if (!isFinite(a.fingerSpreadGapMs) || !isFinite(a.maxFingerCbShare)) {
-			return false;
-		}
 		for (const ColumnMetric& c : a.columns) {
 			if (c.hits > 0 && !isFinite(c.sdMs)) {
 				return false;
@@ -266,10 +277,13 @@ hasFiniteMetrics(const ScoreAttempt& a) -> bool
 // When neither finger has hits (synthetic input), the gap alone decides. A
 // column with no hits may carry a NaN deviation; the NaN-propagating maximum
 // then makes the comparison false, so such a play is not failed on the gap.
+// The two fingers are columns 0 and 1 for the left hand and 2 and 3 for the
+// right, which holds for a four-key attempt only; an attempt without finger
+// measures never reaches the column lookup.
 auto
 exceedsSpreadGapGate(const ScoreAttempt& a) -> bool
 {
-	if (!a.hasReplay || a.fingerSpreadGapMs <= maxCleanSpreadGapMs) {
+	if (!usesFingerMeasures(a) || a.fingerSpreadGapMs <= maxCleanSpreadGapMs) {
 		return false;
 	}
 	const std::size_t first = a.hand == handRight ? 2 : 0;
@@ -304,7 +318,7 @@ checkCleanPass(const ScoreAttempt& a) -> PassCheck
 		a.half2.wifePercent < cleanPassWifeMin) {
 		return PassCheck::BelowWifeFloor;
 	}
-	if (a.hasReplay) {
+	if (usesFingerMeasures(a)) {
 		if (exceedsSpreadGapGate(a)) {
 			return PassCheck::SpreadGapExceeded;
 		}
@@ -332,10 +346,10 @@ checkHardDemote(const ScoreAttempt& a) -> std::optional<EpochCause>
 	if (a.half2.wifePercent < demoteHalfWifeMin) {
 		return EpochCause::Half2WifeLow;
 	}
-	if (a.hasReplay && a.orderSwaps >= demoteOrderSwapsMin) {
+	if (usesFingerMeasures(a) && a.orderSwaps >= demoteOrderSwapsMin) {
 		return EpochCause::OrderSwaps;
 	}
-	if (a.hasReplay && a.maxFingerCbShare > demoteMaxCbShare) {
+	if (usesFingerMeasures(a) && a.maxFingerCbShare > demoteMaxCbShare) {
 		return EpochCause::CbShareHigh;
 	}
 	return std::nullopt;
@@ -558,7 +572,7 @@ applyAttempt(ScoreAttempt& a,
 	if (isFinite(a.half2.wifePercent)) {
 		cur.progress.latestHalf2Wife = a.half2.wifePercent;
 	}
-	if (a.hasReplay && isFinite(a.fingerSpreadGapMs)) {
+	if (usesFingerMeasures(a) && isFinite(a.fingerSpreadGapMs)) {
 		cur.progress.latestSpreadGapMs = a.fingerSpreadGapMs;
 	}
 
