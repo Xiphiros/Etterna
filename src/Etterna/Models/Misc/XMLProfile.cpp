@@ -417,6 +417,7 @@ XMLProfile::SaveEttGeneralDataCreateNode(const Profile* profile) const
 	pGeneralDataNode->AppendChild("TotalLifts", profile->m_iTotalLifts);
 	pGeneralDataNode->AppendChild("PlayerRating", profile->m_fPlayerRating);
 	pGeneralDataNode->AppendChild("DayStartHour", profile->m_iDayStartHour);
+	pGeneralDataNode->AppendChild("CenterKeyHand", profile->m_sCenterKeyHand);
 
 	// Keep declared variables in a very local scope so they aren't
 	// accidentally used where they're not intended.  There's a lot of
@@ -521,6 +522,13 @@ XMLProfile::LoadEttGeneralDataFromNode(const XNode* pNode)
 	if (pNode->GetChildValue("DayStartHour", dayStartHourText)) {
 		loadingProfile->m_iDayStartHour = ParseDayStartHour(
 		  dayStartHourText, loadingProfile->m_iDayStartHour);
+	}
+	// A profile saved without the node keeps the default set by InitAll; a
+	// node with any other text than "left" or "right" reads as the default.
+	string centerKeyHandText;
+	if (pNode->GetChildValue("CenterKeyHand", centerKeyHandText)) {
+		loadingProfile->m_sCenterKeyHand =
+		  Training::validCenterKeyHand(centerKeyHandText);
 	}
 
 	{
