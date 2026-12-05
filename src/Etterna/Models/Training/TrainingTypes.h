@@ -29,9 +29,8 @@ constexpr std::string_view handRight = "right";
 constexpr std::string_view handBoth = "both";
 
 /** Pillar ids in display order, the order of the benchmark catalog's families.
- * These are the four-key pillars. An attempt of any other pillar is not one of
- * them: it counts in a layout entry (layoutPillarDefs) or is ignored. The
- * rules treat every pillar
+ * These are the four-key pillars; an attempt of any other pillar counts in a
+ * layout entry (layoutPillarDefs) or is ignored. The rules treat every pillar
  * alike; a pillar played with one hand per chart and one played with both
  * hands on one chart differ only in how many attempts a play yields. */
 constexpr std::string_view pillarTrill = "trill";
@@ -77,7 +76,8 @@ constexpr std::array<LayoutPillarDef, 3> layoutPillarDefs = { {
 
 /** The id of a layout entry: the pillar id alone when centerKeyHand is empty,
  * otherwise the pillar id, "-center-" and the center-key hand. A pillar id
- * never holds a hyphen, so an entry id never equals one. */
+ * never holds a hyphen, so an id with a center-key hand never equals a pillar
+ * id, and no entry id is in pillarIds. */
 inline auto
 layoutPillarId(std::string_view pillarId, std::string_view centerKeyHand)
   -> std::string
