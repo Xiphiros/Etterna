@@ -17,7 +17,8 @@ below. The changes are not offered to the upstream project.
 
 ### Changed
 
-- In the training progression, a hand's first failing or uneven play of a play day closes that hand for the day: its later plays that day change nothing and carry the verdict `closed_for_day`. Progress is rebuilt from the saved plays, so earlier plays are judged by the same rule.
+- In the training progression, a hand's first hard failure or soft failure of a play day closes that hand for the day: its later plays that day change nothing and carry the verdict `closed_for_day`, while a play that only misses a clean pass leaves the hand open.
+- Progress is rebuilt from the saved plays, so plays saved before this release are judged by the same rule.
 - A routine step is settled by one counted play, passed or not: it is done, missed or played, a missed step stays on the chart of its miss, the next step is the first step that is not settled, and `firstOpenIndex` and `remainingSeconds` follow settled steps.
 
 ## [0.4.5] - 2026-12-04 (based on Etterna 0.75.1)
