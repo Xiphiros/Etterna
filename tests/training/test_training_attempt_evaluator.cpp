@@ -1566,6 +1566,72 @@ testFourKeyIgnoresCenterKeyHand(const PointsFn& points,
 	}
 }
 
+// Every attempt carries the center-key hand of its chart's family: the value of
+// a seven-key family played under that setting, and empty for the seven-key
+// family of both hands and for every four-key family. The player's setting and
+// a missing replay change nothing.
+void
+testAttemptsCarryTheCenterKeyHand(const PointsFn& points,
+								  const std::string& label)
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+
+	struct Case
+	{
+		const char* pillar;
+		const char* hand;
+		const char* centerKeyHand;
+	};
+	const Case cases[] = {
+		{ "bracket7k", "left", "right" },	{ "bracket7k", "left", "left" },
+		{ "bracket7k", "right", "left" },	{ "bracket7k", "right", "right" },
+		{ "twohandbracket7k", "both", "" },
+	};
+	for (const auto& c : cases) {
+		const auto& chart =
+		  sevenKeyChart(catalog, c.pillar, c.hand, c.centerKeyHand);
+		const auto play = facts("S_ckh", 0.99, "Tier02", chart.totalNotes);
+		for (const char* setting : { "left", "right" }) {
+			const auto at = label + " " + c.pillar + " " + c.hand + " [" +
+							c.centerKeyHand + "] setting " + setting;
+			for (const auto& replay :
+				 { std::optional<Replay>(replayOfChart(chart, -1)),
+				   std::optional<Replay>() }) {
+				const auto attempts =
+				  evaluatePlay(play, chart, replay, points, setting);
+				check(!attempts.empty(), at + " attempts");
+				for (const auto& a : attempts) {
+					checkEqual(a.centerKeyHand,
+							   std::string(c.centerKeyHand),
+							   at + " center-key hand");
+					checkEqual(
+					  a.pillarId, std::string(c.pillar), at + " pillar");
+				}
+			}
+		}
+	}
+
+	int fourKeyCharts = 0;
+	for (const auto& chart : catalog) {
+		if (chart.keyMode != Benchmark::fourKeyModeId || chart.bpm != 60 ||
+			!chart.layout) {
+			continue;
+		}
+		++fourKeyCharts;
+		const auto play = facts("S_ckh4", 0.99, "Tier02", chart.totalNotes);
+		const auto attempts =
+		  evaluatePlay(play, chart, replayOfChart(chart, -1), points, "left");
+		check(!attempts.empty(), label + " four-key attempts " + chart.title);
+		for (const auto& a : attempts) {
+			checkEqual(a.centerKeyHand,
+					   std::string(),
+					   label + " four-key center-key hand " + chart.title);
+		}
+	}
+	check(fourKeyCharts > 0, label + " four-key charts were checked");
+}
+
 // Every note hit 1 ms late, in order, then the same replay cut at the end of
 // the first half.
 void
@@ -1809,6 +1875,7 @@ main()
 		testSevenKeySingleHand(points, label);
 		testSevenKeyBothHands(points, label);
 		testFourKeyIgnoresCenterKeyHand(points, label);
+		testAttemptsCarryTheCenterKeyHand(points, label);
 		testPaddingChangesNothing(points, label);
 	}
 
