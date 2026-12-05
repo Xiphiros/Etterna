@@ -244,10 +244,10 @@ finalizeColumns(const std::vector<std::vector<double>>& offsets,
 	return columns;
 }
 
-// The family a chart was built from. A family that names a center-key hand and
-// one that does not can share pillar and hand, so the chart's own center-key
-// hand is part of the match, and an empty one matches only a family that
-// names none.
+// The family a chart was built from. Families of one pillar and hand can
+// differ only in the center-key hand they name, so the chart's own
+// center-key hand is part of the match; an empty one matches only a family
+// that names none.
 auto
 familyOf(const Benchmark::Chart& chart) -> const Benchmark::FamilyDef*
 {
