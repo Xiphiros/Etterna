@@ -102,6 +102,7 @@ Profile::InitGeneralData()
 	m_iTotalLifts = 0;
 	m_fPlayerRating = 0.f;
 	m_iDayStartHour = Training::defaultDayStartHour;
+	m_sCenterKeyHand = std::string(Training::defaultCenterKeyHand);
 
 	m_iNumSongsPlayedByStyle.clear();
 	FOREACH_ENUM(Difficulty, i)
@@ -234,6 +235,7 @@ Profile::swap(Profile& other)
 	SWAP_GENERAL(m_iTotalHands);
 	SWAP_GENERAL(m_iTotalLifts);
 	SWAP_GENERAL(m_iDayStartHour);
+	SWAP_STR_MEMBER(m_sCenterKeyHand);
 	SWAP_GENERAL(m_bNewProfile);
 	SWAP_STR_MEMBER(m_sLastPlayedMachineGuid);
 	SWAP_GENERAL(m_LastPlayedDate);
@@ -296,6 +298,7 @@ Profile::HandleStatsPrefixChange(std::string dir)
 	const auto total_session_seconds = m_iTotalSessionSeconds;
 	const auto total_gameplay_seconds = m_iTotalGameplaySeconds;
 	const auto day_start_hour = m_iDayStartHour;
+	const auto center_key_hand = m_sCenterKeyHand;
 	const auto user_table = m_UserTable;
 	auto need_to_create_file = false;
 	const auto statsDir = dir + PROFILEMAN->GetStatsPrefix();
@@ -318,6 +321,7 @@ Profile::HandleStatsPrefixChange(std::string dir)
 	m_iTotalSessionSeconds = total_session_seconds;
 	m_iTotalGameplaySeconds = total_gameplay_seconds;
 	m_iDayStartHour = day_start_hour;
+	m_sCenterKeyHand = center_key_hand;
 	m_UserTable = user_table;
 	if (need_to_create_file) {
 		SaveAllToDir(dir);
@@ -884,6 +888,25 @@ class LunaProfile : public Luna<Profile>
 		  static_cast<int>(std::clamp(hour, 0.0, 23.0)));
 		return 0;
 	}
+	static int GetCenterKeyHand(T* p, lua_State* L)
+	{
+		lua_pushstring(L, p->m_sCenterKeyHand.c_str());
+		return 1;
+	}
+	// A value that is not a string changes nothing; a string other than "left"
+	// or "right" stores the default. The profile is not saved here; the caller
+	// saves it.
+	static int SetCenterKeyHand(T* p, lua_State* L)
+	{
+		if (lua_type(L, 1) != LUA_TSTRING) {
+			return 0;
+		}
+		size_t length = 0;
+		const auto* text = lua_tolstring(L, 1, &length);
+		p->m_sCenterKeyHand =
+		  Training::validCenterKeyHand(std::string_view(text, length));
+		return 0;
+	}
 	static int GetLastUsedHighScoreName(T* p, lua_State* L)
 	{
 		lua_pushstring(L, p->m_sLastUsedHighScoreName.c_str());
@@ -1357,6 +1380,8 @@ class LunaProfile : public Luna<Profile>
 		ADD_METHOD(SetDisplayName);
 		ADD_METHOD(GetDayStartHour);
 		ADD_METHOD(SetDayStartHour);
+		ADD_METHOD(GetCenterKeyHand);
+		ADD_METHOD(SetCenterKeyHand);
 		ADD_METHOD(GetLastUsedHighScoreName);
 		ADD_METHOD(SetLastUsedHighScoreName);
 		ADD_METHOD(GetTotalNumSongsPlayed);
