@@ -5118,6 +5118,155 @@ testSevenKeyAttemptsLeaveFourKeyResultsUnchanged()
 			   "without seven-key attempts the entry is untouched");
 }
 
+void
+checkSameRating(const RatingSummary& got,
+				const RatingSummary& want,
+				const std::string& what)
+{
+	checkBits(got.workingRating, want.workingRating, what + " working");
+	checkBits(got.peakRating, want.peakRating, what + " peak");
+	checkBits(
+	  got.workingHarmonicBpm, want.workingHarmonicBpm, what + " harmonic");
+	checkBits(
+	  got.peakHarmonicBpm, want.peakHarmonicBpm, what + " peak harmonic");
+	checkEqual(got.rankIndex, want.rankIndex, what + " rank");
+	checkEqual(got.nextRankIndex, want.nextRankIndex, what + " next rank");
+	checkBits(got.nextRankRating, want.nextRankRating, what + " next rating");
+	checkBits(
+	  got.progressToNextRank, want.progressToNextRank, what + " progress");
+}
+
+// With no seven-key attempts the rating is the one of the two starting
+// entries of the hand's layout, at the lowest tempo.
+void
+testLayoutRatingStartsAtTheFloor()
+{
+	const EvaluationResult r = evaluateAll({});
+	const char* const hands[] = { "left", "right" };
+	for (std::size_t i = 0; i < 2; ++i) {
+		const std::string at = std::string("floor ") + hands[i] + " ";
+		const RatingSummary got = layoutRatingSummary(r, hands[i]);
+		const RatingSummary want = computeRatingSummary(
+		  { layoutById(r, layoutIds[i]), layoutById(r, layoutIds[2]) });
+		checkSameRating(got, want, at + "entries");
+		checkBits(got.workingRating, 100.0, at + "rating");
+		checkBits(got.workingHarmonicBpm, minBpm, at + "tempo");
+	}
+}
+
+// The rating reads the one-hand entry in use and the both-hands entry, and
+// never the other one-hand entry.
+void
+testLayoutRatingReadsTheEntriesInUse()
+{
+	LayoutScript s;
+	s.climbTo(0, 90);
+	s.climbTo(1, 70);
+	s.climbTo(2, 80);
+	const EvaluationResult r = evaluateAll(s.plays);
+
+	const double left = 2.0 / (1.0 / 90.0 + 1.0 / 80.0);
+	const double right = 2.0 / (1.0 / 70.0 + 1.0 / 80.0);
+	const RatingSummary withLeft = layoutRatingSummary(r, "left");
+	const RatingSummary withRight = layoutRatingSummary(r, "right");
+	checkBits(withLeft.workingHarmonicBpm, left, "left setting tempo");
+	checkBits(withRight.workingHarmonicBpm, right, "right setting tempo");
+	checkBits(withLeft.workingRating, bpmToRating(left), "left setting rating");
+	checkBits(
+	  withRight.workingRating, bpmToRating(right), "right setting rating");
+	check(withLeft.workingRating != withRight.workingRating,
+		  "the two settings give different ratings");
+	checkSameRating(withLeft,
+					computeRatingSummary({ layoutById(r, layoutIds[0]),
+										   layoutById(r, layoutIds[2]) }),
+					"left setting entries");
+	checkSameRating(withRight,
+					computeRatingSummary({ layoutById(r, layoutIds[1]),
+										   layoutById(r, layoutIds[2]) }),
+					"right setting entries");
+
+	// Reading every entry of the pillar would put a third number in the mean.
+	const double all = 3.0 / (1.0 / 90.0 + 1.0 / 70.0 + 1.0 / 80.0);
+	check(withLeft.workingHarmonicBpm != all &&
+			withRight.workingHarmonicBpm != all,
+		  "the other one-hand entry is not read");
+}
+
+// The both-hands entry counts under either setting.
+void
+testLayoutRatingAlwaysCountsTheBothHandsEntry()
+{
+	LayoutScript base;
+	base.climbTo(0, 80);
+	base.climbTo(1, 80);
+	LayoutScript more = base;
+	more.climbTo(2, 100);
+	const EvaluationResult without = evaluateAll(base.plays);
+	const EvaluationResult with = evaluateAll(more.plays);
+	for (const char* hand : { "left", "right" }) {
+		const RatingSummary a = layoutRatingSummary(without, hand);
+		const RatingSummary b = layoutRatingSummary(with, hand);
+		check(b.workingRating > a.workingRating,
+			  std::string("both-hands entry raises the rating, ") + hand);
+		checkBits(b.workingHarmonicBpm,
+				  2.0 / (1.0 / 80.0 + 1.0 / 100.0),
+				  std::string("both-hands entry tempo, ") + hand);
+	}
+}
+
+// A hand other than "left" or "right" reads as the default hand.
+void
+testLayoutRatingInvalidHandReadsAsTheDefault()
+{
+	LayoutScript s;
+	s.climbTo(0, 90);
+	s.climbTo(1, 70);
+	const EvaluationResult r = evaluateAll(s.plays);
+	const RatingSummary byDefault = layoutRatingSummary(r, "left");
+	check(byDefault.workingRating !=
+			layoutRatingSummary(r, "right").workingRating,
+		  "the default hand is told apart from the other one");
+	for (const char* hand : { "", "junk", "LEFT", " left", "right " }) {
+		const RatingSummary got = layoutRatingSummary(r, hand);
+		checkSameRating(
+		  got, byDefault, std::string("invalid hand [") + hand + "]");
+	}
+}
+
+// The four-key rating is the same with and without seven-key attempts, and
+// the seven-key rating is the same with and without four-key attempts.
+void
+testLayoutRatingAndFourKeyRatingStayApart()
+{
+	Script four;
+	four.climbTo(100);
+	four.play(handLeft, 100, 92.0, "M1");
+	LayoutScript seven;
+	for (std::size_t entry = 0; entry < layoutPillarDefs.size(); ++entry) {
+		seven.climbTo(entry, 85);
+	}
+
+	const EvaluationResult fourOnly = evaluateAll(four.plays);
+	const EvaluationResult sevenOnly = evaluateAll(seven.plays);
+	std::vector<ScoreAttempt> mixed = seven.plays;
+	mixed.insert(mixed.end(), four.plays.begin(), four.plays.end());
+	const EvaluationResult both = evaluateAll(mixed);
+
+	checkSameRating(both.rating, fourOnly.rating, "four-key rating");
+	for (const char* hand : { "left", "right" }) {
+		checkSameRating(layoutRatingSummary(both, hand),
+						layoutRatingSummary(sevenOnly, hand),
+						std::string("seven-key rating ") + hand);
+		checkSameRating(layoutRatingSummary(fourOnly, hand),
+						layoutRatingSummary(evaluateAll({}), hand),
+						std::string("seven-key rating of four-key plays ") +
+						  hand);
+	}
+	checkBits(layoutRatingSummary(both, "left").workingHarmonicBpm,
+			  85.0,
+			  "seven-key tempo");
+}
+
 } // namespace
 
 int
@@ -5179,6 +5328,11 @@ main()
 	testLayoutDayRuleIsPerEntryAndHand();
 	testLayoutStartingEntries();
 	testSevenKeyAttemptsLeaveFourKeyResultsUnchanged();
+	testLayoutRatingStartsAtTheFloor();
+	testLayoutRatingReadsTheEntriesInUse();
+	testLayoutRatingAlwaysCountsTheBothHandsEntry();
+	testLayoutRatingInvalidHandReadsAsTheDefault();
+	testLayoutRatingAndFourKeyRatingStayApart();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
