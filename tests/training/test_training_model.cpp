@@ -4193,6 +4193,312 @@ testUnusableDateNeitherClosesNorIsClosed()
 	checkEqual(p.left.closedDay, std::string("2026-03-01"), "no date day");
 }
 
+// ---------------------------------------------------------------------------
+// Hands without finger measures. A hand that does not have exactly two columns
+// (a seven-key hand has three or four) has no finger fields, so the rules
+// count its overall percent and both halves only.
+
+// A passing play at the lowest tempo whose finger fields are set by the
+// caller. The columns are the four of a four-key chart, with no hits.
+ScoreAttempt
+fingerFieldPlay(std::string_view hand,
+				const std::string& key,
+				bool measures,
+				double gap,
+				double cb,
+				int swaps)
+{
+	ScoreAttempt a =
+	  makeAttempt(pillarDouble, hand, 60, "2026-03-01 10:00:00", key, 97.5);
+	a.hasFingerMeasures = measures;
+	a.fingerSpreadGapMs = gap;
+	a.maxFingerCbShare = cb;
+	a.orderSwaps = swaps;
+	return a;
+}
+
+// One set of finger fields and the verdict an attempt with finger measures
+// gets for it.
+struct FingerFieldCase
+{
+	const char* name;
+	double gap;
+	double cb;
+	int swaps;
+	bool pass;
+	bool demote;
+	VerdictKind kind;
+	PassCheck passCheck;
+	EpochCause cause;
+	int workingBpm;
+};
+
+const FingerFieldCase fingerFieldCases[] = {
+	{ "gap",
+	  50.0,
+	  0.0,
+	  0,
+	  false,
+	  false,
+	  VerdictKind::SoftFailWarning,
+	  PassCheck::SpreadGapExceeded,
+	  EpochCause::FastTrack,
+	  0 },
+	{ "clean cb share",
+	  0.0,
+	  2.0,
+	  0,
+	  false,
+	  false,
+	  VerdictKind::NotPassed,
+	  PassCheck::CbShareExceeded,
+	  EpochCause::FastTrack,
+	  0 },
+	{ "clean order swap",
+	  0.0,
+	  0.0,
+	  1,
+	  false,
+	  false,
+	  VerdictKind::NotPassed,
+	  PassCheck::OrderSwapsDetected,
+	  EpochCause::FastTrack,
+	  0 },
+	{ "hard order swaps",
+	  0.0,
+	  0.0,
+	  5,
+	  false,
+	  true,
+	  VerdictKind::Demoted,
+	  PassCheck::CleanPass,
+	  EpochCause::OrderSwaps,
+	  minBpm },
+	{ "hard cb share",
+	  0.0,
+	  10.0,
+	  0,
+	  false,
+	  true,
+	  VerdictKind::Demoted,
+	  PassCheck::CleanPass,
+	  EpochCause::CbShareHigh,
+	  minBpm },
+	{ "every field",
+	  50.0,
+	  10.0,
+	  5,
+	  false,
+	  true,
+	  VerdictKind::Demoted,
+	  PassCheck::CleanPass,
+	  EpochCause::OrderSwaps,
+	  minBpm },
+	{ "NaN gap",
+	  qnan,
+	  0.0,
+	  0,
+	  false,
+	  false,
+	  VerdictKind::NonFiniteIgnored,
+	  PassCheck::CleanPass,
+	  EpochCause::FastTrack,
+	  0 },
+	{ "NaN cb share",
+	  0.0,
+	  qnan,
+	  0,
+	  false,
+	  false,
+	  VerdictKind::NonFiniteIgnored,
+	  PassCheck::CleanPass,
+	  EpochCause::FastTrack,
+	  0 },
+	{ "NaN gap and cb share",
+	  qnan,
+	  qnan,
+	  3,
+	  false,
+	  false,
+	  VerdictKind::NonFiniteIgnored,
+	  PassCheck::CleanPass,
+	  EpochCause::FastTrack,
+	  0 },
+};
+
+// Finger fields that would fail every finger check change nothing for an
+// attempt without finger measures: it is a clean pass, never a finger-caused
+// demotion, and its finger fields are not kept as the hand's latest gap. The
+// same attempt with finger measures gets the verdict of its finger fields.
+void
+testNoFingerMeasuresSkipsTheFingerChecks()
+{
+	int n = 0;
+	for (const std::string_view hand : { handLeft, handRight }) {
+		for (const FingerFieldCase& c : fingerFieldCases) {
+			++n;
+			const std::string what = std::string("no measures ") + c.name +
+									 " " + std::string(hand) + ": ";
+			const std::string key = sformat("FM%d", n);
+
+			const EvaluationResult off = evaluateAll(
+			  { fingerFieldPlay(hand, key, false, c.gap, c.cb, c.swaps) });
+			const std::vector<ScoreAttempt>& offList =
+			  attemptsOf(off, pillarDouble);
+			if (offList.size() != 1) {
+				check(false, what + "expected 1 attempt");
+				continue;
+			}
+			checkVerdict(offList[0],
+						 true,
+						 false,
+						 VerdictKind::CleanPassProgress,
+						 what + "verdict",
+						 PassCheck::CleanPass,
+						 EpochCause::FastTrack,
+						 minBpm,
+						 1);
+			const PillarSummary& offPillar = pillarById(off, pillarDouble);
+			const HandProgress& offHand =
+			  hand == handRight ? offPillar.right : offPillar.left;
+			checkEqual(offHand.workingBpm, minBpm, what + "working tempo");
+			checkEqual(offHand.currentEpoch, 0, what + "no epoch");
+			checkEqual(offHand.epochs.size(),
+					   static_cast<std::size_t>(0),
+					   what + "no epoch event");
+			checkBits(offHand.latestSpreadGapMs, 0.0, what + "latest gap");
+
+			const std::string onWhat = std::string("measures ") + c.name + " " +
+									   std::string(hand) + ": ";
+			const EvaluationResult on = evaluateAll(
+			  { fingerFieldPlay(hand, key, true, c.gap, c.cb, c.swaps) });
+			const std::vector<ScoreAttempt>& onList =
+			  attemptsOf(on, pillarDouble);
+			if (onList.size() != 1) {
+				check(false, onWhat + "expected 1 attempt");
+				continue;
+			}
+			checkVerdict(onList[0],
+						 c.pass,
+						 c.demote,
+						 c.kind,
+						 onWhat + "verdict",
+						 c.passCheck,
+						 c.cause,
+						 c.workingBpm);
+		}
+	}
+}
+
+// A seven-key right hand has seven columns, and columns 2 and 3 are not its
+// fingers. Without finger measures the spread-gap rule does not fire, whatever
+// those two columns hold; the per-column deviations still have to be finite.
+void
+testSevenColumnHandIsNotReadAsFingers()
+{
+	for (const std::string_view hand : { handLeft, handRight }) {
+		const std::string h(hand);
+		ScoreAttempt a = fingerFieldPlay(hand, "S7_" + h, false, 50.0, 0, 0);
+		a.columns = std::vector<ColumnMetric>(7);
+		for (std::size_t i = 0; i < a.columns.size(); ++i) {
+			a.columns[i].col = static_cast<int>(i);
+			a.columns[i].hits = 512;
+			a.columns[i].sdMs = 12.0;
+		}
+		// Each hand's own two columns hold a noisy and a steady finger when
+		// the hand has finger measures.
+		a.columns[0].sdMs = 30.0;
+		a.columns[1].sdMs = 5.0;
+		a.columns[2].sdMs = 30.0;
+		a.columns[3].sdMs = 5.0;
+
+		const EvaluationResult r = evaluateAll({ a });
+		const std::vector<ScoreAttempt>& list = attemptsOf(r, pillarDouble);
+		if (list.size() != 1) {
+			check(false, "seven columns " + h + ": expected 1 attempt");
+			continue;
+		}
+		checkVerdict(list[0],
+					 true,
+					 false,
+					 VerdictKind::CleanPassProgress,
+					 "seven columns " + h,
+					 PassCheck::CleanPass,
+					 EpochCause::FastTrack,
+					 minBpm,
+					 1);
+
+		// With finger measures the same columns do fire the rule, so the
+		// result above comes from the missing measures and not from the
+		// column values.
+		ScoreAttempt withMeasures = a;
+		withMeasures.scoreKey = "S7M_" + h;
+		withMeasures.hasFingerMeasures = true;
+		const EvaluationResult rm = evaluateAll({ withMeasures });
+		const std::vector<ScoreAttempt>& listM = attemptsOf(rm, pillarDouble);
+		if (listM.size() != 1) {
+			check(false, "seven columns measured " + h + ": expected 1");
+			continue;
+		}
+		checkVerdict(listM[0],
+					 false,
+					 false,
+					 VerdictKind::SoftFailWarning,
+					 "seven columns measured " + h,
+					 PassCheck::SpreadGapExceeded);
+
+		ScoreAttempt nanColumn = a;
+		nanColumn.scoreKey = "S7N_" + h;
+		nanColumn.columns[5].sdMs = qnan;
+		const EvaluationResult rn = evaluateAll({ nanColumn });
+		const std::vector<ScoreAttempt>& listN = attemptsOf(rn, pillarDouble);
+		if (listN.size() != 1) {
+			check(false, "seven columns NaN " + h + ": expected 1");
+			continue;
+		}
+		checkVerdict(listN[0],
+					 false,
+					 false,
+					 VerdictKind::NonFiniteIgnored,
+					 "seven columns NaN " + h);
+	}
+}
+
+// The latest spread gap of a hand is display state of the finger measures, so
+// an attempt without them leaves it alone, whatever order the plays came in.
+void
+testLatestSpreadGapIgnoresHandsWithoutMeasures()
+{
+	ScoreAttempt measured =
+	  fingerFieldPlay(handLeft, "LG_MEASURED", true, 2.0, 0.0, 0);
+	ScoreAttempt unmeasured =
+	  fingerFieldPlay(handLeft, "LG_UNMEASURED", false, 50.0, 0.0, 0);
+
+	measured.dateTime = "2026-03-01 10:00:00";
+	unmeasured.dateTime = "2026-03-02 10:00:00";
+	EvaluationResult r = evaluateAll({ measured, unmeasured });
+	checkBits(pillarById(r, pillarDouble).left.latestSpreadGapMs,
+			  2.0,
+			  "latest gap: a later play without measures");
+
+	measured.dateTime = "2026-03-02 10:00:00";
+	unmeasured.dateTime = "2026-03-01 10:00:00";
+	r = evaluateAll({ measured, unmeasured });
+	checkBits(pillarById(r, pillarDouble).left.latestSpreadGapMs,
+			  2.0,
+			  "latest gap: an earlier play without measures");
+
+	r = evaluateAll({ unmeasured });
+	checkBits(pillarById(r, pillarDouble).left.latestSpreadGapMs,
+			  0.0,
+			  "latest gap: only plays without measures");
+
+	r = evaluateAll({ measured });
+	checkBits(pillarById(r, pillarDouble).left.latestSpreadGapMs,
+			  2.0,
+			  "latest gap: a play with measures");
+}
+
 } // namespace
 
 int
@@ -4243,6 +4549,9 @@ main()
 	testClosedDayFollowsTheDayStartHour();
 	testOneSittingCountsOneMiss();
 	testUnusableDateNeitherClosesNorIsClosed();
+	testNoFingerMeasuresSkipsTheFingerChecks();
+	testSevenColumnHandIsNotReadAsFingers();
+	testLatestSpreadGapIgnoresHandsWithoutMeasures();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
