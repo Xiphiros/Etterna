@@ -624,7 +624,7 @@ testCatalogAgreement()
 			check(knownPillar, "pillar of " + family.titleStem + " is known");
 		} else {
 			check(!knownPillar,
-				  "the pillar list does not hold the key mode of " +
+				  "the pillar list does not hold the pillar of " +
 					family.titleStem);
 		}
 		// A family played by both hands yields one attempt per hand.
@@ -4767,7 +4767,7 @@ testLayoutEntriesAgreeWithTheCatalog()
 	}
 }
 
-// The entry ids are fixed, distinct, and never a pillar id; the pillar list
+// The entry ids are fixed, distinct, and never in pillarIds; the pillar list
 // stays the nine four-key pillars.
 void
 testLayoutEntryIds()
@@ -5036,7 +5036,8 @@ testLayoutStartingEntries()
 
 // Seven-key attempts of every entry change nothing in the four-key result: the
 // pillars, the rating and every pillar's attempts are bit-identical to the
-// result of the four-key attempts alone, whatever the input order.
+// result of the four-key attempts alone; the mixed input lists the seven-key
+// attempts first.
 void
 testSevenKeyAttemptsLeaveFourKeyResultsUnchanged()
 {
