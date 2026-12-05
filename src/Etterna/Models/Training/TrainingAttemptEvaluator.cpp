@@ -448,7 +448,7 @@ evaluatePlay(const PlayFacts& facts,
 			 const PointsFn& pointsFn) -> std::vector<ScoreAttempt>
 {
 	std::vector<ScoreAttempt> attempts;
-	if (!isCountedPlay(facts)) {
+	if (!isCountedPlay(facts) || chart.keyMode != Benchmark::fourKeyModeId) {
 		return attempts;
 	}
 	for (const auto hand : handsForChart(chart.hand)) {
