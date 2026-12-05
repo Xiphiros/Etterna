@@ -225,12 +225,14 @@ TrainingProgress::Reset()
 	m_bBound = false;
 	m_bRebuilding = false;
 	m_iDayStartHour = Training::defaultDayStartHour;
+	m_sCenterKeyHand = std::string(Training::defaultCenterKeyHand);
 }
 
 auto
 TrainingProgress::StartRebuild(const std::string& profileId,
 							   const Benchmark::CatalogIndex& catalog,
-							   int dayStartHour) -> bool
+							   int dayStartHour,
+							   std::string_view centerKeyHand) -> bool
 {
 	if (SCOREMAN == nullptr || profileId.empty()) {
 		LogError("ERR_TRAINING_PROGRESS_NOT_READY", profileId);
@@ -238,6 +240,7 @@ TrainingProgress::StartRebuild(const std::string& profileId,
 	}
 	ClearMeasurements();
 	m_iDayStartHour = Training::clampDayStartHour(dayStartHour);
+	m_sCenterKeyHand = Training::validCenterKeyHand(centerKeyHand);
 	m_ProfileId = profileId;
 	m_Catalog = catalog;
 	m_bBound = true;
@@ -310,7 +313,8 @@ TrainingProgress::MeasureScore(HighScore& score,
 		const auto replay = source == ReplaySource::SavedFile
 							  ? Training::replayFromSavedFile(score)
 							  : Training::replayFromScore(score);
-		return Training::evaluatePlay(facts, *chart, replay, EnginePoints);
+		return Training::evaluatePlay(
+		  facts, *chart, replay, EnginePoints, m_sCenterKeyHand);
 	} catch (const std::exception& e) {
 		LogError("ERR_TRAINING_PROGRESS_MEASURE",
 				 score.GetScoreKey() + ": " + e.what());
