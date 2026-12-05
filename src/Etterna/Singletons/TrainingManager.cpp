@@ -220,7 +220,8 @@ struct TrainingManager::PlaySession
 	std::array<float, 4> previousRates{};
 	/** What the play is judged, shown and saved with. */
 	RulesetEngine::RulesetSpec scoring;
-	/** Whether the scoring is still in force. */
+	/** Cleared when song select is built; GetScoringInForce also requires
+	 * the play's private song to be current. */
 	bool scoringInForce = false;
 };
 
