@@ -1,5 +1,7 @@
 #include "TrainingModel.h"
 
+#include "CenterKeyHand.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -914,6 +916,20 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 		result.attemptsByLayout[id] = std::move(annotated);
 	}
 	return result;
+}
+
+auto
+layoutRatingSummary(const EvaluationResult& result,
+					std::string_view centerKeyHand) -> RatingSummary
+{
+	const std::string hand = validCenterKeyHand(centerKeyHand);
+	std::vector<PillarSummary> inUse;
+	for (const PillarSummary& entry : result.layoutPillars) {
+		if (entry.centerKeyHand.empty() || entry.centerKeyHand == hand) {
+			inUse.push_back(entry);
+		}
+	}
+	return computeRatingSummary(inUse);
 }
 
 } // namespace Training
