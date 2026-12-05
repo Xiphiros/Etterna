@@ -35,8 +35,9 @@ auto
 writeNoteRows(const std::vector<std::string>& rows) -> std::string
 {
 	std::string text;
-	text.reserve(rows.size() * (columnCount + 1) +
-				 rows.size() / rowsPerBar * 2 + 2);
+	const auto rowWidth = rows.empty() ? size_t(0) : rows.front().size();
+	text.reserve(rows.size() * (rowWidth + 1) + rows.size() / rowsPerBar * 2 +
+				 2);
 	for (size_t i = 0; i < rows.size(); ++i) {
 		if (i > 0 && i % rowsPerBar == 0) {
 			text += ",\n";
@@ -54,6 +55,16 @@ writeChartFile(const std::string& title,
 			   const std::vector<std::string>& rows,
 			   const ChartFileOptions& options) -> std::string
 {
+	return writeChartFile(title, bpm, rows, options, "dance-single");
+}
+
+auto
+writeChartFile(const std::string& title,
+			   int bpm,
+			   const std::vector<std::string>& rows,
+			   const ChartFileOptions& options,
+			   const std::string& stepsType) -> std::string
+{
 	std::string text;
 	text += "#TITLE:" + smEscaped(title) + ";\n";
 	text += "#SUBTITLE:;\n";
@@ -67,7 +78,7 @@ writeChartFile(const std::string& title,
 	text += "#BPMS:0.000=" + std::to_string(bpm) + ".000;\n";
 	text += "#STOPS:;\n\n";
 	text += "#NOTES:\n";
-	text += "     dance-single:\n";
+	text += "     " + smEscaped(stepsType) + ":\n";
 	text += "     " + smEscaped(options.description) + ":\n";
 	text += "     " + smEscaped(options.difficulty) + ":\n";
 	text += "     " + std::to_string(options.meter) + ":\n";
@@ -80,11 +91,16 @@ auto
 writeChartFile(const Chart& chart, const ChartFileOptions& options)
   -> std::string
 {
+	// The catalog builds no rows for an unknown key mode, so the four-key type
+	// written here only names an empty chart.
+	const auto* keyMode = findKeyMode(chart.keyMode);
 	return writeChartFile(chart.title,
 						  chart.bpm,
 						  chart.layout ? chart.layout->rows
 									   : std::vector<std::string>{},
-						  options);
+						  options,
+						  keyMode != nullptr ? keyMode->stepsType
+											 : std::string("dance-single"));
 }
 
 } // namespace Benchmark
