@@ -6,6 +6,7 @@
 #include "Etterna/Models/Misc/Grade.h"
 #include "Etterna/Models/HighScore/HighScore.h"
 #include "Etterna/Models/Lua/LuaReference.h"
+#include "Etterna/Models/Training/CenterKeyHand.h"
 #include "Etterna/Models/Training/TrainingModel.h"
 #include "Etterna/Models/Songs/SongUtil.h"			 // for SongID
 #include "Etterna/Models/StepsAndStyles/StepsUtil.h" // for StepsID
@@ -221,6 +222,9 @@ class Profile
 	/** The hour of the day, 0 to 23, at which a play day starts for this
 	 * profile. */
 	int m_iDayStartHour{ Training::defaultDayStartHour };
+	/** The hand that presses the center key in seven-key play: "left" or
+	 * "right". */
+	std::string m_sCenterKeyHand{ Training::defaultCenterKeyHand };
 	/** @brief Is this a brand new profile? */
 	bool m_bNewProfile{ false };
 
