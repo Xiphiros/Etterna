@@ -350,8 +350,9 @@ main()
 		}
 		// The steps type is the first line after "#NOTES:", and every note row
 		// is as wide as the key mode.
-		check(sm.find("#NOTES:\n     " + keyMode->stepsType + ":\n     Desc:\n") !=
-				std::string::npos,
+		const auto notesHeader =
+		  "#NOTES:\n     " + keyMode->stepsType + ":\n     Desc:\n";
+		check(sm.find(notesHeader) != std::string::npos,
 			  "steps type of " + chart.title);
 		for (const auto& row : chart.layout->rows) {
 			if (row.size() != static_cast<size_t>(keyMode->columns)) {
