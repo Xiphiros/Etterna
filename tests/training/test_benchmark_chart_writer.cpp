@@ -1,10 +1,11 @@
 // sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 // sources: src/Etterna/Models/Training/BenchmarkChartWriter.cpp
 //
-// Standalone test of the benchmark chart writer: the header text, and the note
-// rows of all 735 charts against tests/training/benchmark_keys.tsv and
-// tests/training/benchmark_keys_added.tsv. Run from
-// the repository root.
+// Standalone test of the benchmark chart writer: the header text, the steps
+// type, and the note rows of all 980 charts against
+// tests/training/benchmark_keys.tsv and tests/training/benchmark_keys_added.tsv
+// for the 735 four-key charts and tests/training/benchmark_keys_7k.tsv for the
+// 245 seven-key ones. Run from the repository root.
 
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
 #include "sha1_for_tests.h"
@@ -79,6 +80,41 @@ loadFixtureFile(const std::string& path, std::map<Key, FixtureRow>& rows)
 		rows[Key(fields[0], fields[1], std::stoi(fields[2]))] = row;
 	}
 	return rows.size() - before;
+}
+
+/* Reads the seven-key reference file into rows keyed by chart key. The
+ * center-key hand cell may be empty, so the fields are split on every tab. */
+auto
+loadSevenKeyFixture(const std::string& path,
+					std::map<std::string, FixtureRow>& rows) -> size_t
+{
+	std::ifstream in(path);
+	check(in.is_open(), "fixture opens: " + path);
+	std::string line;
+	while (std::getline(in, line)) {
+		if (line.empty() || line[0] == '#') {
+			continue;
+		}
+		std::vector<std::string> fields;
+		size_t from = 0;
+		while (true) {
+			const auto tab = line.find('\t', from);
+			fields.push_back(line.substr(from, tab - from));
+			if (tab == std::string::npos) {
+				break;
+			}
+			from = tab + 1;
+		}
+		if (fields.size() != 8) {
+			check(false, "seven-key fixture row has 8 fields: " + line);
+			continue;
+		}
+		FixtureRow row;
+		row.notesSha1 = fields[6];
+		row.noteLines = std::stoi(fields[7]);
+		rows[fields[5]] = row;
+	}
+	return rows.size();
 }
 
 auto
@@ -199,6 +235,30 @@ testHeader()
 }
 
 void
+testStepsType()
+{
+	Benchmark::ChartFileOptions options;
+	options.description = "Desc";
+	const std::vector<std::string> wide = { "0000000", "1010101", "0001000" };
+	const auto text = Benchmark::writeChartFile(
+	  "Two-Hand Bracket 7K 065 BPM", 65, wide, options, "kb7-single");
+	check(text.find("#NOTES:\n     kb7-single:\n     Desc:\n") !=
+			std::string::npos,
+		  "the steps type is a parameter");
+	check(text.find("dance-single") == std::string::npos,
+		  "a seven-key file does not name the four-key type");
+	const std::string tail = "0000000\n1010101\n0001000\n;\n";
+	check(text.size() >= tail.size() &&
+			text.compare(text.size() - tail.size(), tail.size(), tail) == 0,
+		  "seven-character rows are written as given");
+
+	// The four-argument form is the four-key file.
+	check(Benchmark::writeChartFile("T", 60, wide, options) ==
+			Benchmark::writeChartFile("T", 60, wide, options, "dance-single"),
+		  "the default steps type is dance-single");
+}
+
+void
 testBadInput()
 {
 	Benchmark::ChartFileOptions options;
@@ -243,6 +303,7 @@ main()
 {
 	testHeader();
 	testNoteRows();
+	testStepsType();
 	testBadInput();
 
 	std::map<Key, FixtureRow> fixture;
@@ -254,6 +315,11 @@ main()
 	  size_t(196),
 	  "rows of the second reference file");
 	checkEqual(fixture.size(), size_t(735), "fixture row count");
+	std::map<std::string, FixtureRow> sevenKeyFixture;
+	checkEqual(loadSevenKeyFixture("tests/training/benchmark_keys_7k.tsv",
+								   sevenKeyFixture),
+			   size_t(245),
+			   "rows of the seven-key reference file");
 
 	Benchmark::ChartFileOptions options;
 	options.artist = "Artist";
@@ -262,7 +328,9 @@ main()
 	options.description = "Desc";
 
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(735), "catalog size");
+	checkEqual(catalog.size(), size_t(980), "catalog size");
+	size_t fourKeyFiles = 0;
+	size_t sevenKeyFiles = 0;
 	for (const auto& chart : catalog) {
 		const auto sm = Benchmark::writeChartFile(chart, options);
 		check(sm == Benchmark::writeChartFile(chart, options),
@@ -275,18 +343,67 @@ main()
 
 		int lineCount = 0;
 		const auto notes = noteRowsText(sm, lineCount);
-		const auto found =
-		  fixture.find(Key(chart.pillarId, chart.hand, chart.bpm));
-		check(found != fixture.end(), "fixture row exists for " + chart.title);
-		if (found == fixture.end()) {
+		const auto* keyMode = Benchmark::findKeyMode(chart.keyMode);
+		check(keyMode != nullptr, "key mode of " + chart.title);
+		if (keyMode == nullptr || chart.layout == nullptr) {
 			continue;
 		}
-		checkEqual(
-		  lineCount, found->second.noteLines, "note lines of " + chart.title);
-		checkEqual(sha1_for_tests::sha1Hex(notes),
-				   found->second.notesSha1,
-				   "notes sha1 of " + chart.title);
+		// The steps type is the first line after "#NOTES:", and every note row
+		// is as wide as the key mode.
+		check(sm.find("#NOTES:\n     " + keyMode->stepsType + ":\n     Desc:\n") !=
+				std::string::npos,
+			  "steps type of " + chart.title);
+		for (const auto& row : chart.layout->rows) {
+			if (row.size() != static_cast<size_t>(keyMode->columns)) {
+				check(false, "row width in " + chart.title);
+				break;
+			}
+		}
+
+		if (chart.keyMode == "4k") {
+			++fourKeyFiles;
+			// The file of a four-key chart is the four-key text, unchanged by
+			// the key mode.
+			check(sm == Benchmark::writeChartFile(
+						  chart.title, chart.bpm, chart.layout->rows, options),
+				  "four-key file text of " + chart.title);
+			check(sm.find("dance-single") != std::string::npos &&
+					sm.find("kb7") == std::string::npos,
+				  "four-key steps type of " + chart.title);
+			const auto found =
+			  fixture.find(Key(chart.pillarId, chart.hand, chart.bpm));
+			check(found != fixture.end(),
+				  "fixture row exists for " + chart.title);
+			if (found == fixture.end()) {
+				continue;
+			}
+			checkEqual(lineCount,
+					   found->second.noteLines,
+					   "note lines of " + chart.title);
+			checkEqual(sha1_for_tests::sha1Hex(notes),
+					   found->second.notesSha1,
+					   "notes sha1 of " + chart.title);
+		} else {
+			++sevenKeyFiles;
+			check(sm.find("kb7-single") != std::string::npos &&
+					sm.find("dance-single") == std::string::npos,
+				  "seven-key steps type of " + chart.title);
+			const auto found = sevenKeyFixture.find(chart.chartKey);
+			check(found != sevenKeyFixture.end(),
+				  "seven-key fixture row exists for " + chart.title);
+			if (found == sevenKeyFixture.end()) {
+				continue;
+			}
+			checkEqual(lineCount,
+					   found->second.noteLines,
+					   "note lines of " + chart.title);
+			checkEqual(sha1_for_tests::sha1Hex(notes),
+					   found->second.notesSha1,
+					   "notes sha1 of " + chart.title);
+		}
 	}
+	checkEqual(fourKeyFiles, size_t(735), "four-key files");
+	checkEqual(sevenKeyFiles, size_t(245), "seven-key files");
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
