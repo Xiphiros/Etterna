@@ -4326,7 +4326,7 @@ const FingerFieldCase fingerFieldCases[] = {
 	  0 },
 };
 
-// Finger fields that would fail every finger check change nothing for an
+// Finger fields that would fail a finger check change nothing for an
 // attempt without finger measures: it is a clean pass, never a finger-caused
 // demotion, and its finger fields are not kept as the hand's latest gap. The
 // same attempt with finger measures gets the verdict of its finger fields.
@@ -4390,9 +4390,11 @@ testNoFingerMeasuresSkipsTheFingerChecks()
 	}
 }
 
-// A seven-key right hand has seven columns, and columns 2 and 3 are not its
-// fingers. Without finger measures the spread-gap rule does not fire, whatever
-// those two columns hold; the per-column deviations still have to be finite.
+// A seven-key attempt lists the seven columns of its chart, and a hand plays
+// three or four of them, so the pair the spread-gap rule reads (0 and 1 for
+// the left hand, 2 and 3 for the right) is not that hand's two fingers.
+// Without finger measures the rule does not fire, whatever that pair holds;
+// the per-column deviations still have to be finite.
 void
 testSevenColumnHandIsNotReadAsFingers()
 {
@@ -4405,8 +4407,9 @@ testSevenColumnHandIsNotReadAsFingers()
 			a.columns[i].hits = 512;
 			a.columns[i].sdMs = 12.0;
 		}
-		// Each hand's own two columns hold a noisy and a steady finger when
-		// the hand has finger measures.
+		// The columns the rule reads as a hand's two fingers when it has
+		// finger measures, 0 and 1 for the left and 2 and 3 for the right,
+		// hold a noisy and a steady finger.
 		a.columns[0].sdMs = 30.0;
 		a.columns[1].sdMs = 5.0;
 		a.columns[2].sdMs = 30.0;
