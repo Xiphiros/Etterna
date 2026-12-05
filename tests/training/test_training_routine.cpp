@@ -539,7 +539,7 @@ testMixedDay()
 	const std::string morning = "2026-03-15 09:00:00";
 	const std::string noon = "2026-03-15 12:00:00";
 
-	// Left trill: tried today, not passed.
+	// Left trill: tried today, not passed. A counted play settles the step.
 	add(attempt(pillarTrill, handLeft, 60, morning, "T1", 96.2, false));
 	// Right trill: a failed and a passed play today.
 	add(attempt(pillarTrill, handRight, 60, morning, "T2", 98.1, false));
@@ -547,9 +547,13 @@ testMixedDay()
 	// Left triples: passed yesterday, which does not count today.
 	add(attempt(
 	  pillarTriples, handLeft, 60, "2026-03-14 23:59:59", "Y1", 99.0, true));
-	// Right triples: a non-finite accuracy counts as played, with no best.
-	add(attempt(pillarTriples, handRight, 60, noon, "N1", qnan, false));
-	// Left double: tried today, not passed, and not the next step.
+	// Right triples: a non-finite accuracy counts as played, with no best, and
+	// settles nothing because the rules ignore it.
+	ScoreAttempt nonFinite =
+	  attempt(pillarTriples, handRight, 60, noon, "N1", qnan, false);
+	nonFinite.verdict.kind = VerdictKind::NonFiniteIgnored;
+	add(nonFinite);
+	// Left double: tried today, not passed.
 	add(attempt(pillarDouble, handLeft, 60, noon, "D1", 95.0, false));
 	// Handoff: one play with a left pass and a right fail, then one play where
 	// both hands pass.
@@ -565,7 +569,7 @@ testMixedDay()
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
 	checkEqual(
 	  stateIds(steps),
-	  std::string("next,done,queued,played,played,queued,queued,queued,"
+	  std::string("played,done,next,queued,played,queued,queued,queued,"
 				  "queued,queued,queued,queued,done,done,done"),
 	  "mixed day states");
 	if (steps.size() != 15) {
@@ -615,11 +619,12 @@ testMixedDay()
 	const RoutineSummary full = summarizeRoutine("full", steps);
 	checkEqual(full.stepCount, 15, "full step count");
 	checkEqual(full.doneCount, 4, "full done");
-	check(full.firstOpenIndex && *full.firstOpenIndex == 0, "full first open");
+	checkEqual(full.settledCount, 6, "full settled");
+	check(full.firstOpenIndex && *full.firstOpenIndex == 2, "full first open");
 	checkBits(full.totalSeconds, 3478.0, "full total");
-	// The done steps are right trill (266) and the three both-hands steps
-	// (274 + 262 + 262).
-	checkBits(full.remainingSeconds, 2414.0, "full remaining");
+	// The settled steps are left trill (266), right trill (266), left double
+	// (266) and the three both-hands steps (274 + 262 + 262).
+	checkBits(full.remainingSeconds, 1882.0, "full remaining");
 
 	const RoutineSummary two = summarizeRoutine("twohands", steps);
 	checkEqual(two.doneCount, 3, "twohands done");
@@ -639,10 +644,10 @@ testMixedDay()
 		  "right routine first open");
 	checkEqual(rightSummary.doneCount, 1, "right routine done");
 
-	// The left-hand routine's first step was played but not passed, and stays
-	// the next one; the played left double is further on.
+	// The left-hand routine's first step was played but not passed, which
+	// settles it; the next one is the first left step with no counted play.
 	checkEqual(stateIds(stepsOfRoutine("left", steps)),
-			   std::string("next,queued,played,queued,queued,queued"),
+			   std::string("played,next,played,queued,queued,queued"),
 			   "left routine states");
 
 	// All summaries, in the order of the ids.
@@ -857,14 +862,15 @@ testAnchorSteps()
 	}
 
 	// Control is paradiddle 2 * 266, bracket 2 * 138 and anchor 2 * 134, so
-	// 1076 s; the done right anchor takes 134 s off what remains.
+	// 1076 s; the played left anchor and the done right anchor take 134 s each
+	// off what remains.
 	const RoutineSummary control = summarizeRoutine("control", steps);
 	checkEqual(stateIds(stepsOfRoutine("control", steps)),
 			   std::string("next,queued,queued,queued,played,done"),
 			   "control states with the anchors");
 	checkEqual(control.doneCount, 1, "control done");
 	checkBits(control.totalSeconds, 1076.0, "control total");
-	checkBits(control.remainingSeconds, 942.0, "control remaining");
+	checkBits(control.remainingSeconds, 808.0, "control remaining");
 }
 
 // The chart keys, titles and durations of the two anchor steps and the
@@ -1903,7 +1909,9 @@ testPlayedWithoutAPass()
 		  "no pass: the rules do not pass the play");
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
 	checkStep(steps, 0, pillarTrill, handLeft, 60, 60, true, false, "no pass");
-	check(startsWith(stateIds(steps), "next,queued,queued,queued"),
+	// A counted play that is not a pass settles the step, so the next step is
+	// the one after it.
+	check(startsWith(stateIds(steps), "played,next,queued,queued"),
 		  "no pass states");
 	check(steps[0].bestWifeLeftToday.has_value(), "no pass has a best");
 	if (steps[0].bestWifeLeftToday) {
@@ -1947,7 +1955,8 @@ testCleanPlayAtAnotherTempoCountsForNothing()
 	}
 
 	// The play at 60 is on the chart the hand is moved down to later the same
-	// day, and it still does not pass the step.
+	// day, and it settles nothing. The step is the chart of the miss at 65
+	// instead, although the hand now works at 60.
 	const EvaluationResult down = evaluateAll(
 	  { yesterday,
 		attempt(
@@ -1965,7 +1974,7 @@ testCleanPlayAtAnotherTempoCountsForNothing()
 			  0,
 			  pillarTrill,
 			  handLeft,
-			  60,
+			  65,
 			  60,
 			  true,
 			  false,
@@ -2373,27 +2382,271 @@ testRoutinesShowTheFullRoutinesSteps()
 	checkEqual(summarizeRoutine("left", full).doneCount, 1, "left done");
 	checkEqual(summarizeRoutine("right", full).doneCount, 1, "right done");
 
-	// The first open step of each routine, in its own index: the full routine
-	// opens at the right trill, the speed routine too, the control routine at
-	// its first step, the twohands routine at the jumptrill, the left routine
-	// at the left triples and the right routine at the right trill.
+	// The first open step of each routine, in its own index: the played right
+	// trill is settled, so the full routine and the speed routine open at the
+	// left triples, the control routine at its first step, the twohands routine
+	// at the jumptrill, the left routine at the left triples and the right
+	// routine at the right triples.
 	const struct
 	{
 		const char* id;
 		int firstOpen;
-	} opens[] = { { "full", 1 },	 { "speed", 1 }, { "control", 0 },
-				  { "twohands", 1 }, { "left", 1 },	 { "right", 0 } };
+	} opens[] = { { "full", 2 },	 { "speed", 2 }, { "control", 0 },
+				  { "twohands", 1 }, { "left", 1 },	 { "right", 1 } };
 	for (const auto& want : opens) {
 		const RoutineSummary s = summarizeRoutine(want.id, full);
 		check(s.firstOpenIndex && *s.firstOpenIndex == want.firstOpen,
 			  std::string("first open of ") + want.id);
 	}
 	checkEqual(stateIds(stepsOfRoutine("right", full)),
-			   std::string("next,queued,queued,queued,queued,done"),
+			   std::string("played,next,queued,queued,queued,done"),
 			   "right routine states");
 	checkEqual(stateIds(stepsOfRoutine("twohands", full)),
 			   std::string("done,next,queued"),
 			   "twohands routine states");
+}
+
+// ---------------------------------------------------------------------------
+// One counted play of a step settles it: a pass, a miss, or a play that was
+// only not a pass.
+
+// The ids of the step states are distinct and stable text.
+void
+testStepStateIds()
+{
+	checkEqual(std::string(stepStateId(StepState::Done)), "done", "done id");
+	checkEqual(
+	  std::string(stepStateId(StepState::Missed)), "missed", "missed id");
+	checkEqual(
+	  std::string(stepStateId(StepState::Played)), "played", "played id");
+	checkEqual(std::string(stepStateId(StepState::Next)), "next", "next id");
+	checkEqual(
+	  std::string(stepStateId(StepState::Queued)), "queued", "queued id");
+}
+
+// A miss makes the step the chart of the miss, wherever the hand's tempo has
+// moved since, and the next step is the one after it. The next play day the
+// step is open again on the chart of the working tempo.
+void
+testMissedStep()
+{
+	// Yesterday the left hand reaches 70 and the right hand 65.
+	std::vector<ScoreAttempt> attempts = {
+		attempt(
+		  pillarTrill, handRight, 60, "2026-03-14 08:00:00", "M1", 99.0, false),
+		attempt(
+		  pillarTrill, handLeft, 60, "2026-03-14 09:00:00", "M2", 99.0, false),
+		attempt(
+		  pillarTrill, handLeft, 65, "2026-03-14 10:00:00", "M3", 99.0, false),
+		// A hard failure at 70 moves the left hand down two steps to 60.
+		attempt(
+		  pillarTrill, handLeft, 70, "2026-03-15 09:00:00", "M4", 90.0, false),
+	};
+	EvaluationResult r = evaluateAll(attempts);
+	check(verdictOf(r, pillarTrill, "M4", handLeft) == VerdictKind::Demoted,
+		  "missed: the failure demotes");
+	std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
+	checkStep(steps, 0, pillarTrill, handLeft, 70, 60, true, false, "missed");
+	if (steps.size() != 15) {
+		check(false, "missed: expected 15 steps");
+		return;
+	}
+	check(steps[0].missedToday && !steps[0].passedToday, "missed flags");
+	check(!steps[1].missedToday, "an untouched step is not missed");
+	checkEqual(stateIds(steps),
+			   "missed,next," + join(std::vector<std::string>(13, "queued")),
+			   "missed states");
+	const auto found = catalog().byKey.find(steps[0].chartKey);
+	check(found != catalog().byKey.end(),
+		  "missed: the chart is in the catalog");
+	if (found != catalog().byKey.end()) {
+		checkBits(steps[0].durationSec,
+				  chartDurationSec(catalog().charts[found->second]),
+				  "missed: the duration is the miss chart's");
+	}
+	check(steps[0].bestWifeLeftToday.has_value(), "missed has a best");
+	if (steps[0].bestWifeLeftToday) {
+		checkBits(*steps[0].bestWifeLeftToday, 90.0, "missed best");
+	}
+	const RoutineSummary full = summarizeRoutine("full", steps);
+	checkEqual(full.doneCount, 0, "missed: done count");
+	checkEqual(full.settledCount, 1, "missed: settled count");
+	check(full.firstOpenIndex && *full.firstOpenIndex == 1,
+		  "missed: first open");
+
+	// A clean play of the closed hand at its new tempo changes nothing: the
+	// step stays missed on the chart of the miss.
+	attempts.push_back(attempt(
+	  pillarTrill, handLeft, 60, "2026-03-15 10:00:00", "M5", 99.0, false));
+	r = evaluateAll(attempts);
+	check(verdictOf(r, pillarTrill, "M5", handLeft) ==
+			VerdictKind::ClosedForDay,
+		  "missed: the later play is closed");
+	steps = buildDailySteps(r, catalog(), today);
+	checkStep(steps, 0, pillarTrill, handLeft, 70, 60, true, false, "closed");
+	checkEqual(stateIds(steps),
+			   "missed,next," + join(std::vector<std::string>(13, "queued")),
+			   "closed states");
+
+	// The next play day the step is open on the chart of the working tempo.
+	steps = buildDailySteps(r, catalog(), "2026-03-16");
+	checkStep(
+	  steps, 0, pillarTrill, handLeft, 60, 60, false, false, "next day");
+	checkEqual(stateIds(steps),
+			   "next," + join(std::vector<std::string>(14, "queued")),
+			   "missed next day states");
+}
+
+// A play that is only not a pass settles the step as played; plays the rules
+// ignore settle nothing, although the step's chart shows them as played.
+void
+testIgnoredPlaysSettleNothing()
+{
+	{
+		const EvaluationResult r = evaluateAll({ attempt(pillarTrill,
+														 handLeft,
+														 60,
+														 "2026-03-15 09:00:00",
+														 "P1",
+														 96.0,
+														 false) });
+		const std::vector<RoutineStep> steps =
+		  buildDailySteps(r, catalog(), today);
+		check(!steps.empty() && !steps[0].missedToday &&
+				steps[0].countedPlayToday && !steps[0].passedToday,
+			  "not passed: a counted play, no miss");
+		check(startsWith(stateIds(steps), "played,next,queued"),
+			  "not passed states");
+	}
+	{
+		ScoreAttempt incomplete = attempt(
+		  pillarTrill, handLeft, 60, "2026-03-15 09:00:00", "I1", 97.5, false);
+		incomplete.completion = 0.5;
+		const EvaluationResult r = evaluateAll({ incomplete });
+		check(verdictOf(r, pillarTrill, "I1", handLeft) ==
+				VerdictKind::IncompleteIgnored,
+			  "incomplete: the rules leave the play out");
+		const std::vector<RoutineStep> steps =
+		  buildDailySteps(r, catalog(), today);
+		checkStep(
+		  steps, 0, pillarTrill, handLeft, 60, 60, true, false, "incomplete");
+		check(!steps.empty() && !steps[0].countedPlayToday &&
+				!steps[0].missedToday,
+			  "incomplete: nothing counted");
+		check(startsWith(stateIds(steps), "next,queued,queued"),
+			  "incomplete states");
+		const RoutineSummary full = summarizeRoutine("full", steps);
+		checkEqual(full.settledCount, 0, "incomplete: settled count");
+		check(full.firstOpenIndex && *full.firstOpenIndex == 0,
+			  "incomplete: first open");
+	}
+}
+
+// A routine whose steps are all passed or missed has no open step; only the
+// passes are counted as done.
+void
+testEveryStepSettled()
+{
+	std::vector<ScoreAttempt> attempts;
+	std::vector<std::string> states;
+	int passes = 0;
+	for (std::size_t i = 0; i < std::size(fullOrder); ++i) {
+		const StepWant& want = fullOrder[i];
+		const bool miss = i % 3 == 1;
+		const double wife = miss ? 94.0 : 97.5;
+		const std::string key = sformat("E%zu", i);
+		const std::string at = sformat("2026-03-15 09:%02zu:00", i);
+		if (std::string(want.hand) == "both") {
+			attempts.push_back(
+			  attempt(want.pillar, handLeft, 60, at, key, wife, false));
+			attempts.push_back(
+			  attempt(want.pillar, handRight, 60, at, key, wife, false));
+		} else {
+			attempts.push_back(
+			  attempt(want.pillar, want.hand, 60, at, key, wife, false));
+		}
+		states.push_back(miss ? "missed" : "done");
+		passes += miss ? 0 : 1;
+	}
+	const EvaluationResult r = evaluateAll(attempts);
+	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
+	checkEqual(stateIds(steps), join(states), "settled states");
+
+	const RoutineSummary full = summarizeRoutine("full", steps);
+	checkEqual(full.stepCount, 15, "settled: step count");
+	checkEqual(full.doneCount, passes, "settled: done counts passes only");
+	checkEqual(full.settledCount, 15, "settled: settled count");
+	check(!full.firstOpenIndex.has_value(), "settled: no open step");
+	checkBits(full.remainingSeconds, 0.0, "settled: nothing remaining");
+	checkBits(full.totalSeconds, 3478.0, "settled: total");
+
+	const RoutineSummary two = summarizeRoutine("twohands", steps);
+	checkEqual(two.settledCount, two.stepCount, "settled: twohands");
+	check(!two.firstOpenIndex.has_value(),
+		  "settled: twohands has no open step");
+}
+
+// A both-hands step is missed when a play of today closed either hand and no
+// play passed; a later play does not undo it.
+void
+testBothHandsStepClosedByOneHand()
+{
+	const std::string first = "2026-03-15 09:00:00";
+	const std::string later = "2026-03-15 10:00:00";
+	{
+		// The left hand misses, the right hand passes in the same play.
+		std::vector<ScoreAttempt> attempts = {
+			attempt(pillarHandoff, handLeft, 60, first, "B1", 94.0, false),
+			attempt(pillarHandoff, handRight, 60, first, "B1", 97.5, false),
+		};
+		EvaluationResult r = evaluateAll(attempts);
+		check(verdictOf(r, pillarHandoff, "B1", handLeft) ==
+				VerdictKind::Demoted,
+			  "both hands: the left hand misses");
+		check(verdictOf(r, pillarHandoff, "B1", handRight) ==
+				VerdictKind::CleanPassProgress,
+			  "both hands: the right hand passes");
+		std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
+		checkStep(
+		  steps, 12, pillarHandoff, handBoth, 60, 60, true, false, "one closed");
+		check(steps.size() == 15 && steps[12].missedToday &&
+				!steps[12].passedToday,
+			  "both hands: the step is missed");
+		checkEqual(stateIds(steps),
+				   "next," + join(std::vector<std::string>(11, "queued")) +
+					 ",missed,queued,queued",
+				   "both hands: missed states");
+
+		// A later clean play of both hands: the left hand is closed, so the
+		// play does not pass.
+		attempts.push_back(
+		  attempt(pillarHandoff, handLeft, 60, later, "B2", 99.0, false));
+		attempts.push_back(
+		  attempt(pillarHandoff, handRight, 60, later, "B2", 99.0, false));
+		r = evaluateAll(attempts);
+		check(verdictOf(r, pillarHandoff, "B2", handLeft) ==
+				VerdictKind::ClosedForDay,
+			  "both hands: the later left attempt is closed");
+		steps = buildDailySteps(r, catalog(), today);
+		check(steps.size() == 15 && steps[12].missedToday &&
+				!steps[12].passedToday,
+			  "both hands: the step stays missed");
+	}
+	{
+		// Neither hand passes or misses: the play counts, so the step is played.
+		const EvaluationResult r = evaluateAll(
+		  { attempt(pillarHandoff, handLeft, 60, first, "B3", 96.0, false),
+			attempt(pillarHandoff, handRight, 60, first, "B3", 96.0, false) });
+		const std::vector<RoutineStep> steps =
+		  buildDailySteps(r, catalog(), today);
+		check(steps.size() == 15 && !steps[12].missedToday &&
+				steps[12].countedPlayToday && !steps[12].passedToday,
+			  "both hands: a counted play that is not a pass");
+		checkEqual(stateIds(steps),
+				   "next," + join(std::vector<std::string>(11, "queued")) +
+					 ",played,queued,queued",
+				   "both hands: played states");
+	}
 }
 
 } // namespace
@@ -2431,6 +2684,11 @@ main()
 	testPassAtTheTopTempo();
 	testBothHandsPlayWhereOneHandIsNotClean();
 	testRoutinesShowTheFullRoutinesSteps();
+	testStepStateIds();
+	testMissedStep();
+	testIgnoredPlaysSettleNothing();
+	testEveryStepSettled();
+	testBothHandsStepClosedByOneHand();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
