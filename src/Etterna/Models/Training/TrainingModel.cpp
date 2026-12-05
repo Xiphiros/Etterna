@@ -573,9 +573,10 @@ applyAttempt(ScoreAttempt& a,
 		return;
 	}
 
-	// The closed-day check precedes every check that depends on the hand's
-	// tempo: a miss may have moved the tempo, and a later play at the new tempo
-	// must be closed too, not judged as a fresh counted play.
+	// The closed-day check precedes the tempo, completion and failure checks,
+	// so every attempt of a closed play day reads ClosedForDay: one at the tempo
+	// the miss moved the hand to, and one at the old tempo, which would
+	// otherwise read OffWorkingBpm.
 	const std::string day = playDayOf(a.dateTime, dayStartHour);
 	if (!day.empty() && day == cur.progress.closedDay) {
 		a.verdict.kind = VerdictKind::ClosedForDay;
