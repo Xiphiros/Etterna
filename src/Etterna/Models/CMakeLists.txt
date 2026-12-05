@@ -227,6 +227,7 @@ list(APPEND TRAINING_HPP
 	"Training/BenchmarkCatalog.h"
 	"Training/BenchmarkChartWriter.h"
 	"Training/BenchmarkKeySet.h"
+	"Training/CenterKeyHand.h"
 	"Training/ClickTrackOggEncoder.h"
 	"Training/ClickTrackSynth.h"
 	"Training/PrivateChartRoot.h"
