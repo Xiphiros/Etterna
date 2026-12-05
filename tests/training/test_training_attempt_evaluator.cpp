@@ -1124,6 +1124,29 @@ notesOn(const Benchmark::Chart& chart, const std::vector<int>& columns)
 	return count;
 }
 
+// How many notes of the chart on these columns sit in a section of this half,
+// read from the chart's own sections.
+int
+notesOnInHalf(const Benchmark::Chart& chart,
+			  const std::vector<int>& columns,
+			  int half)
+{
+	int count = 0;
+	for (const auto& n : chart.layout->notes) {
+		if (std::find(columns.begin(), columns.end(), n.col) == columns.end()) {
+			continue;
+		}
+		for (const auto& s : chart.layout->sections) {
+			if (n.noteRow >= s.startNoteRow && n.noteRow < s.endNoteRow &&
+				s.half == half) {
+				++count;
+				break;
+			}
+		}
+	}
+	return count;
+}
+
 // Bit-for-bit equality of everything an attempt measures.
 bool
 sameAttempt(const ScoreAttempt& a, const ScoreAttempt& b)
@@ -1174,9 +1197,9 @@ testUnknownKeyModeGivesNoAttempts(const PointsFn& points,
 	const auto& trill = catalogChart(catalog, "trill", "left", 120);
 	const auto& handoff = catalogChart(catalog, "handoff", "both", 120);
 	const auto control = facts("S_control", 0.99, "Tier02", 8);
-	check(!evaluatePlay(control, trill, replayOfChart(trill, -1), points)
-		     .empty(),
-		  label + " a four-key play with a replay gives attempts");
+	check(
+	  !evaluatePlay(control, trill, replayOfChart(trill, -1), points).empty(),
+	  label + " a four-key play with a replay gives attempts");
 	check(!evaluatePlay(control, trill, std::nullopt, points).empty(),
 		  label + " a four-key play without a replay gives attempts");
 	checkEqual(
@@ -1300,9 +1323,14 @@ testSevenKeySingleHand(const PointsFn& points, const std::string& label)
 		const auto play = facts("S_seven", 0.99, "Tier02", chart.totalNotes);
 		const auto replay = replayOfChart(chart, -1);
 		const auto wanted = notesOn(chart, c.columns);
+		const auto wantedHalf1 = notesOnInHalf(chart, c.columns, 1);
+		const auto wantedHalf2 = notesOnInHalf(chart, c.columns, 2);
 		checkEqual(wanted,
 				   chart.totalNotes,
 				   label + " " + c.title + " every note is the hand's");
+		checkEqual(wantedHalf1 + wantedHalf2,
+				   wanted,
+				   label + " " + c.title + " every note sits in a section");
 
 		std::vector<ScoreAttempt> first;
 		for (const char* setting : { "left", "right", "", "junk" }) {
@@ -1323,8 +1351,20 @@ testSevenKeySingleHand(const PointsFn& points, const std::string& label)
 			checkEqual(a.half1.hits + a.half2.hits,
 					   wanted,
 					   at + " half hits count the chart's notes");
-			check(a.half1.totalNotes > 0 && a.half2.totalNotes > 0,
+			check(wantedHalf1 > 0 && wantedHalf2 > 0,
 				  at + " both halves have notes");
+			checkEqual(a.half1.totalNotes,
+					   wantedHalf1,
+					   at + " half 1 counts the notes of its sections");
+			checkEqual(a.half2.totalNotes,
+					   wantedHalf2,
+					   at + " half 2 counts the notes of its sections");
+			checkEqual(a.half1.hits,
+					   wantedHalf1,
+					   at + " half 1 hits the notes of its sections");
+			checkEqual(a.half2.hits,
+					   wantedHalf2,
+					   at + " half 2 hits the notes of its sections");
 			checkBits(a.overallWife, 100.0, at + " overall accuracy");
 			checkBits(a.half1.wifePercent, 100.0, at + " half 1 accuracy");
 			checkBits(a.half2.wifePercent, 100.0, at + " half 2 accuracy");
@@ -1509,7 +1549,8 @@ testFourKeyIgnoresCenterKeyHand(const PointsFn& points,
 		const auto reference = evaluatePlay(play, *chart, replay, points);
 		check(!reference.empty(), label + " four-key attempts");
 		for (const char* setting : { "left", "right", "", "junk" }) {
-			const auto got = evaluatePlay(play, *chart, replay, points, setting);
+			const auto got =
+			  evaluatePlay(play, *chart, replay, points, setting);
 			checkEqual(got.size(), reference.size(), label + " attempt count");
 			for (std::size_t i = 0; i < got.size() && i < reference.size();
 				 ++i) {
