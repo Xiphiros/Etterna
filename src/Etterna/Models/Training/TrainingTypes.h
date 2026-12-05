@@ -232,9 +232,10 @@ struct ScoreAttempt
 	 * for a four-key attempt, seven for a seven-key one. A default attempt
 	 * holds the four of a four-key chart. */
 	std::vector<ColumnMetric> columns = std::vector<ColumnMetric>(4);
-	/** Whether the three finger fields below are measured. They are defined
-	 * for a hand with exactly two columns, which is every four-key attempt. For
-	 * any other hand they keep their neutral value 0. */
+	/** Whether the three finger fields below apply to this hand: they are
+	 * defined for a hand with exactly two columns, which is every four-key
+	 * attempt, and measured only when hasReplay is also true. For any other
+	 * hand they keep their neutral value 0. */
 	bool hasFingerMeasures = true;
 	/** Difference between the timing deviations (standard deviations of the
 	 * offsets) of the hand's two fingers, in milliseconds. */
