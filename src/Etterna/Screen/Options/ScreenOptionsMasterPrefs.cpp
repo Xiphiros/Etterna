@@ -16,6 +16,7 @@
 #include "Etterna/Models/Songs/SongOptions.h"
 #include "Etterna/Globals/SpecialFiles.h"
 #include "Etterna/Singletons/ThemeManager.h"
+#include "Etterna/Singletons/TrainingManager.h"
 
 using namespace StringConversion;
 
@@ -473,6 +474,14 @@ LifeDifficulty(int& sel, bool ToSel, const ConfOption* pConfOption)
 static int
 GetTimingDifficulty()
 {
+	// A training play's scoring overrides the stored scale preference.
+	if (TRAININGMAN != nullptr) {
+		const auto scoring = TRAININGMAN->GetScoringInForce();
+		if (scoring.has_value() &&
+			scoring->family == RulesetEngine::Family::Wife3) {
+			return scoring->judge;
+		}
+	}
 	int iTimingDifficulty = 0;
 	TimingWindowScale(
 	  iTimingDifficulty, true, ConfOption::Find("TimingWindowScale"));
@@ -483,6 +492,12 @@ LuaFunction(GetTimingDifficulty, GetTimingDifficulty());
 static int
 SetTimingDifficulty(float judge)
 {
+	// The stored scale is the player's own selection; it stays as it is while a
+	// training play's scoring is in force.
+	if (TRAININGMAN != nullptr &&
+		TRAININGMAN->GetScoringInForce().has_value()) {
+		return 1;
+	}
 	auto opt = ConfOption::Find("TimingWindowScale");
 	IPreference* pPref = IPreference::GetPreferenceByName(opt->m_sPrefName);
 	pPref->FromString(ToString(judge));
