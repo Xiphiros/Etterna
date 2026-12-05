@@ -172,7 +172,10 @@ evaluateHandAttempt(const PlayFacts& facts,
 					const PointsFn& pointsFn) -> ScoreAttempt;
 
 /** Measures every hand of a counted play, in handsForChart() order. A play
- * that isCountedPlay() rejects gives no attempts. */
+ * that isCountedPlay() rejects gives no attempts. Neither does a play of a
+ * chart that is not four-key: the per-column fields and the hand columns above
+ * are those of four columns, and plays of other key modes are not measured by
+ * this unit. */
 auto
 evaluatePlay(const PlayFacts& facts,
 			 const Benchmark::Chart& chart,
