@@ -733,9 +733,9 @@ RankIdAt(int index) -> std::string_view
 			 : Training::unknownId;
 }
 
-/** closedToday is true when the hand's miss closed it for playDay, the current
- * play day; it is worked out here from the clock because the published result
- * does not know the time. */
+/** closedToday is true when the hand's miss closed it for playDay. The caller
+ * passes the current play day, which it takes from the clock, because the
+ * published result does not know the time. */
 void
 PushHand(lua_State* L,
 		 const Training::HandProgress& hand,
@@ -1030,8 +1030,8 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		const auto& progress = p->GetProgress();
 		const auto& result =
 		  progress.HasResult() ? progress.GetResult() : StartingResult();
-		// The day start hour the daily steps use, so a hand reads as closed
-		// today exactly when its steps read as missed today.
+		// The day start hour the result and the daily steps use, so a hand's
+		// closedToday and its steps' today name the same play day.
 		const auto playDay = CurrentPlayDay(progress.GetDayStartHour());
 		lua_createtable(L, static_cast<int>(result.pillars.size()), 0);
 		int index = 1;
