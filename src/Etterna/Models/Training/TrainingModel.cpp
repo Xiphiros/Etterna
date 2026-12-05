@@ -870,10 +870,23 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 	for (std::string_view id : pillarIds) {
 		byPillar[std::string(id)];
 	}
+	std::map<std::string, std::vector<ScoreAttempt>> byLayout;
+	for (const LayoutPillarDef& def : layoutPillarDefs) {
+		byLayout[layoutPillarId(def.pillarId, def.centerKeyHand)];
+	}
 	for (ScoreAttempt& a : attempts) {
 		const auto it = byPillar.find(a.pillarId);
 		if (it != byPillar.end()) {
 			it->second.push_back(std::move(a));
+			continue;
+		}
+		for (const LayoutPillarDef& def : layoutPillarDefs) {
+			if (a.pillarId == def.pillarId &&
+				a.centerKeyHand == def.centerKeyHand) {
+				byLayout[layoutPillarId(def.pillarId, def.centerKeyHand)]
+				  .push_back(std::move(a));
+				break;
+			}
 		}
 	}
 
@@ -888,6 +901,18 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 		result.attemptsByPillar[std::string(id)] = std::move(annotated);
 	}
 	result.rating = computeRatingSummary(pillarsForRating(result.pillars));
+
+	result.layoutPillars.reserve(layoutPillarDefs.size());
+	for (const LayoutPillarDef& def : layoutPillarDefs) {
+		const std::string id = layoutPillarId(def.pillarId, def.centerKeyHand);
+		std::vector<ScoreAttempt> list = std::move(byLayout[id]);
+		sortAttemptsChronologically(list);
+		auto [summary, annotated] =
+		  evaluatePillar(id, std::move(list), dayStartHour);
+		summary.centerKeyHand = std::string(def.centerKeyHand);
+		result.layoutPillars.push_back(std::move(summary));
+		result.attemptsByLayout[id] = std::move(annotated);
+	}
 	return result;
 }
 
