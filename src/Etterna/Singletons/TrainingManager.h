@@ -129,10 +129,12 @@ class TrainingManager
 	 * loaded. */
 	void UpdateProgressBinding();
 	void BroadcastProgressIfChanged();
-	/** Once per second outside gameplay, evaluates the progress again when the
-	 * current profile's day start hour differs from the one the progress uses,
-	 * drops the cached steps, and broadcasts TrainingProgressChanged once when
-	 * the play day or that hour differs from the previous check. */
+	/** Once per second outside gameplay, starts a full rebuild when the
+	 * current profile's center-key hand differs from the one the progress
+	 * measures with, evaluates the progress again when the profile's day start
+	 * hour differs from the one the progress uses, drops the cached steps, and
+	 * broadcasts TrainingProgressChanged once when the play day or that hour
+	 * differs from the previous check. */
 	void CheckDayChange(float deltaSeconds);
 
 	auto FindChart(const std::string& chartKey) -> const Benchmark::Chart*;
