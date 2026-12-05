@@ -11,7 +11,8 @@
 #include <vector>
 
 /* The rules that turn a player's attempts on the benchmark charts into each
- * hand's working tempo per pillar and one overall rating.
+ * hand's working tempo per pillar, the four-key overall rating and, from the
+ * seven-key layout entries, a seven-key rating.
  *
  * A hand moves up one step after clean passes on passDaysToAdvance distinct
  * play days at its working tempo, or one very clean play. It moves down on a
@@ -242,7 +243,8 @@ struct EvaluationResult
 	 * an entry without attempts stands at the lowest tempo. Each is the
 	 * seven-key attempts of one pillar and center-key hand evaluated as one
 	 * left/right pair, with its centerKeyHand set. These entries are kept
-	 * apart from pillars and never count toward the rating. */
+	 * apart from pillars and never count toward the four-key rating; the
+	 * seven-key rating, layoutRatingSummary(), is computed from them. */
 	std::vector<PillarSummary> layoutPillars;
 	/** Per entry id (layoutPillarId), the attempts of that entry in evaluation
 	 * order with qualifiesPass, triggersDemote and verdict filled in. Every
