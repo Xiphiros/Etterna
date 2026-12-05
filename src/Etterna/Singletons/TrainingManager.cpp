@@ -218,6 +218,10 @@ struct TrainingManager::PlaySession
 	Steps* pPreviousSteps = nullptr;
 	/** Preferred, Song, Current and Stage levels, in that order. */
 	std::array<float, 4> previousRates{};
+	/** What the play is judged, shown and saved with. */
+	RulesetEngine::RulesetSpec scoring;
+	/** Whether the scoring is still in force. */
+	bool scoringInForce = false;
 };
 
 TrainingManager::TrainingManager()
@@ -618,6 +622,8 @@ TrainingManager::StartChart(const std::string& chartKey) -> bool
 		GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate,
 		GAMESTATE->m_SongOptions.GetStage().m_fMusicRate,
 	};
+	session->scoring = Training::trainingPlayScoring();
+	session->scoringInForce = true;
 	if (!select->StartPrivateChart(song, steps)) {
 		LogError("ERR_TRAINING_START_REFUSED", chartKey);
 		return false;
@@ -657,6 +663,29 @@ TrainingManager::RestoreAfterPlay()
 		GAMESTATE->m_SongOptions.GetStage().m_fMusicRate =
 		  session->previousRates[3];
 		MESSAGEMAN->Broadcast("RateChanged");
+	}
+}
+
+auto
+TrainingManager::GetScoringInForce() const
+  -> std::optional<RulesetEngine::RulesetSpec>
+{
+	// The song test is the one RestoreAfterPlay uses: once the game state has
+	// been reset, the current song is no longer the play's private song, and
+	// the player's own scoring applies at once.
+	if (m_pSession == nullptr || !m_pSession->scoringInForce ||
+		GAMESTATE == nullptr ||
+		GAMESTATE->m_pCurSong != m_pSession->pPrivateSong) {
+		return std::nullopt;
+	}
+	return m_pSession->scoring;
+}
+
+void
+TrainingManager::EndScoring()
+{
+	if (m_pSession != nullptr) {
+		m_pSession->scoringInForce = false;
 	}
 }
 
@@ -1119,6 +1148,19 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// Always a ruleset table, as GAMESTATE:GetActiveRuleset builds it, with the
+	// boolean field inForce. Outside a play it describes the scoring a start
+	// would use.
+	static int GetActiveScoring(T* p, lua_State* L)
+	{
+		const auto inForce = p->GetScoringInForce();
+		const auto spec = inForce.value_or(Training::trainingPlayScoring());
+		GameState::PushRulesetMetadataToLua(
+		  L, RulesetEngine::DescribeRuleset(spec));
+		SetBool(L, "inForce", inForce.has_value());
+		return 1;
+	}
+
 	// Answers false for every argument: a routine is not started as a sequence
 	// of charts. It is registered so that a caller never fails on a missing
 	// method.
@@ -1144,6 +1186,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		ADD_METHOD(GetAttempts);
 		ADD_METHOD(GetRoutines);
 		ADD_METHOD(GetRoutineSteps);
+		ADD_METHOD(GetActiveScoring);
 		ADD_METHOD(StartRoutine);
 	}
 };
