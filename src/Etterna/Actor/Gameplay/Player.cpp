@@ -38,6 +38,7 @@
 #include "Etterna/Globals/rngthing.h"
 #include "Etterna/Globals/GameLoop.h"
 #include "Etterna/Singletons/ReplayManager.h"
+#include "Etterna/Singletons/TrainingManager.h"
 
 #include <algorithm>
 using std::max;
@@ -232,6 +233,19 @@ Player::GetWindowSecondsCustomScale(TimingWindow tw, float timingScale) -> float
 auto
 Player::GetTimingWindowScale() -> float
 {
+	// The scale preference holds the player's own judge; a training play's
+	// scoring overrides it without writing it.
+	if (TRAININGMAN != nullptr) {
+		const auto scoring = TRAININGMAN->GetScoringInForce();
+		if (scoring.has_value() &&
+			scoring->family == RulesetEngine::Family::Wife3) {
+			return std::clamp(
+			  static_cast<float>(
+				RulesetEngine::Wife3TimingScale(scoring->judge)),
+			  0.001F,
+			  1.F);
+		}
+	}
 	return std::clamp(m_fTimingWindowScale.Get(), 0.001F, 1.F);
 }
 
