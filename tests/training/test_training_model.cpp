@@ -617,15 +617,14 @@ testCatalogAgreement()
 		for (std::string_view id : pillarIds) {
 			knownPillar = knownPillar || family.pillarId == id;
 		}
-		// A family of a key mode the progression covers must be in the pillar
-		// list. The progression covers the four-key mode only, so the other
-		// families must stay out of it; the change that teaches the progression
-		// another key mode moves that mode's families to the first check.
+		// The pillar list holds the four-key pillars only, so the other
+		// families must stay out of it; their attempts count in the layout
+		// entries (testLayoutEntriesAgreeWithTheCatalog).
 		if (family.keyMode == Benchmark::fourKeyModeId) {
 			check(knownPillar, "pillar of " + family.titleStem + " is known");
 		} else {
 			check(!knownPillar,
-				  "the progression does not cover the key mode of " +
+				  "the pillar list does not hold the key mode of " +
 					family.titleStem);
 		}
 		// A family played by both hands yields one attempt per hand.
@@ -4502,6 +4501,622 @@ testLatestSpreadGapIgnoresHandsWithoutMeasures()
 			  "latest gap: a play with measures");
 }
 
+// ---------------------------------------------------------------------------
+// Seven-key layout entries. A seven-key attempt counts in the entry of its
+// pillar and center-key hand, kept apart from the four-key pillars.
+
+const char* const layoutIds[] = {
+	"bracket7k-center-left",
+	"bracket7k-center-right",
+	"twohandbracket7k",
+};
+
+// A seven-key attempt: seven column entries and no finger measures, the way
+// the attempt evaluator reports a hand that plays three or four columns.
+ScoreAttempt
+layoutAttempt(std::string_view pillar,
+			  std::string_view centerKeyHand,
+			  std::string_view hand,
+			  int bpm,
+			  const std::string& dateTime,
+			  const std::string& key,
+			  double wife)
+{
+	ScoreAttempt a = makeAttempt(pillar, hand, bpm, dateTime, key, wife);
+	a.centerKeyHand = std::string(centerKeyHand);
+	a.hasFingerMeasures = false;
+	a.columns = std::vector<ColumnMetric>(7);
+	return a;
+}
+
+const PillarSummary&
+layoutById(const EvaluationResult& r, std::string_view id)
+{
+	for (const PillarSummary& p : r.layoutPillars) {
+		if (p.id == id) {
+			return p;
+		}
+	}
+	check(false, "layout entry not found: " + std::string(id));
+	return r.layoutPillars.front();
+}
+
+const std::vector<ScoreAttempt>&
+layoutAttemptsOf(const EvaluationResult& r, std::string_view id)
+{
+	static const std::vector<ScoreAttempt> none;
+	const auto it = r.attemptsByLayout.find(std::string(id));
+	if (it == r.attemptsByLayout.end()) {
+		check(false, "layout attempt list not found: " + std::string(id));
+		return none;
+	}
+	return it->second;
+}
+
+const ScoreAttempt&
+layoutPlayByKey(const EvaluationResult& r,
+				std::string_view id,
+				const std::string& key)
+{
+	static const ScoreAttempt none;
+	for (const ScoreAttempt& a : layoutAttemptsOf(r, id)) {
+		if (a.scoreKey == key) {
+			return a;
+		}
+	}
+	check(false, "layout play not found: " + key);
+	return none;
+}
+
+std::vector<std::string>
+scoreKeysOf(const std::vector<ScoreAttempt>& list)
+{
+	std::vector<std::string> keys;
+	for (const ScoreAttempt& a : list) {
+		keys.push_back(a.scoreKey);
+	}
+	return keys;
+}
+
+// A script of plays on the layout entries, one second apart, on one play day
+// until nextDay() is called. An entry is an index into layoutPillarDefs.
+struct LayoutScript
+{
+	std::vector<ScoreAttempt> plays;
+	std::int64_t at = epochSeconds(2026, 3, 1, 10, 0, 0);
+
+	ScoreAttempt& play(std::size_t entry,
+					   std::string_view hand,
+					   int bpm,
+					   double wife,
+					   const std::string& key)
+	{
+		const LayoutPillarDef& def = layoutPillarDefs[entry];
+		plays.push_back(layoutAttempt(def.pillarId,
+									  def.centerKeyHand,
+									  hand,
+									  bpm,
+									  formatTime(at),
+									  key,
+									  wife));
+		at += 1;
+		return plays.back();
+	}
+
+	void nextDay() { at += 24 * 3600; }
+
+	// Both hands of the entry climb from the lowest tempo to bpm, one
+	// fast-track play each per step.
+	void climbTo(std::size_t entry, int bpm)
+	{
+		for (int b = minBpm; b < bpm; b += bpmStep) {
+			play(entry, handLeft, b, 99.0, sformat("UL%zu_%d", entry, b));
+			play(entry, handRight, b, 99.0, sformat("UR%zu_%d", entry, b));
+		}
+	}
+};
+
+void
+checkSameHand(const HandProgress& got,
+			  const HandProgress& want,
+			  const std::string& what)
+{
+	checkEqual(got.hand, want.hand, what + " hand");
+	checkEqual(got.workingBpm, want.workingBpm, what + " workingBpm");
+	checkEqual(got.cappedByOtherHand,
+			   want.cappedByOtherHand,
+			   what + " cappedByOtherHand");
+	checkEqual(
+	  got.peakVerifiedBpm, want.peakVerifiedBpm, what + " peakVerifiedBpm");
+	checkEqual(got.currentEpoch, want.currentEpoch, what + " currentEpoch");
+	checkEqual(
+	  got.epochStartedAt, want.epochStartedAt, what + " epochStartedAt");
+	check(got.passDaysAtWorking == want.passDaysAtWorking,
+		  what + " passDaysAtWorking");
+	checkEqual(got.closedDay, want.closedDay, what + " closedDay");
+	checkBits(got.progressToNext, want.progressToNext, what + " progress");
+	checkEnum(got.nextGate, want.nextGate, what + " nextGate");
+	checkBits(got.latestHalf1Wife, want.latestHalf1Wife, what + " half 1");
+	checkBits(got.latestHalf2Wife, want.latestHalf2Wife, what + " half 2");
+	checkBits(
+	  got.latestSpreadGapMs, want.latestSpreadGapMs, what + " spread gap");
+	checkEqual(got.epochs.size(), want.epochs.size(), what + " epoch count");
+	for (std::size_t i = 0; i < got.epochs.size() && i < want.epochs.size();
+		 ++i) {
+		const EpochEvent& g = got.epochs[i];
+		const EpochEvent& w = want.epochs[i];
+		const std::string at = what + sformat(" epoch %zu ", i);
+		checkEqual(g.epochIndex, w.epochIndex, at + "epochIndex");
+		checkEqual(g.startedAt, w.startedAt, at + "startedAt");
+		checkEqual(g.fromBpm, w.fromBpm, at + "fromBpm");
+		checkEqual(g.toBpm, w.toBpm, at + "toBpm");
+		checkEnum(g.type, w.type, at + "type");
+		checkEqual(g.scoreKey, w.scoreKey, at + "scoreKey");
+		checkEnum(g.cause, w.cause, at + "cause");
+		checkEqual(g.causeHand, w.causeHand, at + "causeHand");
+		checkEqual(g.causeBpm, w.causeBpm, at + "causeBpm");
+	}
+}
+
+void
+checkSamePillar(const PillarSummary& got,
+				const PillarSummary& want,
+				const std::string& what)
+{
+	checkEqual(got.id, want.id, what + " id");
+	checkEqual(got.centerKeyHand, want.centerKeyHand, what + " centerKeyHand");
+	checkSameHand(got.left, want.left, what + " left");
+	checkSameHand(got.right, want.right, what + " right");
+	checkEqual(got.unlockedWorkingBpm,
+			   want.unlockedWorkingBpm,
+			   what + " unlockedWorkingBpm");
+	checkEqual(
+	  got.peakVerifiedBpm, want.peakVerifiedBpm, what + " peakVerifiedBpm");
+	checkBits(got.workingRating, want.workingRating, what + " workingRating");
+	checkBits(got.peakRating, want.peakRating, what + " peakRating");
+	checkEqual(got.rankIndex, want.rankIndex, what + " rankIndex");
+	checkEnum(got.gating, want.gating, what + " gating");
+	checkEqual(got.totalAttempts, want.totalAttempts, what + " totalAttempts");
+}
+
+void
+checkSameAttempts(const std::vector<ScoreAttempt>& got,
+				  const std::vector<ScoreAttempt>& want,
+				  const std::string& what)
+{
+	checkEqual(got.size(), want.size(), what + " attempt count");
+	for (std::size_t i = 0; i < got.size() && i < want.size(); ++i) {
+		const std::string at = what + sformat(" attempt %zu ", i);
+		checkEqual(got[i].scoreKey, want[i].scoreKey, at + "scoreKey");
+		checkEqual(got[i].hand, want[i].hand, at + "hand");
+		checkEqual(got[i].qualifiesPass, want[i].qualifiesPass, at + "pass");
+		checkEqual(
+		  got[i].triggersDemote, want[i].triggersDemote, at + "demote");
+		checkEnum(got[i].verdict.kind, want[i].verdict.kind, at + "kind");
+		checkEnum(
+		  got[i].verdict.passCheck, want[i].verdict.passCheck, at + "check");
+		checkEnum(got[i].verdict.cause, want[i].verdict.cause, at + "cause");
+		checkEqual(got[i].verdict.workingBpm,
+				   want[i].verdict.workingBpm,
+				   at + "workingBpm");
+		checkEqual(
+		  got[i].verdict.passDays, want[i].verdict.passDays, at + "passDays");
+		checkEqual(got[i].verdict.otherHand,
+				   want[i].verdict.otherHand,
+				   at + "otherHand");
+		checkEqual(got[i].verdict.otherHandBpm,
+				   want[i].verdict.otherHandBpm,
+				   at + "otherHandBpm");
+	}
+}
+
+// The entry table and the catalog describe the same seven-key families: each
+// family maps to exactly one entry, an entry with a center-key hand holds one
+// left and one right family, and the entry without one holds one family of
+// both hands.
+void
+testLayoutEntriesAgreeWithTheCatalog()
+{
+	for (const Benchmark::FamilyDef& family : Benchmark::families()) {
+		if (family.keyMode == Benchmark::fourKeyModeId) {
+			continue;
+		}
+		int entries = 0;
+		for (const LayoutPillarDef& def : layoutPillarDefs) {
+			if (family.pillarId == def.pillarId &&
+				family.centerKeyHand == def.centerKeyHand) {
+				++entries;
+				checkEqual(family.keyMode,
+						   std::string(def.keyMode),
+						   "entry key mode of " + family.titleStem);
+			}
+		}
+		checkEqual(entries, 1, "entries of " + family.titleStem);
+	}
+
+	for (const LayoutPillarDef& def : layoutPillarDefs) {
+		const std::string id = layoutPillarId(def.pillarId, def.centerKeyHand);
+		int left = 0;
+		int right = 0;
+		int both = 0;
+		int other = 0;
+		for (const Benchmark::FamilyDef& family : Benchmark::families()) {
+			if (family.pillarId != def.pillarId ||
+				family.centerKeyHand != def.centerKeyHand) {
+				continue;
+			}
+			if (family.hand == handLeft) {
+				++left;
+			} else if (family.hand == handRight) {
+				++right;
+			} else if (family.hand == handBoth) {
+				++both;
+			} else {
+				++other;
+			}
+		}
+		checkEqual(other, 0, "entry " + id + " families of another hand");
+		if (def.centerKeyHand.empty()) {
+			checkEqual(both, 1, "entry " + id + " both-hands families");
+			checkEqual(left + right, 0, "entry " + id + " one-hand families");
+		} else {
+			checkEqual(left, 1, "entry " + id + " left families");
+			checkEqual(right, 1, "entry " + id + " right families");
+			checkEqual(both, 0, "entry " + id + " both-hands families");
+		}
+	}
+}
+
+// The entry ids are fixed, distinct, and never a pillar id; the pillar list
+// stays the nine four-key pillars.
+void
+testLayoutEntryIds()
+{
+	checkEqual(layoutPillarDefs.size(), std::size_t{ 3 }, "entry count");
+	for (std::size_t i = 0; i < layoutPillarDefs.size(); ++i) {
+		const std::string id = layoutPillarId(
+		  layoutPillarDefs[i].pillarId, layoutPillarDefs[i].centerKeyHand);
+		checkEqual(id, std::string(layoutIds[i]), sformat("entry id %zu", i));
+		for (std::string_view pillar : pillarIds) {
+			check(id != pillar, "entry id " + id + " is not a pillar id");
+		}
+		for (std::size_t j = 0; j < i; ++j) {
+			check(id != layoutIds[j], "entry id " + id + " is unique");
+		}
+	}
+	for (std::string_view pillar : pillarIds) {
+		check(pillar.find('-') == std::string_view::npos,
+			  "pillar id " + std::string(pillar) + " holds no hyphen");
+		check(pillar != pillarBracket7k && pillar != pillarTwoHandBracket7k,
+			  "a seven-key pillar is not in the pillar list");
+	}
+	checkEqual(pillarIds.size(), std::size_t{ 9 }, "pillar count");
+	checkEqual(layoutPillarId(pillarBracket7k, ""),
+			   std::string("bracket7k"),
+			   "entry id without a center-key hand");
+}
+
+// An attempt lands in the entry of its pillar and center-key hand; one that
+// matches no entry and no pillar is dropped.
+void
+testLayoutRouting()
+{
+	const std::vector<ScoreAttempt> plays = {
+		layoutAttempt(pillarBracket7k,
+					  "left",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:00",
+					  "R_CL1",
+					  97.5),
+		layoutAttempt(pillarBracket7k,
+					  "left",
+					  handRight,
+					  60,
+					  "2026-03-01 10:00:02",
+					  "R_CL2",
+					  97.5),
+		layoutAttempt(pillarBracket7k,
+					  "right",
+					  handRight,
+					  60,
+					  "2026-03-01 10:00:01",
+					  "R_CR",
+					  97.5),
+		layoutAttempt(pillarTwoHandBracket7k,
+					  "",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:03",
+					  "R_TH",
+					  97.5),
+		layoutAttempt(pillarBracket7k,
+					  "",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:04",
+					  "D_NO_HAND",
+					  97.5),
+		layoutAttempt(pillarBracket7k,
+					  "junk",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:05",
+					  "D_JUNK",
+					  97.5),
+		layoutAttempt(pillarTwoHandBracket7k,
+					  "left",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:06",
+					  "D_BOTH_LEFT",
+					  97.5),
+		layoutAttempt("bracket7k-center-left",
+					  "",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:07",
+					  "D_ENTRY_ID",
+					  97.5),
+		layoutAttempt("nosuchpillar",
+					  "left",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:08",
+					  "D_UNKNOWN",
+					  97.5),
+		makeAttempt(
+		  pillarTrill, handLeft, 60, "2026-03-01 10:00:09", "R_TRILL", 97.5),
+	};
+	const EvaluationResult r = evaluateAll(plays);
+
+	checkEqual(r.attemptsByLayout.size(), std::size_t{ 3 }, "routed entries");
+	check(scoreKeysOf(layoutAttemptsOf(r, layoutIds[0])) ==
+			std::vector<std::string>({ "R_CL1", "R_CL2" }),
+		  "routed to bracket7k-center-left");
+	check(scoreKeysOf(layoutAttemptsOf(r, layoutIds[1])) ==
+			std::vector<std::string>({ "R_CR" }),
+		  "routed to bracket7k-center-right");
+	check(scoreKeysOf(layoutAttemptsOf(r, layoutIds[2])) ==
+			std::vector<std::string>({ "R_TH" }),
+		  "routed to twohandbracket7k");
+	checkEqual(r.layoutPillars.size(), std::size_t{ 3 }, "routed summaries");
+	checkEqual(layoutById(r, layoutIds[0]).totalAttempts, 2, "total 0");
+	checkEqual(layoutById(r, layoutIds[1]).totalAttempts, 1, "total 1");
+	checkEqual(layoutById(r, layoutIds[2]).totalAttempts, 1, "total 2");
+
+	checkEqual(r.attemptsByPillar.size(), std::size_t{ 9 }, "pillar lists");
+	check(r.attemptsByPillar.count("bracket7k") == 0,
+		  "a seven-key pillar has no pillar list");
+	check(scoreKeysOf(attemptsOf(r, pillarTrill)) ==
+			std::vector<std::string>({ "R_TRILL" }),
+		  "a four-key attempt stays in its pillar");
+	checkEqual(r.pillars.size(), std::size_t{ 9 }, "pillar summaries");
+}
+
+// Each layout of a one-hand pillar has its own tempo: plays on the layout
+// played with the center key on the left hand raise that entry only.
+void
+testLayoutTemposAreSeparate()
+{
+	LayoutScript s;
+	s.play(0, handLeft, 60, 99.0, "T1");
+	const EvaluationResult r = evaluateAll(s.plays);
+
+	const PillarSummary& centerLeft = layoutById(r, layoutIds[0]);
+	checkEqual(centerLeft.left.workingBpm, 65, "center-left left tempo");
+	checkEqual(centerLeft.right.workingBpm, minBpm, "center-left right tempo");
+	checkEnum(layoutPlayByKey(r, layoutIds[0], "T1").verdict.kind,
+			  VerdictKind::Advanced,
+			  "center-left play advanced");
+	for (const char* id : { layoutIds[1], layoutIds[2] }) {
+		const PillarSummary& p = layoutById(r, id);
+		checkEqual(p.left.workingBpm, minBpm, std::string(id) + " left tempo");
+		checkEqual(
+		  p.right.workingBpm, minBpm, std::string(id) + " right tempo");
+		checkEqual(p.totalAttempts, 0, std::string(id) + " attempts");
+	}
+	for (const PillarSummary& p : r.pillars) {
+		checkEqual(p.left.workingBpm, minBpm, p.id + " left tempo");
+		checkEqual(p.right.workingBpm, minBpm, p.id + " right tempo");
+	}
+}
+
+// A hard failure in one entry pulls the paired hand of that entry down to
+// within one step, and leaves every other entry alone.
+void
+testLayoutDemotionPullsItsPairOnly()
+{
+	LayoutScript s;
+	for (std::size_t entry = 0; entry < layoutPillarDefs.size(); ++entry) {
+		s.climbTo(entry, 90);
+	}
+	s.play(0, handLeft, 90, 92.0, "DEMOTE");
+	const EvaluationResult r = evaluateAll(s.plays);
+
+	const PillarSummary& hit = layoutById(r, layoutIds[0]);
+	checkEqual(hit.left.workingBpm, 90 - demoteStepsHard * bpmStep, "left");
+	checkEqual(hit.right.workingBpm, 85, "the paired right hand is pulled");
+	checkVerdict(layoutPlayByKey(r, layoutIds[0], "DEMOTE"),
+				 false,
+				 true,
+				 VerdictKind::Demoted,
+				 "demotion",
+				 PassCheck::CleanPass,
+				 EpochCause::OverallWifeLow,
+				 90 - demoteStepsHard * bpmStep,
+				 0,
+				 std::string(handRight),
+				 85);
+	for (const char* id : { layoutIds[1], layoutIds[2] }) {
+		const PillarSummary& p = layoutById(r, id);
+		checkEqual(p.left.workingBpm, 90, std::string(id) + " left tempo");
+		checkEqual(p.right.workingBpm, 90, std::string(id) + " right tempo");
+		checkEqual(p.left.currentEpoch, 0, std::string(id) + " left epoch");
+		checkEqual(p.right.currentEpoch, 0, std::string(id) + " right epoch");
+	}
+}
+
+// A counted miss closes the play day for its entry and hand only. Later plays
+// of the same day on the closed hand change nothing, while the other hand of
+// the entry and the other entries still count.
+void
+testLayoutDayRuleIsPerEntryAndHand()
+{
+	LayoutScript s;
+	for (std::size_t entry = 0; entry < layoutPillarDefs.size(); ++entry) {
+		s.climbTo(entry, 70);
+	}
+	s.nextDay();
+	s.play(0, handLeft, 70, 92.0, "MISS0");
+	s.play(0, handLeft, 60, 99.0, "AFTER_MISS0");
+	s.play(0, handRight, 65, 97.5, "OTHER_HAND");
+	s.play(1, handLeft, 70, 97.5, "OTHER_ENTRY");
+	s.play(1, handLeft, 70, 92.0, "MISS1");
+	s.play(2, handLeft, 70, 92.0, "MISS2");
+	const EvaluationResult r = evaluateAll(s.plays);
+
+	checkEnum(layoutPlayByKey(r, layoutIds[0], "MISS0").verdict.kind,
+			  VerdictKind::Demoted,
+			  "first miss counts");
+	checkEnum(layoutPlayByKey(r, layoutIds[0], "AFTER_MISS0").verdict.kind,
+			  VerdictKind::ClosedForDay,
+			  "the closed hand ignores the rest of the day");
+	checkEnum(layoutPlayByKey(r, layoutIds[0], "OTHER_HAND").verdict.kind,
+			  VerdictKind::CleanPassProgress,
+			  "the other hand of the entry is open");
+	checkEnum(layoutPlayByKey(r, layoutIds[1], "OTHER_ENTRY").verdict.kind,
+			  VerdictKind::CleanPassProgress,
+			  "another entry is open");
+	checkEnum(layoutPlayByKey(r, layoutIds[1], "MISS1").verdict.kind,
+			  VerdictKind::Demoted,
+			  "another entry counts its own miss");
+	checkEnum(layoutPlayByKey(r, layoutIds[2], "MISS2").verdict.kind,
+			  VerdictKind::Demoted,
+			  "the both-hands entry counts its own miss");
+
+	const std::string day = "2026-03-02";
+	for (const char* id : layoutIds) {
+		const PillarSummary& p = layoutById(r, id);
+		checkEqual(p.left.closedDay, day, std::string(id) + " left day");
+		checkEqual(
+		  p.right.closedDay, std::string(), std::string(id) + " right day");
+	}
+}
+
+// With no seven-key attempts the three entries stand at the lowest tempo, and
+// every entry has an empty attempt list.
+void
+testLayoutStartingEntries()
+{
+	const EvaluationResult r = evaluateAll({});
+	checkEqual(r.layoutPillars.size(), std::size_t{ 3 }, "starting entries");
+	checkEqual(
+	  r.attemptsByLayout.size(), std::size_t{ 3 }, "starting attempt lists");
+	for (std::size_t i = 0; i < r.layoutPillars.size() && i < 3; ++i) {
+		const PillarSummary& p = r.layoutPillars[i];
+		const std::string at = std::string("starting ") + layoutIds[i];
+		checkEqual(p.id, std::string(layoutIds[i]), at + " id");
+		checkEqual(p.centerKeyHand,
+				   std::string(layoutPillarDefs[i].centerKeyHand),
+				   at + " center-key hand");
+		checkHand(p.left, "left", HandWant(), at);
+		checkHand(p.right, "right", HandWant(), at);
+		checkEqual(p.unlockedWorkingBpm, minBpm, at + " unlocked");
+		checkEqual(p.peakVerifiedBpm, minBpm, at + " peak");
+		checkBits(p.workingRating, 100.0, at + " working rating");
+		checkEqual(p.totalAttempts, 0, at + " attempts");
+		check(layoutAttemptsOf(r, layoutIds[i]).empty(),
+			  at + " attempt list is empty");
+	}
+	for (const PillarSummary& p : r.pillars) {
+		checkEqual(p.centerKeyHand, std::string(), p.id + " center-key hand");
+	}
+}
+
+// Seven-key attempts of every entry change nothing in the four-key result: the
+// pillars, the rating and every pillar's attempts are bit-identical to the
+// result of the four-key attempts alone, whatever the input order.
+void
+testSevenKeyAttemptsLeaveFourKeyResultsUnchanged()
+{
+	Script four;
+	four.climbTo(100);
+	four.play(handLeft, 100, 92.0, "M1");
+	four.play(handLeft, 90, 97.5, "C1").tensionFlagged = true;
+	four.nextDay();
+	four.play(handLeft, 90, 97.5, "N1").tensionFlagged = true;
+	four.play(handRight, 95, 98.0, "N2");
+	four.nextDay();
+	four.play(handLeft, 90, 98.0, "P1");
+	std::vector<ScoreAttempt> fourKey = four.plays;
+	fourKey.push_back(fingerFieldPlay(handLeft, "F1", true, 50.0, 10.0, 5));
+	fourKey.push_back(
+	  makeAttempt(pillarTrill, handLeft, 60, "2026-03-01 10:00:00", "T1", 99));
+	fourKey.push_back(
+	  makeAttempt(pillarTrill, handRight, 60, "2026-03-01 10:00:01", "T2", 99));
+
+	LayoutScript seven;
+	for (std::size_t entry = 0; entry < layoutPillarDefs.size(); ++entry) {
+		seven.climbTo(entry, 90);
+	}
+	seven.play(0, handLeft, 90, 92.0, "S_DEMOTE");
+	seven.play(1, handRight, 90, 97.5, "S_PASS").tensionFlagged = true;
+	seven.play(2, handLeft, 90, 97.5, "S_TH");
+	std::vector<ScoreAttempt> sevenKey = seven.plays;
+	sevenKey.push_back(layoutAttempt(pillarBracket7k,
+									 "junk",
+									 handLeft,
+									 60,
+									 "2026-03-01 10:00:00",
+									 "S_DROPPED",
+									 99.0));
+
+	const EvaluationResult alone = evaluateAll(fourKey);
+	std::vector<ScoreAttempt> mixed = sevenKey;
+	mixed.insert(mixed.end(), fourKey.begin(), fourKey.end());
+	const EvaluationResult both = evaluateAll(mixed);
+
+	checkEqual(both.pillars.size(), alone.pillars.size(), "pillar count");
+	for (std::size_t i = 0; i < both.pillars.size() && i < alone.pillars.size();
+		 ++i) {
+		checkSamePillar(both.pillars[i], alone.pillars[i], alone.pillars[i].id);
+	}
+	checkBits(
+	  both.rating.workingRating, alone.rating.workingRating, "rating working");
+	checkBits(both.rating.peakRating, alone.rating.peakRating, "rating peak");
+	checkBits(both.rating.workingHarmonicBpm,
+			  alone.rating.workingHarmonicBpm,
+			  "rating working harmonic tempo");
+	checkBits(both.rating.peakHarmonicBpm,
+			  alone.rating.peakHarmonicBpm,
+			  "rating peak harmonic tempo");
+	checkEqual(both.rating.rankIndex, alone.rating.rankIndex, "rating rank");
+	checkEqual(both.rating.nextRankIndex,
+			   alone.rating.nextRankIndex,
+			   "rating next rank");
+	checkBits(both.rating.nextRankRating,
+			  alone.rating.nextRankRating,
+			  "rating next rank rating");
+	checkBits(both.rating.progressToNextRank,
+			  alone.rating.progressToNextRank,
+			  "rating progress");
+	checkEqual(both.attemptsByPillar.size(),
+			   alone.attemptsByPillar.size(),
+			   "pillar list count");
+	for (const auto& [id, list] : alone.attemptsByPillar) {
+		checkSameAttempts(attemptsOf(both, id), list, id);
+	}
+
+	// The seven-key attempts did count in their entries.
+	checkEqual(layoutById(both, layoutIds[0]).left.workingBpm,
+			   90 - demoteStepsHard * bpmStep,
+			   "the seven-key demotion counted");
+	checkEqual(layoutById(alone, layoutIds[0]).left.workingBpm,
+			   minBpm,
+			   "without seven-key attempts the entry is untouched");
+}
+
 } // namespace
 
 int
@@ -4555,6 +5170,14 @@ main()
 	testNoFingerMeasuresSkipsTheFingerChecks();
 	testSevenColumnHandIsNotReadAsFingers();
 	testLatestSpreadGapIgnoresHandsWithoutMeasures();
+	testLayoutEntriesAgreeWithTheCatalog();
+	testLayoutEntryIds();
+	testLayoutRouting();
+	testLayoutTemposAreSeparate();
+	testLayoutDemotionPullsItsPairOnly();
+	testLayoutDayRuleIsPerEntryAndHand();
+	testLayoutStartingEntries();
+	testSevenKeyAttemptsLeaveFourKeyResultsUnchanged();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
