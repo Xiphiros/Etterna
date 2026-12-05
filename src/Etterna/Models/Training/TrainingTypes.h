@@ -172,6 +172,10 @@ enum class VerdictKind
 	/** A clean pass that earned an advance the other hand holds back. Uses
 	 * workingBpm, otherHand and otherHandBpm. */
 	CappedByOtherHand,
+	/** The hand's play day was already closed by a miss; the attempt changes
+	 * nothing: not the tempo, the pass days, the streak or the other hand. Uses
+	 * passCheck and workingBpm (the hand's tempo at that moment). */
+	ClosedForDay,
 };
 
 struct AttemptVerdict
@@ -266,6 +270,11 @@ struct HandProgress
 	/** Distinct play days with a clean pass at the working tempo, oldest
 	 * first. */
 	std::vector<std::string> passDaysAtWorking;
+	/** The play day of the hand's latest miss, which closes the hand for that
+	 * day; empty when the hand was never closed. Only a miss of this hand sets
+	 * it: a move down caused by the other hand neither closes nor reopens the
+	 * hand. */
+	std::string closedDay;
 	/** Fraction of the gate to the next step, 0 to 1. */
 	double progressToNext = 0.0;
 	NextGateKind nextGate = NextGateKind::PassDays;
