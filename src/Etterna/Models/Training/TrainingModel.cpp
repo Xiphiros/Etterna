@@ -457,6 +457,17 @@ tryAdvance(HandState& cur,
 	return true;
 }
 
+// Closes the hand for the play day of its miss. An attempt with no usable play
+// day closes nothing. resetHandOnDemote does not call this, so a pull by the
+// other hand leaves the closed day as it was.
+void
+closeDay(HandState& h, const std::string& day)
+{
+	if (!day.empty()) {
+		h.progress.closedDay = day;
+	}
+}
+
 // A hand that earned its step and waits behind the other hand takes it the
 // moment the other hand catches up. Returns whether the waiting hand moved up.
 auto
@@ -562,6 +573,17 @@ applyAttempt(ScoreAttempt& a,
 		return;
 	}
 
+	// The closed-day check precedes every check that depends on the hand's
+	// tempo: a miss may have moved the tempo, and a later play at the new tempo
+	// must be closed too, not judged as a fresh counted play.
+	const std::string day = playDayOf(a.dateTime, dayStartHour);
+	if (!day.empty() && day == cur.progress.closedDay) {
+		a.verdict.kind = VerdictKind::ClosedForDay;
+		a.verdict.passCheck = check;
+		a.verdict.workingBpm = cur.progress.workingBpm;
+		return;
+	}
+
 	// A play at another tempo says nothing about the working tempo; it leaves
 	// the soft-fail streak and the pass days alone.
 	if (a.bpm != cur.progress.workingBpm) {
@@ -581,12 +603,14 @@ applyAttempt(ScoreAttempt& a,
 		a.verdict.kind = VerdictKind::Demoted;
 		a.verdict.cause = *cause;
 		applyDemote(cur, other, a, *cause, hardDemoteSteps(a));
+		closeDay(cur, day);
 		return;
 	}
 
 	const bool softFail = a.tensionFlagged || exceedsSpreadGapGate(a);
 	if (softFail) {
 		cur.consecutiveSoftFails++;
+		closeDay(cur, day);
 		if (cur.consecutiveSoftFails >= softFailStreakLimit) {
 			a.triggersDemote = true;
 			a.verdict.kind = VerdictKind::Demoted;
