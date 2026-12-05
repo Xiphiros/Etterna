@@ -9,7 +9,9 @@ namespace ClickTrackSynth {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kColumns = 4;
+/* A row's notes are read into a one-byte mask, so the first eight columns are
+ * heard; every key mode of the benchmark catalog fits. */
+constexpr int kColumns = 8;
 constexpr std::int32_t kClipLimit = 32767;
 constexpr double kClickPeak = 32000.0;
 
