@@ -274,6 +274,19 @@ auto
 evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
   -> EvaluationResult;
 
+/** The seven-key rating of a result: computeRatingSummary() over the entries
+ * of result.layoutPillars that are played under the given center-key hand,
+ * which are the entry of that hand and the entry of both hands. It reads each
+ * entry's unlockedWorkingBpm and peakVerifiedBpm, so it uses the same tempo
+ * line as the four-key rating and a result without seven-key attempts gives
+ * the floor rating. A hand other than "left" or "right" reads as
+ * defaultCenterKeyHand. Switching the hand can change the number, because the
+ * two layouts of a one-hand pillar keep their own tempos. The function never
+ * reads or changes result.rating, which stays the four-key rating alone. */
+auto
+layoutRatingSummary(const EvaluationResult& result,
+					std::string_view centerKeyHand) -> RatingSummary;
+
 } // namespace Training
 
 #endif
