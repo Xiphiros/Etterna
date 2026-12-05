@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
-/* Benchmark practice charts: short pattern drills at fixed tempos.
+/* Benchmark training charts: short repeated patterns at fixed tempos.
  *
  * Everything a chart is made of lives in the family table (families()). The
  * loop parser, the layout builder and the key function know nothing about any
