@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -103,15 +104,20 @@ class TrainingProgress
 	auto operator=(const TrainingProgress&) -> TrainingProgress& = delete;
 
 	/** Discards what is measured and published, binds the profile id, a copy
-	 * of the catalog and the hour at which the profile's play day starts
-	 * (clamped to 0..23), and queues every saved score of the profile on a
-	 * catalog chart. Returns false, after logging an ERR_TRAINING_* code, when
-	 * the score manager is not there or the profile id is empty; the object is
-	 * then left exactly as it was before the call. The result stays unavailable
-	 * until StepRebuild empties the queue. */
+	 * of the catalog, the hour at which the profile's play day starts
+	 * (clamped to 0..23) and the center-key hand the saved plays are measured
+	 * with (anything but "left" or "right" reads as the default), and queues
+	 * every saved score of the profile on a catalog chart. Returns false,
+	 * after logging an ERR_TRAINING_* code, when the score manager is not there
+	 * or the profile id is empty; the object is then left exactly as it was
+	 * before the call. The result stays unavailable until StepRebuild empties
+	 * the queue. The center-key hand decides which hand plays the center
+	 * column of a both-hands seven-key chart, so a saved play can be measured
+	 * again only by a new rebuild. */
 	auto StartRebuild(const std::string& profileId,
 					  const Benchmark::CatalogIndex& catalog,
-					  int dayStartHour) -> bool;
+					  int dayStartHour,
+					  std::string_view centerKeyHand) -> bool;
 
 	/** Sets the hour at which a play day starts, clamped to 0..23. A published
 	 * result is evaluated again from the attempts already measured, without
@@ -144,9 +150,10 @@ class TrainingProgress
 	 * play's handle is valid here. */
 	auto AddFinalizedScore(HighScore& score) -> bool;
 
-	/** Forgets everything, including the bound profile and the day start hour
-	 * (back to Training::defaultDayStartHour), for when the profile is
-	 * unloaded. The revision changes when a result was published. */
+	/** Forgets everything, including the bound profile, the day start hour
+	 * (back to Training::defaultDayStartHour) and the center-key hand (back to
+	 * Training::defaultCenterKeyHand), for when the profile is unloaded. The
+	 * revision changes when a result was published. */
 	void Reset();
 
 	/** The hour at which a play day starts that the published result, and the
@@ -154,6 +161,13 @@ class TrainingProgress
 	[[nodiscard]] auto GetDayStartHour() const -> int
 	{
 		return m_iDayStartHour;
+	}
+
+	/** The center-key hand, "left" or "right", the saved plays are measured
+	 * with; the one of the last StartRebuild. */
+	[[nodiscard]] auto GetCenterKeyHand() const -> const std::string&
+	{
+		return m_sCenterKeyHand;
 	}
 
 	[[nodiscard]] auto HasResult() const -> bool { return m_bHasResult; }
@@ -217,6 +231,7 @@ class TrainingProgress
 	int m_ScoresDone = 0;
 
 	int m_iDayStartHour = Training::defaultDayStartHour;
+	std::string m_sCenterKeyHand{ Training::defaultCenterKeyHand };
 
 	bool m_bHasResult = false;
 	Training::EvaluationResult m_Result;
