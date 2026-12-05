@@ -1,7 +1,6 @@
 #include "TrainingAttemptEvaluator.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -11,8 +10,6 @@
 namespace Training {
 
 namespace {
-
-constexpr int columnCount = Benchmark::columnCount;
 
 using NoteKey = std::pair<int, int>; // column, note row
 
@@ -63,16 +60,6 @@ claimsOf(const Replay& replay, const std::set<NoteKey>& handKeys)
 							Hit{ event.musicSeconds, event.offsetSeconds });
 	}
 	return claims;
-}
-
-// The columns a hand plays, lower first.
-auto
-activeColumns(std::string_view hand) -> std::array<int, 2>
-{
-	if (hand == handRight) {
-		return { 2, 3 };
-	}
-	return { 0, 1 };
 }
 
 // A note's half when the layout marks it 1 or 2, else the half of the section
@@ -226,14 +213,16 @@ countOrderSwaps(const std::vector<Benchmark::NotePos>& handNotes,
 	return swaps;
 }
 
+// One entry per column of the key mode; the four vectors have that length.
 auto
-finalizeColumns(const std::array<std::vector<double>, columnCount>& offsets,
-				const std::array<int, columnCount>& hits,
-				const std::array<int, columnCount>& misses,
-				const std::array<int, columnCount>& comboBreaks)
-  -> std::array<ColumnMetric, columnCount>
+finalizeColumns(const std::vector<std::vector<double>>& offsets,
+				const std::vector<int>& hits,
+				const std::vector<int>& misses,
+				const std::vector<int>& comboBreaks)
+  -> std::vector<ColumnMetric>
 {
-	std::array<ColumnMetric, columnCount> columns{};
+	const auto columnCount = static_cast<int>(offsets.size());
+	std::vector<ColumnMetric> columns(offsets.size());
 	for (auto c = 0; c < columnCount; ++c) {
 		const auto i = static_cast<std::size_t>(c);
 		const auto stats = meanAndPopulationSd(offsets[i]);
@@ -255,11 +244,16 @@ finalizeColumns(const std::array<std::vector<double>, columnCount>& offsets,
 	return columns;
 }
 
+// The family a chart was built from. A family that names a center-key hand and
+// one that does not can share pillar and hand, so the chart's own center-key
+// hand is part of the match, and an empty one matches only a family that
+// names none.
 auto
 familyOf(const Benchmark::Chart& chart) -> const Benchmark::FamilyDef*
 {
 	for (const auto& family : Benchmark::families()) {
-		if (family.pillarId == chart.pillarId && family.hand == chart.hand) {
+		if (family.pillarId == chart.pillarId && family.hand == chart.hand &&
+			family.centerKeyHand == chart.centerKeyHand) {
 			return &family;
 		}
 	}
@@ -299,13 +293,49 @@ handsForChart(std::string_view chartHand) -> std::vector<std::string_view>
 }
 
 auto
+centerKeyOwner(const Benchmark::Chart& chart,
+			   std::string_view playerCenterKeyHand) -> std::string
+{
+	// A chart carries the center-key hand of the family it was built from, so
+	// its own text is the family's decision.
+	if (chart.centerKeyHand == centerKeyHandLeft ||
+		chart.centerKeyHand == centerKeyHandRight) {
+		return chart.centerKeyHand;
+	}
+	return validCenterKeyHand(playerCenterKeyHand);
+}
+
+auto
+handColumns(const Benchmark::Chart& chart,
+			std::string_view hand,
+			std::string_view playerCenterKeyHand) -> std::vector<int>
+{
+	const auto* mode = Benchmark::findKeyMode(chart.keyMode);
+	if (mode == nullptr) {
+		return {};
+	}
+	const auto side = hand == handRight ? handRight : handLeft;
+	auto columns = side == handRight ? mode->rightColumns : mode->leftColumns;
+	if (mode->centerColumn >= 0 &&
+		centerKeyOwner(chart, playerCenterKeyHand) == side) {
+		columns.push_back(mode->centerColumn);
+	}
+	std::sort(columns.begin(), columns.end());
+	return columns;
+}
+
+auto
 evaluateHandAttempt(const PlayFacts& facts,
 					const Benchmark::Chart& chart,
 					std::string_view hand,
 					const std::optional<Replay>& replay,
-					const PointsFn& pointsFn) -> ScoreAttempt
+					const PointsFn& pointsFn,
+					std::string_view playerCenterKeyHand) -> ScoreAttempt
 {
-	const auto active = activeColumns(hand);
+	const auto active = handColumns(chart, hand, playerCenterKeyHand);
+	const auto* keyMode = Benchmark::findKeyMode(chart.keyMode);
+	const auto columnCount =
+	  keyMode != nullptr ? static_cast<std::size_t>(keyMode->columns) : 0;
 	// A chart without a layout has no notes; the saved accuracy and the
 	// completion still apply.
 	const Benchmark::Layout noLayout{};
@@ -316,7 +346,7 @@ evaluateHandAttempt(const PlayFacts& facts,
 	int half1Total = 0;
 	int half2Total = 0;
 	for (auto note : layout.notes) {
-		if (note.col != active[0] && note.col != active[1]) {
+		if (std::find(active.begin(), active.end(), note.col) == active.end()) {
 			continue;
 		}
 		note.half = resolveNoteHalf(note, layout.sections);
@@ -354,8 +384,13 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.half2.half = 2;
 	attempt.half2.totalNotes = half2Total;
 	attempt.half2.wifePercent = savedWife;
-	for (auto c = 0; c < columnCount; ++c) {
-		attempt.columns[static_cast<std::size_t>(c)].col = c;
+	// The finger measures compare the two fingers of a hand, so they exist only
+	// for a hand with two columns.
+	const auto measuresFingers = active.size() == 2;
+	attempt.hasFingerMeasures = measuresFingers;
+	attempt.columns.assign(columnCount, ColumnMetric{});
+	for (std::size_t c = 0; c < columnCount; ++c) {
+		attempt.columns[c].col = static_cast<int>(c);
 	}
 
 	if (!attempt.hasReplay) {
@@ -375,10 +410,10 @@ evaluateHandAttempt(const PlayFacts& facts,
 	int half1Hits = 0;
 	int half2Hits = 0;
 	int judged = 0;
-	std::array<std::vector<double>, columnCount> offsetsMs;
-	std::array<int, columnCount> columnHits{};
-	std::array<int, columnCount> columnMisses{};
-	std::array<int, columnCount> comboBreaks{};
+	std::vector<std::vector<double>> offsetsMs(columnCount);
+	std::vector<int> columnHits(columnCount, 0);
+	std::vector<int> columnMisses(columnCount, 0);
+	std::vector<int> comboBreaks(columnCount, 0);
 	for (const auto& note : handNotes) {
 		const auto key = noteKey(note.col, note.noteRow);
 		const auto c = static_cast<std::size_t>(note.col);
@@ -426,16 +461,18 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.columns =
 	  finalizeColumns(offsetsMs, columnHits, columnMisses, comboBreaks);
 
-	const auto first = static_cast<std::size_t>(active[0]);
-	const auto second = static_cast<std::size_t>(active[1]);
-	if (columnHits[first] + columnMisses[first] > 0 &&
-		columnHits[second] + columnMisses[second] > 0) {
-		attempt.fingerSpreadGapMs =
-		  std::fabs(attempt.columns[first].sdMs - attempt.columns[second].sdMs);
+	if (measuresFingers) {
+		const auto first = static_cast<std::size_t>(active[0]);
+		const auto second = static_cast<std::size_t>(active[1]);
+		if (columnHits[first] + columnMisses[first] > 0 &&
+			columnHits[second] + columnMisses[second] > 0) {
+			attempt.fingerSpreadGapMs = std::fabs(attempt.columns[first].sdMs -
+												  attempt.columns[second].sdMs);
+		}
+		attempt.maxFingerCbShare = std::max(attempt.columns[first].cbShare,
+											attempt.columns[second].cbShare);
+		attempt.orderSwaps = countOrderSwaps(handNotes, claims.hits);
 	}
-	attempt.maxFingerCbShare =
-	  std::max(attempt.columns[first].cbShare, attempt.columns[second].cbShare);
-	attempt.orderSwaps = countOrderSwaps(handNotes, claims.hits);
 	attempt.completion =
 	  computeCompletion(facts, chart, handNoteCount, judged, true);
 	return attempt;
@@ -445,15 +482,17 @@ auto
 evaluatePlay(const PlayFacts& facts,
 			 const Benchmark::Chart& chart,
 			 const std::optional<Replay>& replay,
-			 const PointsFn& pointsFn) -> std::vector<ScoreAttempt>
+			 const PointsFn& pointsFn,
+			 std::string_view playerCenterKeyHand) -> std::vector<ScoreAttempt>
 {
 	std::vector<ScoreAttempt> attempts;
-	if (!isCountedPlay(facts) || chart.keyMode != Benchmark::fourKeyModeId) {
+	if (!isCountedPlay(facts) ||
+		Benchmark::findKeyMode(chart.keyMode) == nullptr) {
 		return attempts;
 	}
 	for (const auto hand : handsForChart(chart.hand)) {
-		attempts.push_back(
-		  evaluateHandAttempt(facts, chart, hand, replay, pointsFn));
+		attempts.push_back(evaluateHandAttempt(
+		  facts, chart, hand, replay, pointsFn, playerCenterKeyHand));
 	}
 	return attempts;
 }
