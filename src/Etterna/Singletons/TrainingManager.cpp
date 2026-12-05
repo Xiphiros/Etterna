@@ -62,7 +62,9 @@ IsGameplayRunning() -> bool
 	return DLMAN != nullptr && DLMAN->InGameplay();
 }
 
-/** The evaluation of no attempts: nine pillars at the starting tempo. */
+/** The evaluation of no attempts: nine pillars and the three layout entries
+ * at the starting tempo. The "7k" paths of the Lua bindings read the entries
+ * and the seven-key rating from it before the first result exists. */
 auto
 StartingResult() -> const Training::EvaluationResult&
 {
