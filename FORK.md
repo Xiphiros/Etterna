@@ -9,6 +9,17 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.4.6] - 2026-12-05 (based on Etterna 0.75.1)
+
+### Added
+
+- The training Lua tables report the day's state of a hand and of a routine step: `closedToday` per hand in `TRAININGMAN:GetPillars`, the step state `missed` and `missedToday` in `TRAININGMAN:GetRoutineSteps`, `settledCount` in `TRAININGMAN:GetRoutines`, and `countedMissesPerDay` in `TRAININGMAN:GetProgressionRules`.
+
+### Changed
+
+- In the training progression, a hand's first failing or uneven play of a play day closes that hand for the day: its later plays that day change nothing and carry the verdict `closed_for_day`. Progress is rebuilt from the saved plays, so earlier plays are judged by the same rule.
+- A routine step is settled by one counted play, passed or not: it is done, missed or played, a missed step stays on the chart of its miss, the next step is the first step that is not settled, and `firstOpenIndex` and `remainingSeconds` follow settled steps.
+
 ## [0.4.5] - 2026-12-04 (based on Etterna 0.75.1)
 
 ### Added
