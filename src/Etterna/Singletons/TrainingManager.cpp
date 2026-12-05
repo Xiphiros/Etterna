@@ -733,10 +733,15 @@ RankIdAt(int index) -> std::string_view
 			 : Training::unknownId;
 }
 
+/** closedToday is true when the hand's miss closed it for playDay, the current
+ * play day; it is worked out here from the clock because the published result
+ * does not know the time. */
 void
-PushHand(lua_State* L, const Training::HandProgress& hand)
+PushHand(lua_State* L,
+		 const Training::HandProgress& hand,
+		 const std::string& playDay)
 {
-	lua_createtable(L, 0, 12);
+	lua_createtable(L, 0, 13);
 	SetString(L, "hand", hand.hand);
 	SetInteger(L, "workingBpm", hand.workingBpm);
 	SetInteger(L, "peakBpm", hand.peakVerifiedBpm);
@@ -750,10 +755,13 @@ PushHand(lua_State* L, const Training::HandProgress& hand)
 	SetNumber(L, "latestHalf1Wife", hand.latestHalf1Wife);
 	SetNumber(L, "latestHalf2Wife", hand.latestHalf2Wife);
 	SetNumber(L, "latestSpreadGapMs", hand.latestSpreadGapMs);
+	SetBool(L, "closedToday", !playDay.empty() && hand.closedDay == playDay);
 }
 
 void
-PushPillar(lua_State* L, const Training::PillarSummary& pillar)
+PushPillar(lua_State* L,
+		   const Training::PillarSummary& pillar,
+		   const std::string& playDay)
 {
 	lua_createtable(L, 0, 11);
 	SetString(L, "id", pillar.id);
@@ -765,9 +773,9 @@ PushPillar(lua_State* L, const Training::PillarSummary& pillar)
 	SetString(L, "rankId", RankIdAt(pillar.rankIndex));
 	SetString(L, "gating", Training::gatingId(pillar.gating));
 	SetInteger(L, "attempts", pillar.totalAttempts);
-	PushHand(L, pillar.left);
+	PushHand(L, pillar.left, playDay);
 	lua_setfield(L, -2, "left");
-	PushHand(L, pillar.right);
+	PushHand(L, pillar.right, playDay);
 	lua_setfield(L, -2, "right");
 }
 
@@ -978,6 +986,8 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	//   hardFailOrderSwaps: the order swaps at which a play fails hard.
 	//   hardFailCbShare: the combo-break share above which a play fails hard.
 	//   softFailStreak: the soft failures in a row that move a hand down.
+	//   countedMissesPerDay: the misses of one hand that count in one play day;
+	//     the first closes the hand for the rest of that day.
 	//   minCompletion: the least share of a chart that must be played, 0 to 1.
 	//   veryRoughWife: the overall score below which a hard failure is very
 	//     rough.
@@ -986,7 +996,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	//     streak.
 	static int GetProgressionRules(T* /* p */, lua_State* L)
 	{
-		lua_createtable(L, 0, 19);
+		lua_createtable(L, 0, 20);
 		SetInteger(L, "stepBpm", Training::bpmStep);
 		SetInteger(L, "minBpm", Training::minBpm);
 		SetInteger(L, "maxBpm", Training::maxBpm);
@@ -1001,6 +1011,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		SetInteger(L, "hardFailOrderSwaps", Training::demoteOrderSwapsMin);
 		SetNumber(L, "hardFailCbShare", Training::demoteMaxCbShare);
 		SetInteger(L, "softFailStreak", Training::softFailStreakLimit);
+		SetInteger(L, "countedMissesPerDay", Training::countedMissesPerDay);
 		SetNumber(L, "minCompletion", Training::minCompletionRatio);
 		SetNumber(L, "veryRoughWife", Training::demoteVeryRoughWifeMax);
 		SetInteger(
@@ -1019,10 +1030,13 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		const auto& progress = p->GetProgress();
 		const auto& result =
 		  progress.HasResult() ? progress.GetResult() : StartingResult();
+		// The day start hour the daily steps use, so a hand reads as closed
+		// today exactly when its steps read as missed today.
+		const auto playDay = CurrentPlayDay(progress.GetDayStartHour());
 		lua_createtable(L, static_cast<int>(result.pillars.size()), 0);
 		int index = 1;
 		for (const auto& pillar : result.pillars) {
-			PushPillar(L, pillar);
+			PushPillar(L, pillar, playDay);
 			lua_rawseti(L, -2, index);
 			++index;
 		}
@@ -1094,10 +1108,11 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		lua_createtable(L, static_cast<int>(summaries.size()), 0);
 		int index = 1;
 		for (const auto& summary : summaries) {
-			lua_createtable(L, 0, 6);
+			lua_createtable(L, 0, 7);
 			SetString(L, "id", summary.id);
 			SetInteger(L, "stepCount", summary.stepCount);
 			SetInteger(L, "doneCount", summary.doneCount);
+			SetInteger(L, "settledCount", summary.settledCount);
 			SetNumber(L, "totalSeconds", summary.totalSeconds);
 			SetNumber(L, "remainingSeconds", summary.remainingSeconds);
 			if (summary.firstOpenIndex.has_value()) {
@@ -1119,7 +1134,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		lua_createtable(L, static_cast<int>(steps.size()), 0);
 		int index = 1;
 		for (const auto& step : steps) {
-			lua_createtable(L, 0, 17);
+			lua_createtable(L, 0, 18);
 			SetInteger(L, "fullIndex", step.fullIndex + 1);
 			SetString(L, "group", step.group);
 			SetString(L, "pillarId", step.pillarId);
@@ -1133,6 +1148,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			SetNumber(L, "passGoalPercent", step.passGoalPercent);
 			SetBool(L, "playedToday", step.playedToday);
 			SetBool(L, "passedToday", step.passedToday);
+			SetBool(L, "missedToday", step.missedToday);
 			if (step.bestWifeLeftToday.has_value()) {
 				SetNumber(L, "bestWifeLeftToday", *step.bestWifeLeftToday);
 			}
