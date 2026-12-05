@@ -238,6 +238,17 @@ struct EvaluationResult
 	 * pillarIds is present, possibly with an empty list. Attempts of other
 	 * pillars are dropped. */
 	std::map<std::string, std::vector<ScoreAttempt>> attemptsByPillar;
+	/** One summary per entry of layoutPillarDefs, in that order, always three:
+	 * an entry without attempts stands at the lowest tempo. Each is the
+	 * seven-key attempts of one pillar and center-key hand evaluated as one
+	 * left/right pair, with its centerKeyHand set. These entries are kept
+	 * apart from pillars and never count toward the rating. */
+	std::vector<PillarSummary> layoutPillars;
+	/** Per entry id (layoutPillarId), the attempts of that entry in evaluation
+	 * order with qualifiesPass, triggersDemote and verdict filled in. Every
+	 * entry of layoutPillarDefs is present, possibly with an empty list. An
+	 * attempt that matches no entry and no pillar is dropped. */
+	std::map<std::string, std::vector<ScoreAttempt>> attemptsByLayout;
 };
 
 /** Replays the attempts of each pillar in time order through the rules.
@@ -249,7 +260,16 @@ struct EvaluationResult
  * attempt, and so does a miss that closes the hand; 0 counts calendar days.
  * An attempt whose play day is empty (a date-time of white space only) neither
  * closes a hand nor is closed. Attempts are ordered by their own dateTime
- * text, not by play day. */
+ * text, not by play day.
+ *
+ * An attempt of a pillar in pillarIds counts in that pillar. Any other
+ * attempt counts in the layout entry whose pillar id and center-key hand equal
+ * its pillarId and centerKeyHand, and is dropped when none does. Each layout
+ * entry is replayed through the same rules as a pillar, so its two hands keep
+ * their tempos within one step of each other and the play-day rule applies per
+ * entry and hand. The four-key pillars, their attempts and the overall rating
+ * do not depend on seven-key attempts. The result never depends on the
+ * player's center key setting: every entry is always evaluated. */
 auto
 evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
   -> EvaluationResult;
