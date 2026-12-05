@@ -57,8 +57,9 @@ struct HalfMetric
 	double wifePercent = 0.0;
 };
 
-/** Timing of one chart column. Left-hand charts use columns 0 and 1, right-hand
- * charts columns 2 and 3. */
+/** Timing of one chart column. In four-key charts the left hand plays columns
+ * 0 and 1 and the right hand columns 2 and 3; other key modes list their
+ * columns in Benchmark::KeyMode. */
 struct ColumnMetric
 {
 	int col = 0;
@@ -227,7 +228,14 @@ struct ScoreAttempt
 	bool hasReplay = false;
 	HalfMetric half1;
 	HalfMetric half2;
-	std::array<ColumnMetric, 4> columns{};
+	/** One entry per column of the chart's key mode, indexed by column: four
+	 * for a four-key attempt, seven for a seven-key one. A default attempt
+	 * holds the four of a four-key chart. */
+	std::vector<ColumnMetric> columns = std::vector<ColumnMetric>(4);
+	/** Whether the three finger fields below are measured. They are defined
+	 * for a hand with exactly two columns, which is every four-key attempt. For
+	 * any other hand they keep their neutral value 0. */
+	bool hasFingerMeasures = true;
 	/** Difference between the timing deviations (standard deviations of the
 	 * offsets) of the hand's two fingers, in milliseconds. */
 	double fingerSpreadGapMs = 0.0;
