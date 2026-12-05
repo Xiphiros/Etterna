@@ -906,6 +906,41 @@ PushAttempt(lua_State* L, const Training::ScoreAttempt& attempt)
 	SetInteger(L, "verdictOtherHandBpm", attempt.verdict.otherHandBpm);
 }
 
+/** The summary table of a rating: the numbers, the rank table and the tempo
+ * bounds. Before a result is ready the ratings are 0, not the floor of the
+ * tempo line. Pushes one table. */
+void
+PushRatingSummary(lua_State* L,
+				  const Training::RatingSummary& rating,
+				  bool ready)
+{
+	lua_createtable(L, 0, 14);
+	SetNumber(L, "rating", ready ? rating.workingRating : 0.0);
+	SetNumber(L, "peakRating", ready ? rating.peakRating : 0.0);
+	SetNumber(L, "harmonicBpm", rating.workingHarmonicBpm);
+	SetNumber(L, "peakHarmonicBpm", rating.peakHarmonicBpm);
+	SetInteger(L, "rankIndex", rating.rankIndex + 1);
+	SetString(L, "rankId", RankIdAt(rating.rankIndex));
+	SetInteger(L, "nextRankIndex", rating.nextRankIndex + 1);
+	SetString(L, "nextRankId", RankIdAt(rating.nextRankIndex));
+	SetNumber(L, "nextRankRating", rating.nextRankRating);
+	SetNumber(L, "progress", rating.progressToNextRank);
+	lua_createtable(L, static_cast<int>(Training::rankTiers.size()), 0);
+	int index = 1;
+	for (const auto& tier : Training::rankTiers) {
+		lua_createtable(L, 0, 3);
+		SetInteger(L, "index", index);
+		SetString(L, "id", tier.name);
+		SetNumber(L, "minRating", tier.minRating);
+		lua_rawseti(L, -2, index);
+		++index;
+	}
+	lua_setfield(L, -2, "ranks");
+	SetInteger(L, "minBpm", Training::minBpm);
+	SetInteger(L, "maxBpm", Training::maxBpm);
+	SetBool(L, "ready", ready);
+}
+
 /** The layout entry with this id (Training::layoutPillarId), or null. */
 auto
 FindLayoutDef(const std::string& entryId) -> const Training::LayoutPillarDef*
@@ -1187,37 +1222,25 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The four-key rating, or with the argument "7k" the seven-key rating: the
+	// same table, built from the layout entries played under the hand the
+	// progress measures with (Training::layoutRatingSummary). The two ratings
+	// are separate numbers on the same tempo line.
 	static int GetRatingSummary(T* p, lua_State* L)
 	{
 		const auto& progress = p->GetProgress();
 		const auto ready = progress.HasResult();
-		const auto& rating =
-		  (ready ? progress.GetResult() : StartingResult()).rating;
-		lua_createtable(L, 0, 14);
-		SetNumber(L, "rating", ready ? rating.workingRating : 0.0);
-		SetNumber(L, "peakRating", ready ? rating.peakRating : 0.0);
-		SetNumber(L, "harmonicBpm", rating.workingHarmonicBpm);
-		SetNumber(L, "peakHarmonicBpm", rating.peakHarmonicBpm);
-		SetInteger(L, "rankIndex", rating.rankIndex + 1);
-		SetString(L, "rankId", RankIdAt(rating.rankIndex));
-		SetInteger(L, "nextRankIndex", rating.nextRankIndex + 1);
-		SetString(L, "nextRankId", RankIdAt(rating.nextRankIndex));
-		SetNumber(L, "nextRankRating", rating.nextRankRating);
-		SetNumber(L, "progress", rating.progressToNextRank);
-		lua_createtable(L, static_cast<int>(Training::rankTiers.size()), 0);
-		int index = 1;
-		for (const auto& tier : Training::rankTiers) {
-			lua_createtable(L, 0, 3);
-			SetInteger(L, "index", index);
-			SetString(L, "id", tier.name);
-			SetNumber(L, "minRating", tier.minRating);
-			lua_rawseti(L, -2, index);
-			++index;
+		const auto& result = ready ? progress.GetResult() : StartingResult();
+		std::string keyMode;
+		if (Lua_StringArg(L, 1, keyMode) &&
+			keyMode == Benchmark::sevenKeyModeId) {
+			PushRatingSummary(L,
+							  Training::layoutRatingSummary(
+								result, progress.GetCenterKeyHand()),
+							  ready);
+			return 1;
 		}
-		lua_setfield(L, -2, "ranks");
-		SetInteger(L, "minBpm", Training::minBpm);
-		SetInteger(L, "maxBpm", Training::maxBpm);
-		SetBool(L, "ready", ready);
+		PushRatingSummary(L, result.rating, ready);
 		return 1;
 	}
 
