@@ -9,6 +9,14 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.6.0] - 2026-12-06 (based on Etterna 0.75.1)
+
+### Added
+
+- A sixth scoring family, `wife3_ln` ("Wife3 LN", judges 4 to 9): Wife3 with one more judgment for every hold note, whose release is timed and scored on the Wife curve with its timing error divided by 1.5; a missed release costs as much as a missed tap, and a roll keeps the Wife3 rule.
+- Under Wife3 LN a release that comes too early to earn points can be saved by pressing the key again within 250 ms and before the hold's end; the hold then goes on and its release earns at most 0 points.
+- Both Wife families share the judge of the timing window preference, and a play under Wife3 LN stores its result under the id `wife3_ln:j<n>` beside the play's own Wife3 score.
+
 ## [0.5.1] - 2026-12-06 (based on Etterna 0.75.1)
 
 ### Added
