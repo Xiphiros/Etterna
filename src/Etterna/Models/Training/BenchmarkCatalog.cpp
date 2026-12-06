@@ -8,11 +8,12 @@ namespace Benchmark {
 
 namespace {
 
-const char emptyCell = '0';
-const char tapCell = '1';
-
 /* Loop notation names a column with one digit, so a row is at most 9 wide. */
 constexpr int maxLoopColumns = 9;
+
+/* A long note's length has at most this many digits, so the number cannot
+ * overflow; no loop has rows to spare for more. */
+constexpr size_t maxLengthDigits = 4;
 
 auto
 loopColumns(int columns) -> int
@@ -47,6 +48,186 @@ auto
 clampedBars(int bars) -> int
 {
 	return std::max(0, bars);
+}
+
+/* A long note named in a loop, waiting for the cell it starts on. */
+struct PendingHold
+{
+	size_t column = 0;
+	int length = 0;
+};
+
+/* A head written into a row; its tail is placed once every row is known. */
+struct PlacedHold
+{
+	size_t row = 0;
+	size_t column = 0;
+	int length = 0;
+};
+
+struct ParsedLoop
+{
+	std::vector<std::string> rows;
+	LoopError error = LoopError::none;
+};
+
+/* Reads "{<key>:<length>}" starting at the '{' at text[open]. On success
+ * `open` is the index of the closing '}'. */
+auto
+readHold(std::string_view text, size_t& open, int columns, PendingHold& hold)
+  -> LoopError
+{
+	auto i = open + 1;
+	if (i >= text.size() || !isColumnDigit(text[i], columns)) {
+		return LoopError::malformedLongNote;
+	}
+	hold.column = static_cast<size_t>(text[i] - '1');
+	++i;
+	if (i >= text.size() || text[i] != ':') {
+		return LoopError::malformedLongNote;
+	}
+	++i;
+	const auto firstDigit = i;
+	hold.length = 0;
+	while (i < text.size() && text[i] >= '0' && text[i] <= '9' &&
+		   i - firstDigit < maxLengthDigits) {
+		hold.length = hold.length * 10 + (text[i] - '0');
+		++i;
+	}
+	if (i == firstDigit || i >= text.size() || text[i] != '}') {
+		return LoopError::malformedLongNote;
+	}
+	open = i;
+	return hold.length >= 1 ? LoopError::none : LoopError::zeroLength;
+}
+
+/* A loop with a rule broken has no rows, so a caller cannot lay out half of
+ * it. */
+auto
+parseLoopRows(std::string_view text, int columns) -> ParsedLoop
+{
+	ParsedLoop parsed;
+	std::vector<PendingHold> pending;
+	std::vector<PlacedHold> placed;
+	const auto fail = [&](LoopError error) {
+		parsed.rows.clear();
+		parsed.error = error;
+		return parsed;
+	};
+	// Adds a row, putting the heads that wait for a cell on it. A head on a key
+	// the cell already uses is rejected, which also rejects two heads on one
+	// key.
+	const auto addRow = [&](std::string cells) {
+		for (const auto& hold : pending) {
+			if (cells[hold.column] != emptyCell) {
+				return false;
+			}
+			cells[hold.column] = holdHeadCell;
+			placed.push_back({ parsed.rows.size(), hold.column, hold.length });
+		}
+		pending.clear();
+		parsed.rows.push_back(std::move(cells));
+		return true;
+	};
+
+	for (size_t i = 0; i < text.size(); ++i) {
+		const auto c = text[i];
+		if (c == '{') {
+			PendingHold hold;
+			const auto error = readHold(text, i, columns, hold);
+			if (error != LoopError::none) {
+				return fail(error);
+			}
+			pending.push_back(hold);
+		} else if (c == '[') {
+			auto cells = emptyRow(columns);
+			auto end = i + 1;
+			while (end < text.size() && text[end] != ']') {
+				if (text[end] == '{') {
+					return fail(LoopError::malformedLongNote);
+				}
+				if (isColumnDigit(text[end], columns)) {
+					cells[static_cast<size_t>(text[end] - '1')] = tapCell;
+				}
+				++end;
+			}
+			if (!addRow(std::move(cells))) {
+				return fail(LoopError::keyBusy);
+			}
+			// Resume after the closing bracket; end is text.size() when the
+			// chord is unterminated.
+			i = end;
+		} else if (isColumnDigit(c, columns)) {
+			auto cells = emptyRow(columns);
+			cells[static_cast<size_t>(c - '1')] = tapCell;
+			if (!addRow(std::move(cells))) {
+				return fail(LoopError::keyBusy);
+			}
+		} else if (c == '.') {
+			if (!addRow(emptyRow(columns))) {
+				return fail(LoopError::keyBusy);
+			}
+		}
+	}
+	if (!pending.empty()) {
+		return fail(LoopError::malformedLongNote);
+	}
+
+	// Heads are all in place, so a note on the key between a head and its tail
+	// is seen whichever of the two came first.
+	for (const auto& hold : placed) {
+		const auto tailRow = hold.row + static_cast<size_t>(hold.length);
+		if (tailRow >= parsed.rows.size()) {
+			return fail(LoopError::tailOutsideLoop);
+		}
+		for (auto r = hold.row + 1; r <= tailRow; ++r) {
+			if (parsed.rows[r][hold.column] != emptyCell) {
+				return fail(LoopError::keyBusy);
+			}
+		}
+		parsed.rows[tailRow][hold.column] = holdTailCell;
+	}
+	return parsed;
+}
+
+auto
+hasLongNote(const std::vector<std::string>& rows) -> bool
+{
+	return std::any_of(rows.begin(), rows.end(), [](const std::string& row) {
+		return row.find(holdHeadCell) != std::string::npos;
+	});
+}
+
+/* The rows of a section's loop, none when the loop or the section is
+ * rejected. */
+auto
+sectionLoop(const SectionDef& section, int columns, LoopError& error)
+  -> std::vector<std::string>
+{
+	auto parsed = parseLoopRows(section.loop, columns);
+	error = parsed.error;
+	if (error == LoopError::none && hasLongNote(parsed.rows) &&
+		(clampedBars(section.bars) * rowsPerBar) %
+			static_cast<int>(parsed.rows.size()) !=
+		  0) {
+		error = LoopError::partialRepetition;
+		return {};
+	}
+	return std::move(parsed.rows);
+}
+
+/* Rows from a head to its tail, in the loop's rows; the loop is accepted, so
+ * the tail exists. */
+auto
+holdLength(const std::vector<std::string>& loopRows,
+		   size_t headRow,
+		   size_t column) -> int
+{
+	auto row = headRow + 1;
+	while (row < loopRows.size() && loopRows[row][column] != holdTailCell) {
+		++row;
+	}
+	return static_cast<int>(row - headRow);
 }
 
 } // namespace
@@ -285,31 +466,21 @@ tempoRange() -> const TempoRange&
 auto
 parseLoop(std::string_view text, int columns) -> std::vector<std::string>
 {
-	std::vector<std::string> rows;
-	for (size_t i = 0; i < text.size(); ++i) {
-		const auto c = text[i];
-		if (c == '[') {
-			auto cells = emptyRow(columns);
-			auto end = i + 1;
-			while (end < text.size() && text[end] != ']') {
-				if (isColumnDigit(text[end], columns)) {
-					cells[static_cast<size_t>(text[end] - '1')] = tapCell;
-				}
-				++end;
-			}
-			rows.push_back(cells);
-			// Resume after the closing bracket; end is text.size() when the
-			// chord is unterminated.
-			i = end;
-		} else if (isColumnDigit(c, columns)) {
-			auto cells = emptyRow(columns);
-			cells[static_cast<size_t>(c - '1')] = tapCell;
-			rows.push_back(cells);
-		} else if (c == '.') {
-			rows.push_back(emptyRow(columns));
-		}
-	}
-	return rows;
+	return parseLoopRows(text, columns).rows;
+}
+
+auto
+checkLoop(std::string_view text, int columns) -> LoopError
+{
+	return parseLoopRows(text, columns).error;
+}
+
+auto
+checkSection(const SectionDef& section, int columns) -> LoopError
+{
+	auto error = LoopError::none;
+	sectionLoop(section, columns, error);
+	return error;
 }
 
 auto
@@ -333,20 +504,31 @@ buildLayout(const FamilyDef& family) -> Layout
 		const auto& section = family.sections[s];
 		const auto firstRow = static_cast<int>(layout.rows.size());
 		const auto rowCount = clampedBars(section.bars) * rowsPerBar;
-		const auto loopRows = parseLoop(section.loop, columns);
+		auto loopError = LoopError::none;
+		const auto loopRows = sectionLoop(section, columns, loopError);
 
 		for (auto n = 0; n < rowCount; ++n) {
-			const auto& line =
-			  loopRows.empty()
-				? rest
-				: loopRows[static_cast<size_t>(n) % loopRows.size()];
+			const auto loopIndex = loopRows.empty()
+									 ? size_t(0)
+									 : static_cast<size_t>(n) % loopRows.size();
+			const auto& line = loopRows.empty() ? rest : loopRows[loopIndex];
 			const auto noteRow =
 			  static_cast<int>(layout.rows.size()) * noteRowsPerLine;
 			layout.rows.push_back(line);
 			for (auto col = 0; col < columns; ++col) {
-				if (line[static_cast<size_t>(col)] != emptyCell) {
-					layout.notes.push_back({ col, noteRow, section.half });
+				const auto cell = line[static_cast<size_t>(col)];
+				// A tail ends a long note that its head already counts.
+				if (cell == emptyCell || cell == holdTailCell) {
+					continue;
 				}
+				NotePos note{ col, noteRow, section.half };
+				if (cell == holdHeadCell) {
+					note.durationNoteRows =
+					  holdLength(
+						loopRows, loopIndex, static_cast<size_t>(col)) *
+					  noteRowsPerLine;
+				}
+				layout.notes.push_back(note);
 			}
 		}
 
@@ -382,13 +564,18 @@ computeChartKey(const std::vector<std::string>& rows,
 	  std::to_string(static_cast<int>(static_cast<float>(bpm) + 0.374643F));
 
 	std::string preimage;
+	std::string stored;
 	for (const auto& row : rows) {
-		const auto hasTap = std::any_of(
-		  row.begin(), row.end(), [](char c) { return c != emptyCell; });
-		if (!hasTap) {
+		// The engine reads a hold tail into the hold's head, so the column of a
+		// tail holds no note of its own and the row may hold none at all.
+		stored = row;
+		std::replace(stored.begin(), stored.end(), holdTailCell, emptyCell);
+		const auto hasNote = std::any_of(
+		  stored.begin(), stored.end(), [](char c) { return c != emptyCell; });
+		if (!hasNote) {
 			continue;
 		}
-		preimage += row;
+		preimage += stored;
 		preimage += bpmText;
 	}
 	return "X" + sha1Hex(preimage);
