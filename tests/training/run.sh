@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Builds and runs the standalone tests of the training units.
+# Builds and runs the standalone tests of the training units and of the ruleset engine.
 #
-# Each tests/training/test_*.cpp is one program with its own main(). It describes its build on
-# comment lines, with paths relative to the repository root:
+# Each tests/training/test_*.cpp and each src/Etterna/RulesetEngine/tests/test_*.cpp is one program
+# with its own main(). It describes its build on comment lines, with paths relative to the
+# repository root:
 #   // sources:  unit sources to compile and link
 #   // includes: extra include directories
 #   // libs:     prebuilt libraries to link, in link order
@@ -33,7 +34,7 @@ words_of() {
 ran=0
 failed=0
 skipped=0
-for test in "$root"/tests/training/test_*.cpp; do
+for test in "$root"/tests/training/test_*.cpp "$root"/src/Etterna/RulesetEngine/tests/test_*.cpp; do
 	[ -e "$test" ] || continue
 	name="$(basename "$test" .cpp)"
 	if [ -n "$filter" ] && [[ "$name" != *"$filter"* ]]; then
