@@ -273,7 +273,12 @@ findFamily(std::string_view pillarId,
 auto
 tempoRange() -> const TempoRange&
 {
-	static const TempoRange range = { 60, 300, 5 };
+	// The catalog stands on the standard library alone, so it keeps its own
+	// copy of the tempos. The first is Training::lowestChartBpm, below the
+	// tempo counted progress starts at; the last and the step are
+	// Training::maxBpm and Training::bpmStep. The training model test pins all
+	// three.
+	static const TempoRange range = { 40, 300, 5 };
 	return range;
 }
 
