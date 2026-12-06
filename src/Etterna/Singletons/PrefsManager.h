@@ -183,6 +183,9 @@ class PrefsManager
 	Preference<bool> EnablePitchRates;
 	Preference<bool> LiftsOnOsuHolds;
 	// Plays the sound file a chart attaches to a note when the note is hit.
+	// Off also leaves out the storyboard sounds of a song that has a music
+	// file; they are read as the song loads, so a change applies to the next
+	// song load.
 	Preference<bool> ChartHitSounds;
 	Preference<bool> m_bEasterEggs;
 	Preference<bool> m_bForceSnaps;
