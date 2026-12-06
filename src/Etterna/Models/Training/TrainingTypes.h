@@ -17,10 +17,21 @@
 namespace Training {
 
 /** The tempo ladder of the benchmark charts, in beats per minute. A hand's
- * working tempo is always on this ladder. */
+ * working tempo is always on this ladder, from minBpm to maxBpm. */
 constexpr int minBpm = 60;
 constexpr int maxBpm = 300;
 constexpr int bpmStep = 5;
+
+/** The lowest tempo a benchmark chart exists at. Charts are written from here
+ * up so that a hand can practise below the ladder, while counted progress
+ * starts at minBpm: a play below minBpm is never at a hand's working tempo, so
+ * the rules leave it out. Every step from this tempo to minBpm is a whole
+ * number of bpmStep, which keeps the charts on the same grid as the ladder. */
+constexpr int lowestChartBpm = 40;
+static_assert(lowestChartBpm <= minBpm,
+			  "charts must exist at every tempo of the ladder");
+static_assert((minBpm - lowestChartBpm) % bpmStep == 0,
+			  "the chart tempos below the ladder must sit on its grid");
 
 /** Hand names as they appear in attempts and progress. An attempt whose hand
  * is not handRight is evaluated as the left hand. */
