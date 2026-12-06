@@ -398,7 +398,7 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 {
 	const auto index = Benchmark::indexCatalog(catalog);
 	checkEqual(index.charts.size(), catalog.size(), "indexed chart count");
-	checkEqual(index.byKey.size(), size_t(980), "indexed key count");
+	checkEqual(index.byKey.size(), size_t(1060), "indexed key count");
 
 	for (const auto& entry : fixture) {
 		const auto* chart = Benchmark::findChart(index, entry.second.chartKey);
@@ -440,10 +440,13 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 				  "folder starts with the key mode: " + folder);
 		}
 	}
-	checkEqual(folders.size(), size_t(980), "distinct folder names");
+	checkEqual(folders.size(), size_t(1060), "distinct folder names");
 	checkEqual(Benchmark::chartFolderName("trill", "left", 65),
 			   "trill-left-065",
 			   "folder name shape");
+	checkEqual(Benchmark::chartFolderName("trill", "left", 40),
+			   "trill-left-040",
+			   "folder name at the lowest tempo");
 	checkEqual(Benchmark::chartFolderName("handoff", "both", 300),
 			   "handoff-both-300",
 			   "folder name at the top tempo");
@@ -713,7 +716,7 @@ testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
 		checkEqual(
 		  notesPerHalf[2], expected.notes / 2, "notes in half 2 of " + label);
 
-		// The catalog holds 49 charts of this family, folders named from
+		// The catalog holds 53 charts of this family, folders named from
 		// pillar, hand and tempo.
 		int count = 0;
 		for (const auto& chart : catalog) {
@@ -724,7 +727,7 @@ testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
 				  chart.totalNotes, expected.notes, "chart notes of " + label);
 			}
 		}
-		checkEqual(count, 49, "charts of " + label);
+		checkEqual(count, 53, "charts of " + label);
 	}
 
 	for (const auto& chart : catalog) {
@@ -952,7 +955,7 @@ testSevenKeyFamilies(const Benchmark::CatalogIndex& index)
 			check(chart.layout != nullptr && chart.layout->rows == layout.rows,
 				  "chart layout of " + chart.title);
 		}
-		checkEqual(count, 49, "charts of " + label);
+		checkEqual(count, 53, "charts of " + label);
 	}
 }
 
@@ -1003,11 +1006,12 @@ testCenterKeyLookup(const Benchmark::CatalogIndex& index)
 			}
 		}
 
-		for (const auto bpm : { 60, 65, 300, 61, 305 }) {
+		for (const auto bpm : { 40, 55, 60, 65, 300, 61, 305, 35, 58 }) {
 			const auto* chart = Benchmark::findChartByCenterKey(
 			  index, q.pillarId, q.hand, bpm, q.centerKeyHand);
 			const auto atBpm = where + " at " + std::to_string(bpm);
-			if (q.want.empty() || bpm == 61 || bpm == 305) {
+			if (q.want.empty() || bpm == 61 || bpm == 305 || bpm == 35 ||
+				bpm == 58) {
 				check(chart == nullptr, "no chart for " + atBpm);
 				continue;
 			}
@@ -1069,7 +1073,7 @@ testSevenKeyFixture(const Benchmark::CatalogIndex& index)
 		  chart->centerKeyHand, fields[3], "fixture owner " + fields[5]);
 		checkEqual(chart->bpm, bpm, "fixture tempo " + fields[5]);
 	}
-	checkEqual(seen.size(), size_t(245), "seven-key fixture rows");
+	checkEqual(seen.size(), size_t(265), "seven-key fixture rows");
 
 	// Every seven-key chart of the catalog has its row, and none shares a key
 	// with a four-key chart.
@@ -1083,7 +1087,34 @@ testSevenKeyFixture(const Benchmark::CatalogIndex& index)
 			  "fixture row exists for " + chart.title + " (" +
 				chart.centerKeyHand + ")");
 	}
-	checkEqual(sevenKeyCharts, size_t(245), "seven-key charts in the catalog");
+	checkEqual(sevenKeyCharts, size_t(265), "seven-key charts in the catalog");
+}
+
+// Every family has a chart at each tempo from the lowest to the highest, in
+// ascending order. The model test pins these numbers to the progression
+// constants.
+void
+testTempoLadder(const std::vector<Benchmark::Chart>& catalog)
+{
+	const auto& range = Benchmark::tempoRange();
+	checkEqual(range.minBpm, 40, "first tempo of the range");
+	checkEqual(range.maxBpm, 300, "last tempo of the range");
+	checkEqual(range.stepBpm, 5, "tempo step of the range");
+
+	std::map<std::string, std::vector<int>> tempos;
+	for (const auto& chart : catalog) {
+		tempos[chart.keyMode + "/" + chart.pillarId + "/" + chart.hand + "/" +
+			   chart.centerKeyHand]
+		  .push_back(chart.bpm);
+	}
+	checkEqual(tempos.size(), size_t(20), "families with charts");
+	for (const auto& entry : tempos) {
+		std::vector<int> want;
+		for (int bpm = 40; bpm <= 300; bpm += 5) {
+			want.push_back(bpm);
+		}
+		check(entry.second == want, "tempo ladder of " + entry.first);
+	}
 }
 
 } // namespace
@@ -1100,13 +1131,13 @@ main()
 
 	std::map<Key, FixtureRow> fixture;
 	checkEqual(loadFixtureFile("tests/training/benchmark_keys.tsv", fixture),
-			   size_t(539),
+			   size_t(583),
 			   "rows of the first reference file");
 	checkEqual(
 	  loadFixtureFile("tests/training/benchmark_keys_added.tsv", fixture),
-	  size_t(196),
+	  size_t(212),
 	  "rows of the second reference file");
-	checkEqual(fixture.size(), size_t(735), "fixture row count");
+	checkEqual(fixture.size(), size_t(795), "fixture row count");
 
 	const auto& families = Benchmark::families();
 	checkEqual(families.size(), size_t(20), "family count");
@@ -1131,13 +1162,14 @@ main()
 		}
 	}
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(980), "catalog size");
+	checkEqual(catalog.size(), size_t(1060), "catalog size");
 	const auto catalogIndex = Benchmark::indexCatalog(catalog);
 	testIndexAndFolders(catalog, fixture);
 	testAddedFamilies(catalog);
 	testSevenKeyFamilies(catalogIndex);
 	testCenterKeyLookup(catalogIndex);
 	testSevenKeyFixture(catalogIndex);
+	testTempoLadder(catalog);
 
 	std::map<std::pair<std::string, std::string>, int> perFamily;
 	std::set<std::string> keys;
@@ -1185,34 +1217,33 @@ main()
 	checkEqual(perFamily.size(), size_t(15), "distinct pillar and hand pairs");
 	for (const auto& entry : perFamily) {
 		checkEqual(entry.second,
-				   49,
+				   53,
 				   "tempos of " + entry.first.first + " " + entry.first.second);
 	}
-	checkEqual(fourKeyCharts, size_t(735), "four-key charts");
-	checkEqual(keys.size(), size_t(980), "distinct keys");
-	checkEqual(titles.size(), size_t(980), "distinct titles");
-	if (catalog.size() == 980) {
-		// The four-key charts come first, in the order they had before the
-		// seven-key families existed.
-		for (size_t i = 0; i < 735; ++i) {
+	checkEqual(fourKeyCharts, size_t(795), "four-key charts");
+	checkEqual(keys.size(), size_t(1060), "distinct keys");
+	checkEqual(titles.size(), size_t(1060), "distinct titles");
+	if (catalog.size() == 1060) {
+		// The four-key charts come first, in the order of the families.
+		for (size_t i = 0; i < 795; ++i) {
 			check(catalog[i].keyMode == "4k", "four-key chart first at " +
 												std::to_string(i));
 		}
-		for (size_t i = 735; i < 980; ++i) {
+		for (size_t i = 795; i < 1060; ++i) {
 			check(catalog[i].keyMode == "7k", "seven-key chart last at " +
 												std::to_string(i));
 		}
-		checkEqual(catalog.front().title, "Left Trill 060 BPM", "first title");
+		checkEqual(catalog.front().title, "Left Trill 040 BPM", "first title");
 		checkEqual(
-		  catalog[734].title, "Two-Hand Trills 300 BPM", "last four-key title");
-		checkEqual(catalog[735].title,
-				   "Left Bracket 7K 060 BPM",
+		  catalog[794].title, "Two-Hand Trills 300 BPM", "last four-key title");
+		checkEqual(catalog[795].title,
+				   "Left Bracket 7K 040 BPM",
 				   "first seven-key title");
 		checkEqual(catalog.back().title,
 				   "Two-Hand Bracket 7K 300 BPM",
 				   "last title");
-		checkEqual(catalog.front().bpm, 60, "first tempo");
-		checkEqual(catalog[734].bpm, 300, "last four-key tempo");
+		checkEqual(catalog.front().bpm, 40, "first tempo");
+		checkEqual(catalog[794].bpm, 300, "last four-key tempo");
 		checkEqual(catalog.back().bpm, 300, "last tempo");
 	}
 
