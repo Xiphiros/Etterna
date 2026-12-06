@@ -17,9 +17,10 @@ constexpr double kMinRate = 1e-6;
 constexpr double kMaxRate = 1e6;
 constexpr double kWifeMineWeight = -7.0;
 constexpr double kWifeHoldDropWeight = -4.5;
-constexpr double kWifeMissWeight = -5.5;
-constexpr double kWifeMaxPoints = 2.0;
-constexpr double kWifeHoldGraceSec = 0.250;
+// Offset in ms, at timing scale 1, where the Wife curve reaches zero points.
+constexpr double kWifeZeroPointMs = 65.0;
+// The persisted id of the Wife3Ln family; the only place the string is spelled.
+constexpr std::string_view kWife3LnFamilyId = "wife3_ln";
 // Real-time span a roll survives without a press; the engine's ROLL_DROP_SEC.
 // It is not scaled by the judge.
 constexpr double kRollDropSec = 0.500;
@@ -133,6 +134,8 @@ FamilyToString(Family family) -> std::string_view
 			return "sc";
 		case Family::Quaver:
 			return "quaver";
+		case Family::Wife3Ln:
+			return kWife3LnFamilyId;
 	}
 	return "wife3";
 }
@@ -160,6 +163,9 @@ ParseFamily(std::string_view text) -> std::optional<Family>
 	if (lower == "quaver") {
 		return Family::Quaver;
 	}
+	if (lower == kWife3LnFamilyId) {
+		return Family::Wife3Ln;
+	}
 	return std::nullopt;
 }
 
@@ -183,7 +189,7 @@ Wife3Curve(double offset_ms, double timing_scale) -> double
 		return kWifeMaxPoints;
 	}
 	const double ts_pow = std::pow(ts, 0.75);
-	const double zero = 65.0 * ts_pow;
+	const double zero = kWifeZeroPointMs * ts_pow;
 	const double dev = 22.7 * ts_pow;
 	if (ax <= zero) {
 		return kWifeMaxPoints * ErfAS7126((zero - ax) / dev);
@@ -218,6 +224,13 @@ DescribeRuleset(const RulesetSpec& spec, double chart_od) -> RulesetMetadata
 			meta.judge = std::clamp(spec.judge, 4, 9);
 			meta.short_label = "J" + std::to_string(meta.judge);
 			meta.full_label = "Wife3 J" + std::to_string(meta.judge);
+			meta.tier_labels = { "W1", "W2", "W3", "W4", "W5", "Miss" };
+			break;
+		}
+		case Family::Wife3Ln: {
+			meta.judge = std::clamp(spec.judge, 4, 9);
+			meta.short_label = "LN J" + std::to_string(meta.judge);
+			meta.full_label = "Wife3 LN J" + std::to_string(meta.judge);
 			meta.tier_labels = { "W1", "W2", "W3", "W4", "W5", "Miss" };
 			break;
 		}
@@ -273,6 +286,7 @@ ComputeGrade(Family family,
 
 	switch (family) {
 		case Family::Wife3:
+		case Family::Wife3Ln:
 			if (accuracy_pct >= 99.955)
 				return "AAAA";
 			if (accuracy_pct >= 99.70)
@@ -364,6 +378,13 @@ LiveSession::LiveSession(const std::vector<ChartNote>& notes,
 	// being fused into a later add.
 	volatile double roll_window = kRollDropSec * rate_;
 	roll_window_sec_ = roll_window;
+	// Same rounding rule for the grace that bounds a pending release.
+	volatile double hold_grace = kWifeHoldGraceSec * rate_;
+	hold_grace_sec_ = hold_grace;
+	// The end of the release window is compared against the clock, so its
+	// span is rounded here rather than fused into the sum with the tail time.
+	volatile double release_window = (cfg_.late_release_ms / 1000.0) * rate_;
+	release_window_sec_ = release_window;
 
 	int32_t max_col = -1;
 	for (const auto& n : notes) {
@@ -393,8 +414,10 @@ LiveSession::LiveSession(const std::vector<ChartNote>& notes,
 				n.tail_sec > n.head_sec) {
 				cn.tail_sec = n.tail_sec;
 				cn.is_hold = true;
-				// Wife3 judges a roll as a plain hold.
-				cn.is_roll = n.is_roll && metadata_.family != Family::Wife3;
+				// The Wife families judge a roll as a plain hold; Wife3Ln keeps
+				// the mark to leave a roll without a release of its own.
+				cn.is_roll = n.is_roll && !IsWifeFamily(metadata_.family);
+				cn.wife_roll = n.is_roll && metadata_.family == Family::Wife3Ln;
 			} else {
 				cn.tail_sec = n.head_sec;
 				cn.is_hold = false;
@@ -423,7 +446,8 @@ void
 LiveSession::BuildTimingConfig()
 {
 	switch (metadata_.family) {
-		case Family::Wife3: {
+		case Family::Wife3:
+		case Family::Wife3Ln: {
 			cfg_.wife_ts = Wife3TimingScale(metadata_.judge);
 			const double max_hit = std::max(180.0 * cfg_.wife_ts, 180.0);
 			cfg_.tap_windows_ms = { 22.5 * cfg_.wife_ts,
@@ -436,6 +460,13 @@ LiveSession::BuildTimingConfig()
 			cfg_.late_note_ms = max_hit;
 			cfg_.early_release_ms = -250.0;
 			cfg_.late_release_ms = 250.0;
+			if (metadata_.family == Family::Wife3Ln) {
+				// The tap miss window does not shrink with the judge, so
+				// neither does the release window.
+				const double window = kWife3LnReleaseFactor * max_hit;
+				cfg_.early_release_ms = -window;
+				cfg_.late_release_ms = window;
+			}
 			cfg_.max_weight = kWifeMaxPoints;
 			break;
 		}
@@ -567,7 +598,7 @@ LiveSession::ClassifyTap(double offset_ms) const -> int
 auto
 LiveSession::TapPoints(int tier, double offset_ms) const -> double
 {
-	if (metadata_.family == Family::Wife3) {
+	if (IsWifeFamily(metadata_.family)) {
 		if (tier >= 5) {
 			return kWifeMissWeight;
 		}
@@ -611,11 +642,51 @@ LiveSession::CurrentSd() const -> double
 auto
 LiveSession::KeepsComboTier(int tier) const -> bool
 {
-	if (metadata_.family == Family::Wife3 ||
+	if (IsWifeFamily(metadata_.family) ||
 		metadata_.family == Family::EtternaSC) {
 		return tier <= 2;
 	}
 	return tier < 5;
+}
+
+// A release earlier than this offset (negative, in ms at rate 1) waits for a
+// press that could continue the hold; a release at or after it is final. The
+// edge is 1.5 times the offset where the Wife curve reaches zero, which is
+// where an early release starts to lose points.
+auto
+LiveSession::SecondChanceEdgeMs() const -> double
+{
+	// Callers subtract a tolerance from the edge before comparing against it;
+	// rounding the product here keeps that from becoming a fused multiply-add.
+	const volatile double edge =
+	  -kWife3LnReleaseFactor *
+	  (kWifeZeroPointMs * std::pow(cfg_.wife_ts, 0.75));
+	return edge;
+}
+
+// Wife3 ends a hold without a release judgment. Wife3Ln does the same for a
+// roll, so a roll scores exactly as it does under Wife3.
+auto
+LiveSession::UsesWife3Hold(const ColNote& note) const -> bool
+{
+	return metadata_.family == Family::Wife3 ||
+		   (metadata_.family == Family::Wife3Ln && note.wife_roll);
+}
+
+auto
+LiveSession::UsesTimedRelease(const ColNote& note) const -> bool
+{
+	return metadata_.family == Family::Wife3Ln && !note.wife_roll;
+}
+
+auto
+LiveSession::ActiveHoldUsesWife3(const ColumnState& cs) const -> bool
+{
+	if (metadata_.family == Family::Wife3) {
+		return true;
+	}
+	return cs.hold_state != HoldState::None &&
+		   UsesWife3Hold(cs.notes[cs.hold_note_idx]);
 }
 
 void
@@ -681,7 +752,7 @@ LiveSession::FindHitCandidate(ColumnState& cs, double time_sec) -> int64_t
 	const double min_head = time_sec - late_sec - kEpsSec;
 	const double max_head = time_sec - early_sec + kEpsSec;
 
-	if (metadata_.family == Family::Wife3) {
+	if (IsWifeFamily(metadata_.family)) {
 		int64_t best_idx = -1;
 		double best_abs = kInf;
 		for (size_t i = cs.head_cursor; i < cs.notes.size(); ++i) {
@@ -754,10 +825,20 @@ LiveSession::KillActiveHold(int32_t col, std::vector<JudgementEvent>& out)
 	if (cs.hold_state == HoldState::None) {
 		return;
 	}
-	if (metadata_.family == Family::Wife3) {
+	if (UsesWife3Hold(cs.notes[cs.hold_note_idx])) {
 		cs.notes[cs.hold_note_idx].tail_judged = true;
 		cs.hold_state = HoldState::None;
 		cs.wife_drop_deadline_sec = kInf;
+		return;
+	}
+	if (metadata_.family == Family::Wife3Ln) {
+		// A hold never ends without a release judgment: a pending release is
+		// judged at its own offset, a key still down counts as overheld.
+		if (cs.hold_state == HoldState::Dropped) {
+			ResolveWifeLnRelease(col, cs.ln_pending_release_ms, false, out);
+		} else {
+			ResolveWifeLnRelease(col, cfg_.late_release_ms, true, out);
+		}
 		return;
 	}
 	if (cs.notes[cs.hold_note_idx].is_roll) {
@@ -765,6 +846,80 @@ LiveSession::KillActiveHold(int32_t col, std::vector<JudgementEvent>& out)
 		return;
 	}
 	ResolveHoldRelease(col, cfg_.late_release_ms, true, false, out);
+}
+
+// Books one release as a note of its own. A release that is not timed scores
+// the miss weight whatever its offset, because it never comes off the curve.
+void
+LiveSession::ScoreWifeLnRelease(int32_t col,
+								int tier,
+								double points,
+								double offset_ms,
+								ReleaseEnd end,
+								std::vector<JudgementEvent>& out)
+{
+	const bool overheld = (end == ReleaseEnd::Overheld);
+	const bool dropped = (end == ReleaseEnd::Dropped);
+	if (overheld) {
+		++overholds_;
+	}
+	if (dropped) {
+		++hold_drops_;
+	}
+	++counts_[static_cast<size_t>(tier)];
+	++release_counts_[static_cast<size_t>(tier)];
+	points_scored_ += points;
+	max_points_ += cfg_.max_weight;
+	if (end == ReleaseEnd::Timed && tier < 5) {
+		RecordOffsetStat(offset_ms);
+	}
+	if (KeepsComboTier(tier)) {
+		IncrementCombo();
+	} else {
+		BreakCombo();
+	}
+	out.push_back(MakeEvent(
+	  col, tier, offset_ms, true, tier == 5, overheld, dropped, false));
+}
+
+// Judges the release of the active hold at the offset it was made, or at the
+// end of the release window when the key is still down. This is the single
+// place the release of a hold whose head was hit is judged: a final release, an
+// early release whose wait for a press ran out, and a release cut off by the
+// next head or the end of the session all take the same path.
+void
+LiveSession::ResolveWifeLnRelease(int32_t col,
+								  double rel_ms,
+								  bool overheld,
+								  std::vector<JudgementEvent>& out)
+{
+	auto& cs = columns_[static_cast<size_t>(col)];
+	if (cs.hold_state == HoldState::None) {
+		return;
+	}
+	if (overheld || rel_ms < cfg_.early_release_ms - kEpsMs) {
+		ScoreWifeLnRelease(col,
+						   5,
+						   kWifeMissWeight,
+						   rel_ms,
+						   overheld ? ReleaseEnd::Overheld
+									: ReleaseEnd::Dropped,
+						   out);
+	} else {
+		const double scaled_ms = rel_ms / kWife3LnReleaseFactor;
+		int tier = ClassifyTap(scaled_ms);
+		double points = Wife3Curve(scaled_ms, cfg_.wife_ts);
+		if (cs.ln_broken) {
+			tier = std::max(tier, kWife3LnBrokenReleaseTier);
+			points = std::min(points, kWife3LnBrokenReleaseCap);
+		}
+		ScoreWifeLnRelease(col, tier, points, rel_ms, ReleaseEnd::Timed, out);
+	}
+	cs.notes[cs.hold_note_idx].tail_judged = true;
+	cs.hold_state = HoldState::None;
+	cs.wife_drop_deadline_sec = kInf;
+	cs.ln_pending_release_ms = 0.0;
+	cs.ln_broken = false;
 }
 
 // A roll tail is judged once, at the tail time, from the roll's state alone:
@@ -952,7 +1107,7 @@ LiveSession::NextColumnDue(int32_t col, double limit_sec) -> ColumnDue
 	const bool is_finish = !std::isfinite(limit_sec);
 
 	ColumnDue best{ DueKind::None, kInf };
-	if (metadata_.family == Family::Wife3) {
+	if (IsWifeFamily(metadata_.family)) {
 		const double mine_sec = (kWifeMineWindowMs / 1000.0) * rate_;
 		while (cs.mine_cursor < cs.mines.size()) {
 			const auto& m = cs.mines[cs.mine_cursor];
@@ -989,8 +1144,14 @@ LiveSession::NextColumnDue(int32_t col, double limit_sec) -> ColumnDue
 	if (cs.hold_state != HoldState::None) {
 		const auto& hn = cs.notes[cs.hold_note_idx];
 		double hold_due = hn.tail_sec + late_rel_sec;
-		if (metadata_.family == Family::Wife3) {
+		if (UsesWife3Hold(hn)) {
 			hold_due = std::min(cs.wife_drop_deadline_sec, hn.tail_sec);
+		} else if (metadata_.family == Family::Wife3Ln) {
+			// A held key is judged at the end of the release window; a
+			// pending release at the end of its wait.
+			hold_due = (cs.hold_state == HoldState::Dropped)
+						 ? cs.wife_drop_deadline_sec
+						 : hn.tail_sec + release_window_sec_;
 		} else if (hn.is_roll) {
 			// A roll is judged at its tail, or earlier when it runs out of
 			// life; only a live roll has a deadline.
@@ -1035,7 +1196,7 @@ LiveSession::FireColumnDue(int32_t col,
 	}
 	if (due.kind == DueKind::Hold) {
 		auto& hn = cs.notes[cs.hold_note_idx];
-		if (metadata_.family == Family::Wife3) {
+		if (UsesWife3Hold(hn)) {
 			const bool is_finish = !std::isfinite(limit_sec);
 			if (cs.wife_drop_deadline_sec < hn.tail_sec &&
 				(is_finish ||
@@ -1051,6 +1212,12 @@ LiveSession::FireColumnDue(int32_t col,
 				hn.tail_judged = true;
 				cs.hold_state = HoldState::None;
 				cs.wife_drop_deadline_sec = kInf;
+			}
+		} else if (metadata_.family == Family::Wife3Ln) {
+			if (cs.hold_state == HoldState::Dropped) {
+				ResolveWifeLnRelease(col, cs.ln_pending_release_ms, false, out);
+			} else {
+				ResolveWifeLnRelease(col, cfg_.late_release_ms, true, out);
 			}
 		} else if (hn.is_roll) {
 			if (cs.hold_state == HoldState::Holding &&
@@ -1100,8 +1267,12 @@ LiveSession::FireColumnDue(int32_t col,
 			BreakCombo();
 			out.push_back(MakeEvent(
 			  col, 5, cfg_.late_note_ms, false, true, false, false, false));
-		} else if (metadata_.family == Family::Wife3) {
-			KillActiveHold(col, out);
+		} else if (UsesWife3Hold(n)) {
+			// A timed hold on the key keeps its own due time.
+			if (cs.hold_state != HoldState::None &&
+				!UsesTimedRelease(cs.notes[cs.hold_note_idx])) {
+				KillActiveHold(col, out);
+			}
 			++counts_[5];
 			++hold_drops_;
 			points_scored_ += kWifeMissWeight + kWifeHoldDropWeight;
@@ -1110,6 +1281,22 @@ LiveSession::FireColumnDue(int32_t col,
 			BreakCombo();
 			out.push_back(MakeEvent(
 			  col, 5, cfg_.late_note_ms, false, true, false, true, false));
+		} else if (UsesTimedRelease(n)) {
+			// The hold is over, and its release is missed with its head. An
+			// earlier hold on the key keeps its own due time.
+			++counts_[5];
+			points_scored_ += kWifeMissWeight;
+			max_points_ += kWifeMaxPoints;
+			BreakCombo();
+			out.push_back(MakeEvent(
+			  col, 5, cfg_.late_note_ms, false, true, false, false, false));
+			n.tail_judged = true;
+			ScoreWifeLnRelease(col,
+							   5,
+							   kWifeMissWeight,
+							   cfg_.late_release_ms,
+							   ReleaseEnd::Dropped,
+							   out);
 		} else if (metadata_.family == Family::OsuManiaLazer ||
 				   metadata_.family == Family::Quaver) {
 			KillActiveHold(col, out);
@@ -1225,7 +1412,7 @@ LiveSession::OnInput(int32_t col,
 			cs.key_down = true;
 			cs.key_down_since_sec = time_sec;
 		}
-		if (metadata_.family == Family::Wife3) {
+		if (IsWifeFamily(metadata_.family)) {
 			const double mine_sec = (kWifeMineWindowMs / 1000.0) * rate_;
 			for (size_t i = cs.mine_cursor; i < cs.mines.size(); ++i) {
 				auto& m = cs.mines[i];
@@ -1264,7 +1451,7 @@ LiveSession::OnInput(int32_t col,
 				}
 				out.push_back(MakeEvent(
 				  col, tier, offset_ms, false, tier == 5, false, false, false));
-			} else if (metadata_.family == Family::Wife3) {
+			} else if (IsWifeFamily(metadata_.family)) {
 				++counts_[static_cast<size_t>(tier)];
 				points_scored_ += TapPoints(tier, offset_ms);
 				max_points_ += kWifeMaxPoints;
@@ -1278,6 +1465,8 @@ LiveSession::OnInput(int32_t col,
 				cs.hold_state = HoldState::Holding;
 				cs.hold_note_idx = static_cast<size_t>(idx);
 				cs.wife_drop_deadline_sec = kInf;
+				cs.ln_pending_release_ms = 0.0;
+				cs.ln_broken = false;
 				out.push_back(MakeEvent(
 				  col, tier, offset_ms, false, tier == 5, false, false, false));
 			} else if (metadata_.family == Family::OsuManiaLazer ||
@@ -1329,11 +1518,20 @@ LiveSession::OnInput(int32_t col,
 				cs.roll_deadline_sec =
 				  std::max(n.head_sec, time_sec) + roll_window_sec_;
 			}
-		} else if (metadata_.family == Family::Wife3) {
+		} else if (ActiveHoldUsesWife3(cs)) {
 			if (cs.hold_state == HoldState::Holding &&
 				std::isfinite(cs.wife_drop_deadline_sec) &&
 				time_sec <= cs.wife_drop_deadline_sec + kEpsSec) {
 				cs.wife_drop_deadline_sec = kInf;
+			}
+		} else if (metadata_.family == Family::Wife3Ln) {
+			// A press that hits no head continues a pending hold, which stays
+			// broken from then on.
+			if (cs.hold_state == HoldState::Dropped &&
+				time_sec <= cs.wife_drop_deadline_sec + kEpsSec) {
+				cs.hold_state = HoldState::Holding;
+				cs.wife_drop_deadline_sec = kInf;
+				cs.ln_broken = true;
 			}
 		} else if (cs.hold_state != HoldState::None &&
 				   cs.notes[cs.hold_note_idx].is_roll) {
@@ -1358,7 +1556,7 @@ LiveSession::OnInput(int32_t col,
 	if (cs.hold_state == HoldState::None) {
 		return;
 	}
-	if (metadata_.family == Family::Wife3) {
+	if (ActiveHoldUsesWife3(cs)) {
 		auto& hn = cs.notes[cs.hold_note_idx];
 		if (time_sec + kEpsSec >= hn.tail_sec) {
 			hn.tail_judged = true;
@@ -1366,6 +1564,24 @@ LiveSession::OnInput(int32_t col,
 			cs.wife_drop_deadline_sec = kInf;
 		} else {
 			cs.wife_drop_deadline_sec = time_sec + kWifeHoldGraceSec * rate_;
+		}
+		return;
+	}
+	if (metadata_.family == Family::Wife3Ln) {
+		if (cs.hold_state == HoldState::Holding) {
+			const auto& hn = cs.notes[cs.hold_note_idx];
+			const double rel_ms = (time_sec - hn.tail_sec) * 1000.0 / rate_;
+			if (rel_ms >= SecondChanceEdgeMs() - kEpsMs) {
+				const bool overheld = (rel_ms > cfg_.late_release_ms + kEpsMs);
+				ResolveWifeLnRelease(col, rel_ms, overheld, out);
+			} else {
+				// The wait ends at the hold's end at the latest, where an
+				// early release is judged at its own offset.
+				cs.hold_state = HoldState::Dropped;
+				cs.ln_pending_release_ms = rel_ms;
+				cs.wife_drop_deadline_sec =
+				  std::min(time_sec + hold_grace_sec_, hn.tail_sec);
+			}
 		}
 		return;
 	}
@@ -1484,6 +1700,17 @@ EvaluateTapOffsetsFallback(const std::vector<double>& tap_offsets_sec,
 {
 	(void)holds_held;
 	(void)music_rate;
+
+	if (spec.family == Family::Wife3Ln) {
+		// The offsets of the taps say nothing about when holds were released,
+		// so there is nothing to score the releases with.
+		EvaluationResult none;
+		none.valid = false;
+		none.source = "tap_offsets";
+		none.has_timed_ln = false;
+		none.metadata = DescribeRuleset(spec, chart_od);
+		return none;
+	}
 
 	std::vector<ChartNote> synth_notes;
 	std::vector<InputSample> synth_inputs;
