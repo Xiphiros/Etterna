@@ -1124,8 +1124,8 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// every Bpm field is in beats per minute. Fields:
 	//   stepBpm, minBpm, maxBpm: the tempo step and the tempo range of counted
 	//     progress.
-	//   lowestBpm: the lowest tempo a chart exists at. Charts from there up to
-	//     minBpm are for practice; a play on one is never counted.
+	//   lowestBpm: the lowest tempo a chart exists at. Charts below minBpm are
+	//     for practice: a play on one is never counted.
 	//   cleanPassWife: the least overall and half score of a clean pass.
 	//   cleanPassCbShare: the combo-break share of one finger, in percent, at
 	//     which a play is no clean pass.
