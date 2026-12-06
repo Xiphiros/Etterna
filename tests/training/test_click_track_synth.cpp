@@ -1,9 +1,12 @@
 // sources: src/Etterna/Models/Training/ClickTrackSynth.cpp
+// sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 //
 // Checks of the click-track synthesis: golden samples from an independent
 // implementation of the same recipe, the WAV header field by field, the
-// duration, empty and invalid inputs, clipping, and click placement.
+// duration, empty and invalid inputs, clipping, click placement, and the
+// tracks of the charts at the lowest tempo.
 
+#include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "Etterna/Models/Training/ClickTrackSynth.h"
 
 #include <algorithm>
@@ -676,6 +679,62 @@ TestMetronomeGrid()
 	CheckEq(d[8269], 7680, "grid tail: the last row ticks");
 }
 
+// The first four-key and seven-key families at 40 BPM, the lowest tempo a
+// chart exists at, make valid tracks that last 60 / 40 times as long as the
+// same rows at 60 BPM.
+void
+TestLowestTempoTracks()
+{
+	for (const char* keyMode : { "4k", "7k" }) {
+		const Benchmark::FamilyDef* family = nullptr;
+		for (const auto& candidate : Benchmark::families()) {
+			if (candidate.keyMode == keyMode) {
+				family = &candidate;
+				break;
+			}
+		}
+		Check(family != nullptr, std::string("a family in ") + keyMode);
+		if (family == nullptr) {
+			continue;
+		}
+		const std::string at = std::string(" at 40 BPM in ") + keyMode;
+		const Benchmark::Layout layout = Benchmark::buildLayout(*family);
+		ClickTrackSynth::Input slow;
+		slow.bpm = 40.0;
+		slow.rows = layout.rows;
+		ClickTrackSynth::Input base = slow;
+		base.bpm = 60.0;
+
+		Check(ClickTrackSynth::isValid(slow), "valid track" + at);
+		const int bars =
+		  static_cast<int>(layout.rows.size()) / Benchmark::rowsPerBar;
+		Check(bars > 0 && layout.rows.size() % Benchmark::rowsPerBar == 0,
+			  "whole bars" + at);
+		const double beats = bars * 4.0 + slow.tailBeats;
+		Check(std::fabs(ClickTrackSynth::durationSeconds(slow) -
+						beats * 60.0 / 40.0) < 1e-9,
+			  "duration" + at);
+		Check(std::fabs(ClickTrackSynth::durationSeconds(slow) * 40.0 -
+						ClickTrackSynth::durationSeconds(base) * 60.0) < 1e-9,
+			  "duration is inverse to the tempo" + at);
+
+		const std::vector<std::int16_t> samples =
+		  ClickTrackSynth::synthesize(slow);
+		CheckEq(samples.size(),
+				ClickTrackSynth::sampleCount(slow),
+				"sample count" + at);
+		Check(std::any_of(samples.begin(),
+						  samples.end(),
+						  [](std::int16_t v) { return v != 0; }),
+			  "the track is not silent" + at);
+		const std::vector<std::uint8_t> wav =
+		  ClickTrackSynth::encodeWav(samples);
+		CheckEq(wav.size(),
+				ClickTrackSynth::kWavHeaderBytes + samples.size() * 2,
+				"wav size" + at);
+	}
+}
+
 } // namespace
 
 int
@@ -690,6 +749,7 @@ main()
 	TestClipping();
 	TestDeterminism();
 	TestMetronomeGrid();
+	TestLowestTempoTracks();
 
 	std::printf(
 	  "click track synth: %d checks, %d failed\n", g_checks, g_failures);
