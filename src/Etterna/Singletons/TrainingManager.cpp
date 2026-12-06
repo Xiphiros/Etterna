@@ -1122,7 +1122,10 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// The numbers of the progression rules, read from the constants the rules
 	// use, so a script quotes them without copying them. Scores are percents;
 	// every Bpm field is in beats per minute. Fields:
-	//   stepBpm, minBpm, maxBpm: the tempo step and the tempo range.
+	//   stepBpm, minBpm, maxBpm: the tempo step and the tempo range of counted
+	//     progress.
+	//   lowestBpm: the lowest tempo a chart exists at. Charts from there up to
+	//     minBpm are for practice; a play on one is never counted.
 	//   cleanPassWife: the least overall and half score of a clean pass.
 	//   cleanPassCbShare: the combo-break share of one finger, in percent, at
 	//     which a play is no clean pass.
@@ -1146,10 +1149,11 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	//     streak.
 	static int GetProgressionRules(T* /* p */, lua_State* L)
 	{
-		lua_createtable(L, 0, 20);
+		lua_createtable(L, 0, 21);
 		SetInteger(L, "stepBpm", Training::bpmStep);
 		SetInteger(L, "minBpm", Training::minBpm);
 		SetInteger(L, "maxBpm", Training::maxBpm);
+		SetInteger(L, "lowestBpm", Training::lowestChartBpm);
 		SetNumber(L, "cleanPassWife", Training::cleanPassWifeMin);
 		SetNumber(L, "cleanPassCbShare", Training::maxCleanCbShare);
 		SetNumber(L, "cleanSpreadGapMs", Training::maxCleanSpreadGapMs);
