@@ -1,11 +1,15 @@
 # Reference values for the seven-key benchmark charts. One row per chart: 5 families (pillar, hand
-# and center-key hand) at 49 tempos, 60 to 300 BPM in steps of 5. The note columns are those of
+# and center-key hand) at 53 tempos, 40 to 300 BPM in steps of 5. The note columns are those of
 # benchmark_keys.tsv, and the file adds the key mode and the center-key hand in front of the tempo.
 # center_key_hand is empty for a family that does not depend on which hand owns the center key.
 # These values were produced by the catalog and the chart writer; they pin the catalog against
 # change and are not an independent source. The engine's own key for these charts is checked
 # separately, against the chart keys the engine computes when it loads the written files.
 # key_mode	pillar	hand	center_key_hand	bpm	chart_key	notes_sha1	note_lines
+7k	bracket7k	left	right	40	X710f075595c00eac645a7535f00e444121c4cb64	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
+7k	bracket7k	left	right	45	X986f3cf621b452f0e478b4125e9e6c4f66fa94de	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
+7k	bracket7k	left	right	50	X31b79549a28c88460bcbf53c851918c0ac1d76fd	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
+7k	bracket7k	left	right	55	X438f29474f279e2044f1475fd13cff2d30e4aee2	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
 7k	bracket7k	left	right	60	X1e021a78f7e6fac55cc99fa25fc13abe4d010a1c	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
 7k	bracket7k	left	right	65	Xbb39735b494ad66d966479de57504fd149ff77bc	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
 7k	bracket7k	left	right	70	Xfce064daf5b9a948003cfc2f25571dc94093240e	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
@@ -55,6 +59,10 @@
 7k	bracket7k	left	right	290	X9aca858b6f45e2ae22b5e319aab0968db0f5c6ef	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
 7k	bracket7k	left	right	295	X7db03cefe26f2fe14bde39681e0d87db7481fc48	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
 7k	bracket7k	left	right	300	Xcad0a4121798c184ed657ef903eeddf2353defad	68e39004042ccb28e49f83dd53af0cce2b65c5f6	577
+7k	bracket7k	left	left	40	X36c32a57d8a5f6dc5e60630826cf78e95411c42f	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
+7k	bracket7k	left	left	45	Xac46ede196dd98e8e7e9c810ed36b75f9e5777bc	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
+7k	bracket7k	left	left	50	X4ccaa172fb01f6ec86f9189c40badd8234388db0	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
+7k	bracket7k	left	left	55	Xe557ecc427b8ad91cbf566fdf779e59dadac5596	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
 7k	bracket7k	left	left	60	X3dabd02f502e2cb5fea53d96e095ca85a4765be6	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
 7k	bracket7k	left	left	65	Xa614b7ed425d1831044a1cb54efe22f4ca0a34ce	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
 7k	bracket7k	left	left	70	Xb1ab9be23df7625fb4684189c627e9b064a382ea	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
@@ -104,6 +112,10 @@
 7k	bracket7k	left	left	290	X60e69e13b51a0a5e629acdef5a1479082985a628	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
 7k	bracket7k	left	left	295	Xc5a53e0041bdc528a3709b328b34dee92d07eeec	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
 7k	bracket7k	left	left	300	Xaf70e9393d4010fc8dbc73e5c3d7ae5b5e016fd9	ad4d2c3d6d171611a9db52ebb8696e55bd5afbf1	577
+7k	bracket7k	right	left	40	X3c819472ddc20526266798f757458cb9a84e192a	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
+7k	bracket7k	right	left	45	X06d6f02254da08b0eef497a65809ea3a045a3f6f	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
+7k	bracket7k	right	left	50	X09afd1a53f6a15b1381a93cbcd51d90d9576658d	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
+7k	bracket7k	right	left	55	Xc0b693aa50b0909352654e52a8a6c0e8bfbd35a7	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
 7k	bracket7k	right	left	60	X8e51b803a01f1e6e49c8bba10d14be89bb152bf7	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
 7k	bracket7k	right	left	65	Xbd977f99a72105db83a4a23a5d6fbed0d6b481f8	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
 7k	bracket7k	right	left	70	X61d53be9e249a72b53c86158100344ff70617989	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
@@ -153,6 +165,10 @@
 7k	bracket7k	right	left	290	Xcb03276850e719f451954a1f12bf8a574ac4e6bd	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
 7k	bracket7k	right	left	295	X626499250ba102981e532d9a5ffbdade78d63d54	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
 7k	bracket7k	right	left	300	X77a56babe1d723709eebc98fccb7170636d3cc7e	7359b32123d5cc81b195f381cbc4d1b45d8fa74e	577
+7k	bracket7k	right	right	40	X42b91095dd6ca7d8595608c8941b1c9aee4adaeb	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
+7k	bracket7k	right	right	45	Xa5eb3486fdc25a46ef015d11143f623864cd1ca5	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
+7k	bracket7k	right	right	50	X15acf1286fb7802723cef3e904101a2f28d7bf17	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
+7k	bracket7k	right	right	55	X02c591bb361196b1844f50cff7f864051cafb063	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
 7k	bracket7k	right	right	60	X3e38e000f287ea8699a7370e347f4f6b07e07ec0	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
 7k	bracket7k	right	right	65	X96265ac186b4fe4a69c6839de5d6a93fce9bbc31	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
 7k	bracket7k	right	right	70	X886089d47cc8c2c0fa42a0aa6c439843ef2e13b2	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
@@ -202,6 +218,10 @@
 7k	bracket7k	right	right	290	X21eca7627d1f406f8f3a925e45d71c32f6bd8418	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
 7k	bracket7k	right	right	295	X94c33bf45fb72206e8897ddcc81900c662ff7983	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
 7k	bracket7k	right	right	300	Xe71933007db5e435fdb15f907ee1a81b11e23031	2fea10eaa124caaf1bd4472b1dc84027ade28efc	577
+7k	twohandbracket7k	both		40	X840c131e6597a11457bc4cbf92285d3900abe328	73dc7642d63f07dc6c7973d7405e1addc6ec375c	577
+7k	twohandbracket7k	both		45	X3ea266226fed8bf02e3f555782e690d4a7278808	73dc7642d63f07dc6c7973d7405e1addc6ec375c	577
+7k	twohandbracket7k	both		50	X33fa79297d3a37aa35b9dd349cced3ae00b70064	73dc7642d63f07dc6c7973d7405e1addc6ec375c	577
+7k	twohandbracket7k	both		55	X1b5da891b021eab8768ffce50deb17f284bef7da	73dc7642d63f07dc6c7973d7405e1addc6ec375c	577
 7k	twohandbracket7k	both		60	X6cc08ea7f27ea368ae7d0818abcd5b55605f3153	73dc7642d63f07dc6c7973d7405e1addc6ec375c	577
 7k	twohandbracket7k	both		65	X21ab17310ca8c8060ed1fc6839f1403a1ada0955	73dc7642d63f07dc6c7973d7405e1addc6ec375c	577
 7k	twohandbracket7k	both		70	Xfbcbafd89bdba5790c593ddd7a69faa1f30dd7b0	73dc7642d63f07dc6c7973d7405e1addc6ec375c	577
