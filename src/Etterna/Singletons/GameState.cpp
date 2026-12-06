@@ -1682,8 +1682,8 @@ auto
 GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
 {
 	// A training play's scoring wins over the stored selection, which stays
-	// untouched. The Wife3 branch below would otherwise replace the judge with
-	// the one derived from the timing window preference.
+	// untouched. The Wife family branch below would otherwise replace the judge
+	// with the one derived from the timing window preference.
 	if (TRAININGMAN != nullptr) {
 		if (const auto scoring = TRAININGMAN->GetScoringInForce()) {
 			return *scoring;
@@ -1702,7 +1702,9 @@ GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
 	spec.od = std::isfinite(rawOd) ? std::clamp(rawOd, 0.0, 10.0) : 8.0;
 	spec.auto_od = PREFSMAN->m_bActiveRulesetAutoOd.Get();
 
-	if (spec.family == RulesetEngine::Family::Wife3) {
+	// Both Wife families share the one judge that the timing window preference
+	// holds, so the tap windows and the release scoring never disagree.
+	if (RulesetEngine::IsWifeFamily(spec.family)) {
 		if (auto* pScale =
 			  Preference<float>::GetPreferenceByName("TimingWindowScale")) {
 			const double cur = static_cast<double>(pScale->Get());
@@ -1746,7 +1748,7 @@ GameState::SetActiveRulesetSpec(const RulesetEngine::RulesetSpec& rawSpec)
 		PREFSMAN->m_iActiveRulesetJudge.Set(meta.judge);
 		PREFSMAN->m_fActiveRulesetOd.Set(static_cast<float>(meta.od));
 		PREFSMAN->m_bActiveRulesetAutoOd.Set(meta.auto_od);
-		if (meta.family == RulesetEngine::Family::Wife3) {
+		if (RulesetEngine::IsWifeFamily(meta.family)) {
 			if (auto* pScale =
 				  Preference<float>::GetPreferenceByName("TimingWindowScale")) {
 				pScale->Set(static_cast<float>(
