@@ -30,6 +30,14 @@ constexpr int rowsPerBar = 16;
 /** Engine note rows (192 per measure) spanned by one chart row. */
 constexpr int noteRowsPerLine = 192 / rowsPerBar;
 
+/** The characters of a chart row, as the .sm format has them. A long note is
+ * one head and, later in the same column, one tail. A tail is not a note: the
+ * engine stores only the head, with the length. */
+constexpr char emptyCell = '0';
+constexpr char tapCell = '1';
+constexpr char holdHeadCell = '2';
+constexpr char holdTailCell = '3';
+
 /** Ids of the key modes in keyModes(). */
 constexpr std::string_view fourKeyModeId = "4k";
 constexpr std::string_view sevenKeyModeId = "7k";
@@ -89,12 +97,16 @@ struct TempoRange
 	int stepBpm = 1;
 };
 
-/** A single judgable tap, in engine note rows. */
+/** A single judgable note, in engine note rows: a tap, or the head of a long
+ * note. A tail is not a note and has no entry. */
 struct NotePos
 {
 	int col = 0;
 	int noteRow = 0;
 	int half = 0;
+	/** Engine note rows from the head to the tail of a long note, as the
+	 * engine's own hold length; 0 for a tap. */
+	int durationNoteRows = 0;
 };
 
 /** Where one section sits in the chart. Rows are chart rows; note rows are
@@ -113,10 +125,11 @@ struct SectionSpan
 /** The tempo-independent rows of a family. */
 struct Layout
 {
-	/** One string of KeyMode::columns characters per chart row; '1' is a tap
-	 * and '0' is empty. Whole bars of rowsPerBar rows. */
+	/** One string of KeyMode::columns characters per chart row: emptyCell,
+	 * tapCell, holdHeadCell or holdTailCell. Whole bars of rowsPerBar rows. */
 	std::vector<std::string> rows;
 	std::vector<SectionSpan> sections;
+	/** Taps and long-note heads, each once. */
 	std::vector<NotePos> notes;
 };
 
@@ -174,29 +187,73 @@ findFamily(std::string_view pillarId,
 		   std::string_view hand,
 		   std::string_view centerKeyHand) -> const FamilyDef*;
 
-/** Turns loop notation into rows of `columns` characters (at most 9).
+/** Why a loop or a section is rejected. */
+enum class LoopError
+{
+	none,
+	/** A "{...}" that is not "{<key>:<length>}", names a key outside the row,
+	 * sits inside a chord, or has no cell after it. */
+	malformedLongNote,
+	/** A long note shorter than one row. */
+	zeroLength,
+	/** The tail row is past the last row of the loop, so the long note would
+	 * wrap into the next repetition. */
+	tailOutsideLoop,
+	/** Another note, or a second head, is on the key of a long note from its
+	 * head row through its tail row. */
+	keyBusy,
+	/** The section's rows are not a whole number of repetitions of a loop that
+	 * holds a long note, so its last repetition would cut one in two. */
+	partialRepetition,
+};
+
+/** Turns loop notation into rows of `columns` characters (at most 9), one per
+ * cell of the loop. A row holds emptyCell, tapCell, holdHeadCell or
+ * holdTailCell.
  *
  * Notation: a digit '1'..'<columns>' is a tap in that column, "[...]" is one
  * row with a tap in every listed column (a chord), '.' is an empty row. Any
- * other character is skipped, and so is a digit outside a chord that names no
- * column. An unterminated '[' runs to the end of the text. */
+ * other character but '{' is skipped, and so is a digit outside a chord that
+ * names no column. An unterminated '[' runs to the end of the text.
+ *
+ * "{k:n}" before a cell adds a long note on key k to that cell's row: its head
+ * is on that row and its tail is n rows later, n >= 1. The cell may be a rest,
+ * a tap or a chord, and several "{..}" may precede it. The tail lies in the
+ * same repetition of the loop, and from the head row through the tail row
+ * nothing else is on key k. A loop that breaks one of these rules parses to no
+ * rows; checkLoop() names the rule. */
 auto
 parseLoop(std::string_view text, int columns = columnCount)
   -> std::vector<std::string>;
 
+/** LoopError::none when parseLoop() accepts the loop, else the first rule it
+ * breaks. */
+auto
+checkLoop(std::string_view text, int columns = columnCount) -> LoopError;
+
+/** As checkLoop() for the loop of a section, and LoopError::partialRepetition
+ * when the loop holds a long note and the section's bars * rowsPerBar rows are
+ * not a whole number of repetitions. A tap-only loop may be cut where the
+ * section ends. */
+auto
+checkSection(const SectionDef& section, int columns = columnCount) -> LoopError;
+
 /** Lays out one family: lead-in, then each section repeating its loop for
  * bars * rowsPerBar rows (the last repetition is cut where the section ends),
  * with restBars empty bars between sections. A section whose loop parses to
- * no rows is filled with empty rows. Rows are as wide as the family's key
- * mode; a family whose key mode is unknown has no rows and no sections. */
+ * no rows, or that checkSection() rejects, is filled with empty rows. Rows
+ * are as wide as the family's key mode; a family whose key mode is unknown has
+ * no rows and no sections. */
 auto
 buildLayout(const FamilyDef& family) -> Layout;
 
 /** The engine's chart key for a constant-tempo chart. The preimage is, for
- * each row that holds a tap, its characters followed by the tempo as the
- * engine truncates it: int(bpm + 0.374643f). Empty rows add nothing. Rows hold
- * only '0' and '1': the engine writes each note's type number, which equals
- * the character only for a tap. An empty sha1Hex gives an empty key. */
+ * each row that holds a stored note, its characters followed by the tempo as
+ * the engine truncates it: int(bpm + 0.374643f). The engine writes each stored
+ * note's type number: tapCell for a tap, holdHeadCell for the head of a long
+ * note. A tail is not stored, so it reads as emptyCell, and a row that holds
+ * nothing but tails and empty cells adds nothing, like an empty row. An empty
+ * sha1Hex gives an empty key. */
 auto
 computeChartKey(const std::vector<std::string>& rows,
 				int bpm,
