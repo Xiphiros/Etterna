@@ -210,6 +210,19 @@ checkLayerFilter()
 }
 
 void
+checkStoryboardSoundsPlay()
+{
+	check(storyboardSoundsPlay(true, true),
+		  "hit sounds on, music: storyboard sounds play");
+	check(storyboardSoundsPlay(true, false),
+		  "hit sounds on, no music: storyboard sounds play");
+	check(!storyboardSoundsPlay(false, true),
+		  "hit sounds off, music: storyboard sounds are left out");
+	check(storyboardSoundsPlay(false, false),
+		  "hit sounds off, no music: storyboard sounds are the only sound");
+}
+
+void
 checkResolution()
 {
 	const Folder folder({ "hit.wav",
@@ -331,6 +344,7 @@ main()
 	checkStoryboardPath();
 	checkStoryboardSample();
 	checkLayerFilter();
+	checkStoryboardSoundsPlay();
 	checkResolution();
 	checkKeysoundList();
 	checkChainTime();
