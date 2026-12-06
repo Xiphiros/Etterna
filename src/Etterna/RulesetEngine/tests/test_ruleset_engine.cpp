@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -867,11 +869,14 @@ TestBoundedRandomLiveReplayParity()
 {
 	constexpr int kNumRuns = 1000;
 	constexpr double kTimeoutSec = 8.0;
-	constexpr std::array<Family, 5> kFamilies = {
+	constexpr std::array<Family, 6> kFamilies = {
 		Family::OsuManiaV1, Family::OsuManiaLazer, Family::Quaver,
-		Family::Wife3,		Family::EtternaSC,
+		Family::Wife3,		Family::EtternaSC,	   Family::Wife3Ln,
 	};
 	SplitMix64 rng(0xC0FFEE5EED011ULL);
+	// Wife3Ln draws its judge and options from its own generator, so the other
+	// families' draws do not depend on it.
+	SplitMix64 ln_rng(0x1B0DE5CA1EULL);
 	const auto start = std::chrono::steady_clock::now();
 	std::vector<ChartNote> notes;
 	std::vector<InputSample> inputs;
@@ -889,9 +894,10 @@ TestBoundedRandomLiveReplayParity()
 		const double od = rng.NextDouble(0.0, 10.0);
 		GenerateAdversarialScenario(rng, rate, notes, inputs, ticks);
 		for (Family fam : kFamilies) {
+			SplitMix64& pick = (fam == Family::Wife3Ln) ? ln_rng : rng;
 			const int judge =
-			  (fam == Family::Quaver) ? rng.NextInt(0, 7) : rng.NextInt(4, 8);
-			const RulesetSpec spec{ fam, judge, od, rng.NextBool() };
+			  (fam == Family::Quaver) ? pick.NextInt(0, 7) : pick.NextInt(4, 8);
+			const RulesetSpec spec{ fam, judge, od, pick.NextBool() };
 			if (!RunLiveVsReplayCase(notes, inputs, ticks, rate, od, spec)) {
 				ShrinkAndPrintCounterexample(
 				  notes, inputs, ticks, rate, od, spec);
@@ -1560,6 +1566,1053 @@ TestRollsUnderOsuStyleRulesets()
 	}
 }
 
+// ---- Wife3Ln ---------------------------------------------------------------
+
+constexpr double kLnTickSec = 0.001;
+constexpr double kLnTimeTolSec = 2.5 * kLnTickSec;
+
+struct Stamped
+{
+	double t;
+	JudgementEvent ev;
+};
+
+// Plays the inputs, which must be sorted, against a live session that is
+// advanced every millisecond of song time up to end_sec, and stamps each event
+// with the clock at which it came out.
+auto
+RunStamped(const std::vector<ChartNote>& notes,
+		   const std::vector<InputSample>& inputs,
+		   double rate,
+		   const RulesetSpec& spec,
+		   double end_sec,
+		   std::vector<Stamped>& out) -> EvaluationResult
+{
+	LiveSession live(notes, rate, 8.0, spec);
+	std::vector<JudgementEvent> evs;
+	size_t next_input = 0;
+	const auto flush = [&](double t) {
+		for (const auto& e : evs) {
+			out.push_back(Stamped{ t, e });
+		}
+		evs.clear();
+	};
+	for (int64_t k = 0; static_cast<double>(k) * kLnTickSec <= end_sec; ++k) {
+		const double tick = static_cast<double>(k) * kLnTickSec;
+		while (next_input < inputs.size() &&
+			   inputs[next_input].time_sec <= tick) {
+			const auto& in = inputs[next_input++];
+			live.OnInput(in.col, in.time_sec, in.is_press, evs);
+			flush(in.time_sec);
+		}
+		live.AdvanceTo(tick, evs);
+		flush(tick);
+	}
+	live.Finish(evs);
+	flush(end_sec);
+	return live.Snapshot();
+}
+
+auto
+LnRelMs(double t, double tail, double rate) -> double
+{
+	return (t - tail) * 1000.0 / rate;
+}
+
+auto
+LnTapTier(double ms, double ts) -> int
+{
+	const double a = std::abs(ms);
+	if (a <= 22.5 * ts + 1e-9)
+		return 0;
+	if (a <= 45.0 * ts + 1e-9)
+		return 1;
+	if (a <= 90.0 * ts + 1e-9)
+		return 2;
+	if (a <= 135.0 * ts + 1e-9)
+		return 3;
+	if (a <= std::max(180.0 * ts, 180.0) + 1e-9)
+		return 4;
+	return 5;
+}
+
+auto
+LnTimedTier(double rel_ms, double ts, bool broken) -> int
+{
+	const int tier = LnTapTier(rel_ms / kWife3LnReleaseFactor, ts);
+	return broken ? std::max(tier, kWife3LnBrokenReleaseTier) : tier;
+}
+
+auto
+LnTimedPoints(double rel_ms, double ts, bool broken) -> double
+{
+	const double p = Wife3Curve(rel_ms / kWife3LnReleaseFactor, ts);
+	return broken ? std::min(p, kWife3LnBrokenReleaseCap) : p;
+}
+
+struct LnExpect
+{
+	int tier = 0;
+	double points = 0.0;
+	bool drop = false;
+	bool overhold = false;
+	double judged_sec = 0.0;
+};
+
+// Accuracy in percent when `judgments` judgments, each worth at most
+// kWifeMaxPoints, scored `points` together.
+auto
+LnPercent(double points, int judgments) -> double
+{
+	return (points / (kWifeMaxPoints * static_cast<double>(judgments))) * 100.0;
+}
+
+// One hold from 1 s to 2 s in song time, with its head hit on time (full
+// points) and one release judgment of the expected kind.
+void
+ExpectLnRelease(const char* label,
+				const std::vector<Stamped>& evs,
+				const EvaluationResult& res,
+				const LnExpect& e)
+{
+	const int before = g_failures;
+	const Stamped* rel = nullptr;
+	int releases = 0;
+	for (const auto& s : evs) {
+		if (s.ev.is_release) {
+			if (rel == nullptr) {
+				rel = &s;
+			}
+			++releases;
+		}
+	}
+	EXPECT(rel != nullptr && releases == 1);
+	if (rel != nullptr) {
+		EXPECT(rel->ev.tier == e.tier);
+		EXPECT(rel->ev.is_miss == (e.tier == 5));
+		EXPECT(rel->ev.is_hold_drop == e.drop);
+		EXPECT(rel->ev.is_overhold == e.overhold);
+		EXPECT(std::abs(rel->t - e.judged_sec) <= kLnTimeTolSec);
+	}
+	int release_total = 0;
+	for (int32_t n : res.release_counts) {
+		release_total += n;
+	}
+	EXPECT(release_total == 1);
+	EXPECT(res.release_counts[static_cast<size_t>(e.tier)] == 1);
+	EXPECT(res.counts[0] == 1 + (e.tier == 0 ? 1 : 0));
+	EXPECT(res.hold_drops == (e.drop ? 1 : 0));
+	EXPECT(res.overholds == (e.overhold ? 1 : 0));
+	EXPECT_NEAR(res.accuracy, LnPercent(kWifeMaxPoints + e.points, 2), 1e-9);
+	if (g_failures != before) {
+		std::fprintf(stderr, "  in case: %s\n", label);
+	}
+}
+
+// The standard hold and the inputs that play it up to the first release.
+struct LnHold
+{
+	double rate = 1.0;
+	std::vector<ChartNote> notes;
+	std::vector<InputSample> inputs;
+
+	explicit LnHold(double rate_in)
+	  : rate(rate_in)
+	  , notes({ ChartNote{ 0, 1.0 * rate_in, 2.0 * rate_in, true, false } })
+	  , inputs({ InputSample{ 0, 1.0 * rate_in, true } })
+	{
+	}
+
+	auto Head() const -> double { return notes[0].head_sec; }
+	auto Tail() const -> double { return notes[0].tail_sec; }
+	// Song time at a given offset in ms from the tail, measured in chart time.
+	auto AtOffset(double off_ms) const -> double
+	{
+		return Tail() + off_ms / 1000.0 * rate;
+	}
+	auto Chart(double sec) const -> double { return sec * rate; }
+	void Release(double t) { inputs.push_back(InputSample{ 0, t, false }); }
+	void Press(double t) { inputs.push_back(InputSample{ 0, t, true }); }
+};
+
+auto
+LnSpec(int judge) -> RulesetSpec
+{
+	return RulesetSpec{ Family::Wife3Ln, judge, 8.0, true };
+}
+
+void
+TestWife3LnParsingAndLabels()
+{
+	EXPECT(ParseFamily("wife3_ln") == Family::Wife3Ln);
+	EXPECT(ParseFamily("WIFE3_LN") == Family::Wife3Ln);
+	EXPECT(FamilyToString(Family::Wife3Ln) == "wife3_ln");
+	for (Family fam : { Family::Wife3,
+						Family::OsuManiaV1,
+						Family::OsuManiaLazer,
+						Family::EtternaSC,
+						Family::Quaver,
+						Family::Wife3Ln }) {
+		const auto parsed = ParseFamily(FamilyToString(fam));
+		EXPECT(parsed.has_value() && *parsed == fam);
+	}
+
+	const auto j4 = DescribeRuleset(LnSpec(4));
+	EXPECT(j4.family == Family::Wife3Ln);
+	EXPECT(j4.family_id == "wife3_ln");
+	EXPECT(j4.judge == 4);
+	EXPECT(j4.short_label == "LN J4");
+	EXPECT(j4.full_label == "Wife3 LN J4");
+	EXPECT(j4.tier_labels[0] == "W1" && j4.tier_labels[5] == "Miss");
+	const auto j7 = DescribeRuleset(LnSpec(7));
+	EXPECT(j7.short_label == "LN J7");
+	EXPECT(j7.full_label == "Wife3 LN J7");
+	EXPECT(DescribeRuleset(LnSpec(1)).judge == 4);
+	EXPECT(DescribeRuleset(LnSpec(99)).judge == 9);
+
+	// No two families share a short or a full label. Judges that give a family
+	// the same label are one ruleset.
+	std::vector<std::string> shorts;
+	std::vector<std::string> fulls;
+	std::vector<std::pair<Family, std::string>> seen;
+	for (Family fam : { Family::Wife3,
+						Family::OsuManiaV1,
+						Family::OsuManiaLazer,
+						Family::EtternaSC,
+						Family::Quaver,
+						Family::Wife3Ln }) {
+		for (int judge = 0; judge <= 9; ++judge) {
+			const auto meta =
+			  DescribeRuleset(RulesetSpec{ fam, judge, 8.0, true });
+			const std::pair<Family, std::string> key{ fam, meta.short_label };
+			if (std::find(seen.begin(), seen.end(), key) != seen.end()) {
+				continue;
+			}
+			seen.push_back(key);
+			EXPECT(std::find(shorts.begin(), shorts.end(), meta.short_label) ==
+				   shorts.end());
+			EXPECT(std::find(fulls.begin(), fulls.end(), meta.full_label) ==
+				   fulls.end());
+			shorts.push_back(meta.short_label);
+			fulls.push_back(meta.full_label);
+		}
+	}
+	EXPECT(std::count(shorts.begin(), shorts.end(), "QV LN") == 1);
+	EXPECT(std::count(shorts.begin(), shorts.end(), "LN J4") == 1);
+}
+
+void
+TestWife3LnTapOnlyMatchesWife3()
+{
+	const std::vector<ChartNote> notes = {
+		{ 0, 1.0, 1.0, false, false }, { 1, 1.5, 1.5, false, false },
+		{ 2, 2.0, 2.0, false, false }, { 1, 2.5, 2.5, false, true },
+		{ 3, 3.0, 3.0, false, true },  { 0, 3.5, 3.5, false, false },
+		{ 2, 4.0, 4.0, false, false }, { 3, 4.5, 4.5, false, false },
+	};
+	const std::vector<InputSample> inputs = {
+		{ 0, 1.012, true },	 { 0, 1.050, false }, { 1, 1.450, true },
+		{ 1, 1.600, false }, { 2, 2.100, true },  { 2, 2.150, false },
+		{ 1, 2.500, true },	 { 1, 2.550, false }, { 0, 3.500, true },
+		{ 0, 3.560, false }, { 3, 4.480, true },
+	};
+	for (int judge : { 4, 7 }) {
+		for (double rate : { 1.0, 1.5 }) {
+			std::vector<ChartNote> scaled = notes;
+			for (auto& n : scaled) {
+				n.head_sec *= rate;
+				n.tail_sec *= rate;
+			}
+			std::vector<InputSample> scaled_in = inputs;
+			for (auto& in : scaled_in) {
+				in.time_sec *= rate;
+			}
+			std::vector<JudgementEvent> wife_evs;
+			std::vector<JudgementEvent> ln_evs;
+			EvaluationResult wife{};
+			EvaluationResult ln{};
+			EXPECT(RunLiveVsReplayCase(scaled,
+									   scaled_in,
+									   {},
+									   rate,
+									   8.0,
+									   RulesetSpec{ Family::Wife3, judge },
+									   &wife,
+									   nullptr,
+									   &wife_evs));
+			EXPECT(RunLiveVsReplayCase(scaled,
+									   scaled_in,
+									   {},
+									   rate,
+									   8.0,
+									   LnSpec(judge),
+									   &ln,
+									   nullptr,
+									   &ln_evs));
+			EXPECT(ln.valid && wife.valid);
+			EXPECT(ln.counts == wife.counts);
+			EXPECT(ln.release_counts == wife.release_counts);
+			EXPECT(ln.mines_hit == wife.mines_hit && ln.mines_hit == 1);
+			EXPECT(ln.hold_drops == 0 && ln.overholds == 0);
+			EXPECT(ln.combo == wife.combo);
+			EXPECT(ln.max_combo == wife.max_combo);
+			EXPECT(ln.combo_breaks == wife.combo_breaks);
+			EXPECT(ln.grade == wife.grade);
+			// Equal accuracy over the same maximum means equal points.
+			EXPECT(ln.accuracy == wife.accuracy);
+			EXPECT(ln.mean_ms == wife.mean_ms && ln.sd_ms == wife.sd_ms);
+			EXPECT(ln_evs.size() == wife_evs.size());
+			for (size_t i = 0; i < std::min(ln_evs.size(), wife_evs.size());
+				 ++i) {
+				EXPECT(EventsMatch(ln_evs[i], wife_evs[i]));
+			}
+		}
+	}
+}
+
+void
+CheckFinalRelease(int judge, double rate, double off_ms)
+{
+	const double ts = Wife3TimingScale(judge);
+	LnHold h(rate);
+	const double t_rel = h.AtOffset(off_ms);
+	h.Release(t_rel);
+	std::vector<Stamped> evs;
+	const auto res =
+	  RunStamped(h.notes, h.inputs, rate, LnSpec(judge), h.Tail() + 1.0, evs);
+	const double rel = LnRelMs(t_rel, h.Tail(), rate);
+	char label[96];
+	std::snprintf(label,
+				  sizeof(label),
+				  "final release J%d rate %.1f offset %.2f ms",
+				  judge,
+				  rate,
+				  off_ms);
+	LnExpect e;
+	e.tier = LnTimedTier(rel, ts, false);
+	e.points = LnTimedPoints(rel, ts, false);
+	e.judged_sec = t_rel;
+	ExpectLnRelease(label, evs, res, e);
+	EXPECT(e.tier < 5);
+}
+
+void
+TestWife3LnFinalReleases()
+{
+	for (double off :
+		 { 0.0, 7.5, -7.5, 50.0, -50.0, -97.0, 97.5, 150.0, 269.0 }) {
+		CheckFinalRelease(4, 1.0, off);
+	}
+	for (double off :
+		 { 0.0, 3.75, -3.75, 50.0, -50.0, -57.0, 58.0, 135.0, 269.0 }) {
+		CheckFinalRelease(7, 1.0, off);
+	}
+	for (double off : { -50.0, 150.0 }) {
+		CheckFinalRelease(4, 1.5, off);
+	}
+}
+
+// Releases 99 ms early at J4 (59 ms at J7) wait for a press; a release 96 ms
+// (57 ms) early is final at once.
+void
+CheckSecondChance(int judge, double rate, double pending_ms, double final_ms)
+{
+	const double ts = Wife3TimingScale(judge);
+	char label[96];
+	{
+		LnHold h(rate);
+		const double t_rel = h.AtOffset(-pending_ms);
+		h.Release(t_rel);
+		h.Press(t_rel + 0.05 * rate);
+		h.Release(h.Tail());
+		std::vector<Stamped> evs;
+		const auto res = RunStamped(
+		  h.notes, h.inputs, rate, LnSpec(judge), h.Tail() + 1.0, evs);
+		std::snprintf(label,
+					  sizeof(label),
+					  "pending then pressed J%d rate %.1f",
+					  judge,
+					  rate);
+		LnExpect e;
+		e.tier = kWife3LnBrokenReleaseTier;
+		e.points = kWife3LnBrokenReleaseCap;
+		e.judged_sec = h.Tail();
+		ExpectLnRelease(label, evs, res, e);
+		EXPECT(evs.size() == 2);
+	}
+	{
+		LnHold h(rate);
+		const double t_rel = h.AtOffset(-final_ms);
+		h.Release(t_rel);
+		h.Press(t_rel + 0.05 * rate);
+		std::vector<Stamped> evs;
+		const auto res = RunStamped(
+		  h.notes, h.inputs, rate, LnSpec(judge), h.Tail() + 1.0, evs);
+		const double rel = LnRelMs(t_rel, h.Tail(), rate);
+		std::snprintf(
+		  label, sizeof(label), "final at once J%d rate %.1f", judge, rate);
+		LnExpect e;
+		e.tier = LnTimedTier(rel, ts, false);
+		e.points = LnTimedPoints(rel, ts, false);
+		e.judged_sec = t_rel;
+		ExpectLnRelease(label, evs, res, e);
+		EXPECT(evs.size() == 2);
+	}
+}
+
+void
+TestWife3LnSecondChanceEdge()
+{
+	CheckSecondChance(4, 1.0, 99.0, 96.0);
+	CheckSecondChance(7, 1.0, 59.0, 57.0);
+	CheckSecondChance(4, 1.5, 99.0, 96.0);
+}
+
+void
+TestWife3LnUnrescuedEarlyReleases()
+{
+	const double ts = Wife3TimingScale(4);
+	// At the hold's end an early release that nobody followed is judged at the
+	// offset it was made.
+	{
+		LnHold h(1.0);
+		const double t_rel = h.AtOffset(-150.0);
+		h.Release(t_rel);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), h.Tail() + 1.0, evs);
+		const double rel = LnRelMs(t_rel, h.Tail(), 1.0);
+		LnExpect e;
+		e.tier = LnTimedTier(rel, ts, false);
+		e.points = LnTimedPoints(rel, ts, false);
+		e.judged_sec = h.Tail();
+		ExpectLnRelease("-150 ms, no press", evs, res, e);
+		EXPECT(e.points < 0.0 && e.tier < 5);
+	}
+	// Earlier, the wait ends one grace after the release.
+	{
+		LnHold h(1.0);
+		const double t_rel = h.AtOffset(-260.0);
+		h.Release(t_rel);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), h.Tail() + 1.0, evs);
+		const double rel = LnRelMs(t_rel, h.Tail(), 1.0);
+		LnExpect e;
+		e.tier = LnTimedTier(rel, ts, false);
+		e.points = LnTimedPoints(rel, ts, false);
+		e.judged_sec = t_rel + kWifeHoldGraceSec;
+		ExpectLnRelease("-260 ms, no press", evs, res, e);
+		EXPECT(e.tier < 5);
+	}
+}
+
+void
+TestWife3LnWindowEdge()
+{
+	const double ts = Wife3TimingScale(4);
+	{
+		LnHold h(1.0);
+		const double t_rel = h.AtOffset(-269.0);
+		h.Release(t_rel);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), h.Tail() + 1.0, evs);
+		const double rel = LnRelMs(t_rel, h.Tail(), 1.0);
+		LnExpect e;
+		e.tier = LnTimedTier(rel, ts, false);
+		e.points = LnTimedPoints(rel, ts, false);
+		e.judged_sec = t_rel + kWifeHoldGraceSec;
+		ExpectLnRelease("-269 ms, no press", evs, res, e);
+		EXPECT(e.tier < 5);
+	}
+	{
+		LnHold h(1.0);
+		const double t_rel = h.AtOffset(-271.0);
+		h.Release(t_rel);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), h.Tail() + 1.0, evs);
+		LnExpect e;
+		e.tier = 5;
+		e.points = kWifeMissWeight;
+		e.drop = true;
+		e.judged_sec = t_rel + kWifeHoldGraceSec;
+		ExpectLnRelease("-271 ms, no press", evs, res, e);
+	}
+}
+
+void
+TestWife3LnSlipAndCatch()
+{
+	const double ts = Wife3TimingScale(4);
+	// Let go at 1.5, pressed again at 1.6, released on time: capped at zero.
+	{
+		LiveSession live(LnHold(1.0).notes, 1.0, 8.0, LnSpec(4));
+		const auto head = live.OnInput(0, 1.0, true);
+		EXPECT(head.size() == 1 && head[0].tier == 0 && head[0].combo == 1);
+		EXPECT(live.OnInput(0, 1.5, false).empty());
+		auto snap = live.Snapshot();
+		EXPECT(snap.combo == 1 && snap.combo_breaks == 0);
+		EXPECT(snap.counts[0] == 1 && snap.hold_drops == 0);
+		EXPECT((snap.release_counts == std::array<int32_t, 6>{}));
+		EXPECT(live.OnInput(0, 1.6, true).empty());
+		snap = live.Snapshot();
+		EXPECT(snap.combo == 1 && snap.counts[0] == 1 && snap.hold_drops == 0);
+		const auto rel = live.OnInput(0, 2.0, false);
+		EXPECT(rel.size() == 1);
+		if (rel.size() == 1) {
+			EXPECT(rel[0].is_release && !rel[0].is_miss &&
+				   !rel[0].is_hold_drop);
+			EXPECT(rel[0].tier == kWife3LnBrokenReleaseTier);
+			EXPECT(rel[0].combo == 2 && rel[0].combo_breaks == 0);
+		}
+		snap = live.Snapshot();
+		EXPECT(snap.release_counts[kWife3LnBrokenReleaseTier] == 1);
+		EXPECT(snap.combo == 2 && snap.max_combo == 2);
+		EXPECT_NEAR(snap.accuracy,
+					LnPercent(kWifeMaxPoints + kWife3LnBrokenReleaseCap, 2),
+					1e-9);
+	}
+	// The last release at 1.85 is early again and nobody follows it: judged at
+	// the hold's end on the curve, which is already below the cap.
+	{
+		LnHold h(1.0);
+		LiveSession live(h.notes, 1.0, 8.0, LnSpec(4));
+		live.OnInput(0, 1.0, true);
+		EXPECT(live.OnInput(0, 1.5, false).empty());
+		EXPECT(live.OnInput(0, 1.6, true).empty());
+		auto snap = live.Snapshot();
+		EXPECT(snap.combo == 1 && snap.combo_breaks == 0 &&
+			   snap.counts[0] == 1);
+		EXPECT(live.OnInput(0, 1.85, false).empty());
+		EXPECT(live.AdvanceTo(1.999).empty());
+		snap = live.Snapshot();
+		EXPECT(snap.combo == 1 && snap.combo_breaks == 0 &&
+			   snap.counts[0] == 1);
+		EXPECT(snap.hold_drops == 0 && snap.overholds == 0);
+		EXPECT((snap.release_counts == std::array<int32_t, 6>{}));
+		const auto due = live.AdvanceTo(2.001);
+		const int due_tier = LnTimedTier(LnRelMs(1.85, 2.0, 1.0), ts, true);
+		EXPECT(due.size() == 1);
+		if (due.size() == 1) {
+			EXPECT(due[0].is_release && !due[0].is_hold_drop &&
+				   due[0].tier == due_tier);
+			EXPECT(due[0].combo == 0 && due[0].combo_breaks == 1);
+		}
+		snap = live.Snapshot();
+		EXPECT(snap.release_counts[static_cast<size_t>(due_tier)] == 1);
+		EXPECT(snap.hold_drops == 0 && snap.combo == 0 &&
+			   snap.combo_breaks == 1);
+	}
+	{
+		LnHold h(1.0);
+		h.Release(1.5);
+		h.Press(1.6);
+		h.Release(1.85);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), 3.0, evs);
+		const double rel = LnRelMs(1.85, h.Tail(), 1.0);
+		EXPECT(LnTimedPoints(rel, ts, true) == LnTimedPoints(rel, ts, false));
+		LnExpect e;
+		e.tier = LnTimedTier(rel, ts, true);
+		e.points = LnTimedPoints(rel, ts, true);
+		e.judged_sec = h.Tail();
+		ExpectLnRelease("slip, press, early release", evs, res, e);
+		EXPECT(e.tier == 3);
+		EXPECT(res.combo == 0 && res.combo_breaks == 1);
+	}
+	// A broken hold let go early a second time, caught again and released on
+	// time stays at the cap, with one release judgment and no drop.
+	{
+		LnHold h(1.0);
+		h.Release(1.5);
+		h.Press(1.6);
+		h.Release(1.7);
+		h.Press(1.8);
+		h.Release(2.0);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), 3.0, evs);
+		LnExpect e;
+		e.tier = kWife3LnBrokenReleaseTier;
+		e.points = kWife3LnBrokenReleaseCap;
+		e.judged_sec = h.Tail();
+		ExpectLnRelease("two slips, released on time", evs, res, e);
+		EXPECT(evs.size() == 2);
+		EXPECT(res.combo == 2 && res.combo_breaks == 0);
+	}
+}
+
+void
+TestWife3LnMissedReleases()
+{
+	// Let go at 1.5 and never pressed again.
+	for (double rate : { 1.0, 1.5 }) {
+		LnHold h(rate);
+		h.Release(h.Chart(1.5));
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, rate, LnSpec(4), h.Tail() + 1.0, evs);
+		LnExpect e;
+		e.tier = 5;
+		e.points = kWifeMissWeight;
+		e.drop = true;
+		e.judged_sec = h.Chart(1.5) + kWifeHoldGraceSec * rate;
+		ExpectLnRelease("let go, never pressed", evs, res, e);
+		EXPECT(res.combo == 0 && res.combo_breaks == 1 && res.max_combo == 1);
+	}
+	// A press after the wait is a stray and changes nothing.
+	{
+		LnHold h(1.0);
+		h.Release(1.5);
+		h.Press(1.76);
+		h.Release(1.9);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), h.Tail() + 1.0, evs);
+		LnExpect e;
+		e.tier = 5;
+		e.points = kWifeMissWeight;
+		e.drop = true;
+		e.judged_sec = 1.5 + kWifeHoldGraceSec;
+		ExpectLnRelease("pressed after the wait", evs, res, e);
+		EXPECT(evs.size() == 2);
+	}
+	// Never released: judged at the end of the release window.
+	{
+		LnHold h(1.0);
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, h.inputs, 1.0, LnSpec(4), h.Tail() + 1.0, evs);
+		LnExpect e;
+		e.tier = 5;
+		e.points = kWifeMissWeight;
+		e.overhold = true;
+		e.judged_sec = h.Tail() + kWife3LnReleaseFactor * 180.0 / 1000.0;
+		ExpectLnRelease("never released", evs, res, e);
+		EXPECT(res.combo_breaks == 1);
+	}
+	// The head is never hit: both judgments are misses at the head's late edge.
+	{
+		const LnHold h(1.0);
+		std::vector<InputSample> stray = { { 0, 1.5, true },
+										   { 0, 2.0, false } };
+		std::vector<Stamped> evs;
+		const auto res =
+		  RunStamped(h.notes, stray, 1.0, LnSpec(4), h.Tail() + 1.0, evs);
+		EXPECT(evs.size() == 2);
+		if (evs.size() == 2) {
+			EXPECT(!evs[0].ev.is_release && evs[0].ev.is_miss &&
+				   evs[0].ev.tier == 5 && !evs[0].ev.is_hold_drop);
+			EXPECT(evs[1].ev.is_release && evs[1].ev.is_miss &&
+				   evs[1].ev.tier == 5 && evs[1].ev.is_hold_drop &&
+				   !evs[1].ev.is_overhold);
+			EXPECT(std::abs(evs[0].t - 1.18) <= kLnTimeTolSec);
+			EXPECT(std::abs(evs[1].t - 1.18) <= kLnTimeTolSec);
+		}
+		EXPECT(res.counts[5] == 2 && res.release_counts[5] == 1);
+		EXPECT(res.hold_drops == 1 && res.overholds == 0);
+		EXPECT_NEAR(res.accuracy, LnPercent(2.0 * kWifeMissWeight, 2), 1e-9);
+		EXPECT(res.combo == 0 && res.max_combo == 0);
+	}
+	// The session ends while a release is pending, and while the key is held.
+	{
+		LnHold h(1.0);
+		LiveSession pending(h.notes, 1.0, 8.0, LnSpec(4));
+		pending.OnInput(0, 1.0, true);
+		EXPECT(pending.OnInput(0, 1.5, false).empty());
+		const auto fin = pending.Finish();
+		EXPECT(fin.size() == 1 && fin[0].tier == 5 && fin[0].is_hold_drop &&
+			   !fin[0].is_overhold);
+		const auto snap = pending.Snapshot();
+		EXPECT(snap.hold_drops == 1 && snap.overholds == 0);
+		EXPECT_NEAR(
+		  snap.accuracy, LnPercent(kWifeMaxPoints + kWifeMissWeight, 2), 1e-9);
+
+		LiveSession held(h.notes, 1.0, 8.0, LnSpec(4));
+		held.OnInput(0, 1.0, true);
+		const auto fin_held = held.Finish();
+		EXPECT(fin_held.size() == 1 && fin_held[0].tier == 5 &&
+			   fin_held[0].is_overhold && !fin_held[0].is_hold_drop);
+		const auto snap_held = held.Snapshot();
+		EXPECT(snap_held.hold_drops == 0 && snap_held.overholds == 1);
+		EXPECT_NEAR(snap_held.accuracy,
+					LnPercent(kWifeMaxPoints + kWifeMissWeight, 2),
+					1e-9);
+
+		// A pending release in the band between the edges is judged on the
+		// curve at the end of the session, not as a drop.
+		LiveSession band(h.notes, 1.0, 8.0, LnSpec(4));
+		band.OnInput(0, 1.0, true);
+		EXPECT(band.OnInput(0, 1.85, false).empty());
+		const auto fin_band = band.Finish();
+		const double rel = LnRelMs(1.85, 2.0, 1.0);
+		EXPECT(fin_band.size() == 1 && !fin_band[0].is_hold_drop &&
+			   fin_band[0].tier == LnTimedTier(rel, 1.0, false));
+		EXPECT(band.Snapshot().hold_drops == 0);
+	}
+}
+
+void
+TestWife3LnNextHeadOnTheKey()
+{
+	const std::vector<ChartNote> notes = {
+		{ 0, 1.0, 2.0, true, false },
+		{ 0, 2.1, 2.1, false, false },
+	};
+	const double ts = Wife3TimingScale(4);
+	// The press hits the next head 170 ms early; the release that was waiting
+	// is a miss, judged first.
+	{
+		LiveSession live(notes, 1.0, 8.0, LnSpec(4));
+		live.OnInput(0, 1.0, true);
+		EXPECT(live.OnInput(0, 1.7, false).empty());
+		const auto evs = live.OnInput(0, 1.93, true);
+		EXPECT(evs.size() == 2);
+		if (evs.size() == 2) {
+			EXPECT(evs[0].is_release && evs[0].is_miss && evs[0].tier == 5 &&
+				   evs[0].is_hold_drop);
+			EXPECT(!evs[1].is_release);
+			const double head_off = LnRelMs(1.93, 2.1, 1.0);
+			EXPECT_NEAR(evs[1].offset_ms, head_off, 1e-9);
+			EXPECT(evs[1].tier == LnTapTier(head_off, ts));
+		}
+		const auto snap = live.Snapshot();
+		EXPECT(snap.hold_drops == 1);
+		EXPECT_NEAR(snap.accuracy,
+					LnPercent(kWifeMaxPoints + kWifeMissWeight +
+								Wife3Curve(LnRelMs(1.93, 2.1, 1.0), ts),
+							  3),
+					1e-9);
+	}
+	// A release 100 ms early is judged at its own offset when the next head is
+	// hit, which is not a drop and not capped.
+	{
+		LiveSession live(notes, 1.0, 8.0, LnSpec(4));
+		live.OnInput(0, 1.0, true);
+		EXPECT(live.OnInput(0, 1.9, false).empty());
+		const auto evs = live.OnInput(0, 1.95, true);
+		EXPECT(evs.size() == 2);
+		const double rel = LnRelMs(1.9, 2.0, 1.0);
+		if (evs.size() == 2) {
+			EXPECT(evs[0].is_release && !evs[0].is_hold_drop);
+			EXPECT(evs[0].tier == LnTimedTier(rel, ts, false));
+			EXPECT_NEAR(evs[0].offset_ms, rel, 1e-9);
+			EXPECT(!evs[1].is_release);
+		}
+		const auto snap = live.Snapshot();
+		EXPECT(snap.hold_drops == 0);
+		const double release_points = LnTimedPoints(rel, ts, false);
+		EXPECT(release_points < 0.0);
+		EXPECT_NEAR(snap.accuracy,
+					LnPercent(kWifeMaxPoints + release_points +
+								Wife3Curve(LnRelMs(1.95, 2.1, 1.0), ts),
+							  3),
+					1e-9);
+	}
+}
+
+void
+TestWife3LnNoReplayFallback()
+{
+	const std::vector<double> offsets = { 0.004, -0.020, 0.050 };
+	const auto ln =
+	  EvaluateTapOffsetsFallback(offsets, 1, 2, 1, 1.0, 8.0, LnSpec(4));
+	EXPECT(!ln.valid);
+	EXPECT(ln.source == "tap_offsets");
+	EXPECT(!ln.has_timed_ln);
+	EXPECT(ln.metadata.family == Family::Wife3Ln);
+	EXPECT(ln.metadata.full_label == "Wife3 LN J4");
+	const auto wife = EvaluateTapOffsetsFallback(
+	  offsets, 1, 2, 1, 1.0, 8.0, RulesetSpec{ Family::Wife3, 4 });
+	EXPECT(wife.valid);
+}
+
+// A roll is judged under Wife3Ln exactly as under Wife3: no release judgment,
+// a re-press inside the grace is free, a drop costs the flat drop weight.
+void
+TestWife3LnRollsMatchWife3()
+{
+	const std::vector<ChartNote> notes = {
+		{ 0, 1.0, 1.0, false, false },
+		{ 1, 2.0, 3.0, true, false, true },
+		{ 2, 4.0, 5.0, true, false, true },
+		{ 3, 6.0, 7.0, true, false, true },
+		{ 0, 8.0, 9.0, true, false, true },
+		{ 1, 10.0, 11.0, true, false, true },
+		{ 2, 12.0, 13.0, true, false, true },
+	};
+	const std::vector<InputSample> inputs = {
+		{ 0, 1.010, true },
+		{ 0, 1.050, false },
+		// let go early, pressed again inside the grace, released on time
+		{ 1, 2.000, true },
+		{ 1, 2.400, false },
+		{ 1, 2.500, true },
+		{ 1, 3.000, false },
+		// pressed again after the grace
+		{ 2, 4.000, true },
+		{ 2, 4.300, false },
+		{ 2, 4.700, true },
+		{ 2, 5.000, false },
+		// let go and never pressed again
+		{ 3, 6.000, true },
+		{ 3, 6.300, false },
+		// held through the tail and released late
+		{ 0, 8.000, true },
+		{ 0, 9.100, false },
+		// the roll at 10.0 gets no press at all; the roll at 12.0 is held 20 ms
+		// past its end
+		{ 2, 12.020, true },
+		{ 2, 13.020, false },
+	};
+	for (int judge : { 4, 7 }) {
+		for (double rate : { 1.0, 1.5 }) {
+			std::vector<ChartNote> scaled = notes;
+			for (auto& n : scaled) {
+				n.head_sec *= rate;
+				n.tail_sec *= rate;
+			}
+			std::vector<InputSample> scaled_in = inputs;
+			for (auto& in : scaled_in) {
+				in.time_sec *= rate;
+			}
+			std::vector<JudgementEvent> wife_evs;
+			std::vector<JudgementEvent> ln_evs;
+			EvaluationResult wife{};
+			EvaluationResult ln{};
+			EXPECT(RunLiveVsReplayCase(scaled,
+									   scaled_in,
+									   {},
+									   rate,
+									   8.0,
+									   RulesetSpec{ Family::Wife3, judge },
+									   &wife,
+									   nullptr,
+									   &wife_evs));
+			EXPECT(RunLiveVsReplayCase(scaled,
+									   scaled_in,
+									   {},
+									   rate,
+									   8.0,
+									   LnSpec(judge),
+									   &ln,
+									   nullptr,
+									   &ln_evs));
+			EXPECT(wife.hold_drops >= 3);
+			EXPECT(ln.counts == wife.counts);
+			EXPECT(ln.release_counts == wife.release_counts);
+			EXPECT(ln.hold_drops == wife.hold_drops);
+			EXPECT(ln.overholds == wife.overholds);
+			EXPECT(ln.combo == wife.combo && ln.max_combo == wife.max_combo);
+			EXPECT(ln.combo_breaks == wife.combo_breaks);
+			EXPECT(ln.accuracy == wife.accuracy);
+			EXPECT(ln.mean_ms == wife.mean_ms && ln.sd_ms == wife.sd_ms);
+			EXPECT(ln_evs.size() == wife_evs.size());
+			for (size_t i = 0; i < std::min(ln_evs.size(), wife_evs.size());
+				 ++i) {
+				EXPECT(EventsMatch(ln_evs[i], wife_evs[i]));
+			}
+		}
+	}
+}
+
+// Only a true hold has a release of its own: the hold adds a release judgment
+// and its maximum, the roll beside it adds neither.
+void
+TestWife3LnHoldBesideRoll()
+{
+	const double ts = Wife3TimingScale(4);
+	const std::vector<ChartNote> notes = {
+		{ 0, 1.0, 2.0, true, false, false },
+		{ 1, 1.0, 2.0, true, false, true },
+	};
+	const std::vector<InputSample> inputs = {
+		{ 0, 1.0, true },
+		{ 1, 1.0, true },
+		{ 0, 1.95, false },
+		{ 1, 1.95, false },
+	};
+	std::vector<JudgementEvent> evs;
+	EvaluationResult res{};
+	EXPECT(RunLiveVsReplayCase(
+	  notes, inputs, {}, 1.0, 8.0, LnSpec(4), &res, nullptr, &evs));
+	int release_events = 0;
+	for (const auto& e : evs) {
+		if (e.is_release) {
+			++release_events;
+			EXPECT(e.col == 0);
+		}
+	}
+	EXPECT(release_events == 1);
+	int32_t release_total = 0;
+	int32_t count_total = 0;
+	for (size_t t = 0; t < 6; ++t) {
+		release_total += res.release_counts[t];
+		count_total += res.counts[t];
+	}
+	EXPECT(release_total == 1 && count_total == 3);
+	EXPECT(res.hold_drops == 0 && res.overholds == 0);
+	const double rel = LnRelMs(1.95, 2.0, 1.0);
+	// The roll's release at 1.95 is 50 ms early, which Wife3 lets go for free.
+	EXPECT_NEAR(
+	  res.accuracy,
+	  LnPercent(2.0 * kWifeMaxPoints + LnTimedPoints(rel, ts, false), 3),
+	  1e-9);
+}
+
+// A chart of holds and taps whose inputs let go early, press again on both
+// sides of the wait, run into the next head, and stop part way.
+void
+GenerateLnScenario(SplitMix64& rng,
+				   double rate,
+				   std::vector<ChartNote>& notes,
+				   std::vector<InputSample>& inputs,
+				   std::vector<double>& ticks)
+{
+	notes.clear();
+	inputs.clear();
+	ticks.clear();
+	constexpr std::array<double, 6> kGaps = { 0.01,	 0.2,	 0.249,
+											  0.250, 0.2505, 0.4 };
+	const int cols = rng.NextInt(1, 4);
+	for (int c = 0; c < cols; ++c) {
+		double head = 0.4 + 0.1 * static_cast<double>(rng.NextInt(0, 4));
+		double free_at = 0.0;
+		const int count = rng.NextInt(2, 5);
+		for (int i = 0; i < count; ++i) {
+			const bool is_hold = rng.NextBool(0.75);
+			const bool is_roll = is_hold && rng.NextBool(0.3);
+			const double dur = is_hold ? rng.NextDouble(0.3, 1.2) * rate : 0.0;
+			const double tail = head + dur;
+			notes.push_back(
+			  ChartNote{ c, head, tail, is_hold, false, is_roll });
+			if (!rng.NextBool(0.10)) {
+				double t = std::max(free_at + 0.005,
+									head + rng.NextDouble(-0.12, 0.12) * rate);
+				inputs.push_back(InputSample{ c, t, true });
+				if (!is_hold) {
+					t += rng.NextDouble(0.01, 0.06);
+					inputs.push_back(InputSample{ c, t, false });
+					free_at = t;
+				} else {
+					const int slips = rng.NextInt(0, 3);
+					for (int s = 0; s < slips; ++s) {
+						const double let_go =
+						  t + rng.NextDouble(0.02, 0.5) * rate;
+						if (let_go >= tail) {
+							break;
+						}
+						inputs.push_back(InputSample{ c, let_go, false });
+						const double gap =
+						  rng.NextBool(0.5)
+							? rng.NextDouble(0.01, 0.45) * rate
+							: kGaps[static_cast<size_t>(rng.NextInt(0, 5))] *
+								rate;
+						t = let_go + gap;
+						inputs.push_back(InputSample{ c, t, true });
+					}
+					if (rng.NextBool(0.12)) {
+						free_at = t;
+					} else {
+						const double r = std::max(
+						  t + 0.005, tail + rng.NextDouble(-0.32, 0.32) * rate);
+						inputs.push_back(InputSample{ c, r, false });
+						free_at = r;
+					}
+				}
+			}
+			head = tail + rng.NextDouble(0.02, 0.5) * rate;
+		}
+	}
+	std::stable_sort(inputs.begin(),
+					 inputs.end(),
+					 [](const InputSample& a, const InputSample& b) {
+						 return a.time_sec < b.time_sec;
+					 });
+	if (rng.NextBool(0.25)) {
+		const double cutoff = rng.NextDouble(0.8, 3.0) * rate;
+		inputs.erase(std::remove_if(inputs.begin(),
+									inputs.end(),
+									[cutoff](const InputSample& s) {
+										return s.time_sec > cutoff;
+									}),
+					 inputs.end());
+	}
+	const int n_ticks = rng.NextInt(10, 50);
+	for (int k = 0; k < n_ticks; ++k) {
+		ticks.push_back(rng.NextDouble(0.0, 8.0) * rate);
+	}
+	std::sort(ticks.begin(), ticks.end());
+}
+
+// Every hold gets exactly one release judgment, whatever the inputs do, and
+// at most one of a drop and an overhold.
+void
+TestWife3LnRandomReleases()
+{
+	constexpr int kNumRuns = 600;
+	constexpr double kTimeoutSec = 8.0;
+	SplitMix64 rng(0x5EEDF00DBA5EULL);
+	const auto start = std::chrono::steady_clock::now();
+	std::vector<ChartNote> notes;
+	std::vector<InputSample> inputs;
+	std::vector<double> ticks;
+	for (int run = 0; run < kNumRuns; ++run) {
+		const double elapsed = std::chrono::duration<double>(
+								 std::chrono::steady_clock::now() - start)
+								 .count();
+		EXPECT(elapsed < kTimeoutSec);
+		if (elapsed >= kTimeoutSec) {
+			return;
+		}
+		const double rate = rng.NextDouble(0.5, 2.2);
+		GenerateLnScenario(rng, rate, notes, inputs, ticks);
+		const RulesetSpec spec{
+			Family::Wife3Ln, rng.NextInt(4, 9), 8.0, rng.NextBool()
+		};
+		EvaluationResult live_res{};
+		if (!RunLiveVsReplayCase(
+			  notes, inputs, ticks, rate, 8.0, spec, &live_res)) {
+			ShrinkAndPrintCounterexample(notes, inputs, ticks, rate, 8.0, spec);
+			return;
+		}
+		// Every head is judged; only a true hold has a release of its own.
+		int32_t holds = 0;
+		int32_t rolls = 0;
+		int32_t taps = 0;
+		for (const auto& n : notes) {
+			if (n.is_hold && n.is_roll) {
+				++rolls;
+			} else if (n.is_hold) {
+				++holds;
+			} else if (!n.is_mine) {
+				++taps;
+			}
+		}
+		int32_t release_total = 0;
+		int32_t count_total = 0;
+		for (size_t t = 0; t < 6; ++t) {
+			release_total += live_res.release_counts[t];
+			count_total += live_res.counts[t];
+		}
+		const bool invariant_ok =
+		  release_total == holds &&
+		  count_total == taps + holds + rolls + holds &&
+		  live_res.hold_drops + live_res.overholds <= holds + rolls &&
+		  live_res.overholds <= holds &&
+		  live_res.release_counts[5] <=
+			live_res.hold_drops + live_res.overholds;
+		EXPECT(invariant_ok);
+		if (!invariant_ok) {
+			ShrinkAndPrintCounterexample(notes, inputs, ticks, rate, 8.0, spec);
+			return;
+		}
+	}
+}
+
 } // namespace
 
 int
@@ -1578,6 +2631,19 @@ main()
 	TestRapidMultiDropsAndMissedHeadMidBody();
 	TestChordLnPartialDropAndWifeScBoundaries();
 	TestRollsUnderOsuStyleRulesets();
+	TestWife3LnParsingAndLabels();
+	TestWife3LnTapOnlyMatchesWife3();
+	TestWife3LnFinalReleases();
+	TestWife3LnSecondChanceEdge();
+	TestWife3LnUnrescuedEarlyReleases();
+	TestWife3LnWindowEdge();
+	TestWife3LnSlipAndCatch();
+	TestWife3LnMissedReleases();
+	TestWife3LnNextHeadOnTheKey();
+	TestWife3LnNoReplayFallback();
+	TestWife3LnRollsMatchWife3();
+	TestWife3LnHoldBesideRoll();
+	TestWife3LnRandomReleases();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "FAILED: %d assertions failed\n", g_failures);
 		return EXIT_FAILURE;
