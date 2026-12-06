@@ -706,6 +706,9 @@ ProfileManager::FormatRulesetId(const RulesetEngine::RulesetSpec& spec)
 	switch (spec.family) {
 		case RulesetEngine::Family::Wife3:
 			return "wife3:j" + std::to_string(spec.judge);
+		case RulesetEngine::Family::Wife3Ln:
+			return std::string(RulesetEngine::FamilyToString(spec.family)) +
+				   ":j" + std::to_string(spec.judge);
 		case RulesetEngine::Family::OsuManiaV1:
 			if (spec.auto_od) {
 				return "osu_v1:auto";
