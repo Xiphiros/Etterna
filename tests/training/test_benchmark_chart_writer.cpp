@@ -2,10 +2,10 @@
 // sources: src/Etterna/Models/Training/BenchmarkChartWriter.cpp
 //
 // Standalone test of the benchmark chart writer: the header text, the steps
-// type, and the note rows of all 980 charts against
+// type, and the note rows of all 1060 charts against
 // tests/training/benchmark_keys.tsv and tests/training/benchmark_keys_added.tsv
-// for the 735 four-key charts and tests/training/benchmark_keys_7k.tsv for the
-// 245 seven-key ones. Run from the repository root.
+// for the 795 four-key charts and tests/training/benchmark_keys_7k.tsv for the
+// 265 seven-key ones. Run from the repository root.
 
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
 #include "sha1_for_tests.h"
@@ -16,6 +16,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -296,6 +297,58 @@ testNoteRows()
 			   "one bar has no separator");
 }
 
+// The charts at the lowest tempo are ordinary files: a four-key and a
+// seven-key one carry the tempo, the steps type and the same note rows as the
+// chart of their family at 60 BPM.
+void
+testLowestTempoFiles(const std::vector<Benchmark::Chart>& catalog,
+					 const Benchmark::ChartFileOptions& options)
+{
+	const std::vector<std::pair<std::string, std::string>> wanted = {
+		{ "4k", "dance-single" },
+		{ "7k", "kb7-single" },
+	};
+	for (const auto& [keyMode, stepsType] : wanted) {
+		const Benchmark::Chart* slow = nullptr;
+		const Benchmark::Chart* base = nullptr;
+		for (const auto& chart : catalog) {
+			if (chart.keyMode != keyMode) {
+				continue;
+			}
+			if (slow == nullptr && chart.bpm == 40) {
+				slow = &chart;
+			}
+			if (slow != nullptr && base == nullptr && chart.bpm == 60 &&
+				chart.pillarId == slow->pillarId && chart.hand == slow->hand &&
+				chart.centerKeyHand == slow->centerKeyHand) {
+				base = &chart;
+			}
+		}
+		check(slow != nullptr && base != nullptr,
+			  "a chart at 40 and at 60 BPM in " + keyMode);
+		if (slow == nullptr || base == nullptr || slow->layout == nullptr) {
+			continue;
+		}
+		const auto sm = Benchmark::writeChartFile(*slow, options);
+		check(sm.find("#BPMS:0.000=40.000;\n") != std::string::npos,
+			  "tempo tag at 40 BPM in " + keyMode);
+		check(sm.find("     " + stepsType + ":\n") != std::string::npos,
+			  "steps type at 40 BPM in " + keyMode);
+		check(sm.size() > 0 && sm.compare(sm.size() - 3, 3, "\n;\n") == 0,
+			  "the file at 40 BPM ends its notes in " + keyMode);
+		int slowLines = 0;
+		int baseLines = 0;
+		const auto slowNotes = noteRowsText(sm, slowLines);
+		const auto baseNotes =
+		  noteRowsText(Benchmark::writeChartFile(*base, options), baseLines);
+		check(!slowNotes.empty() && slowNotes == baseNotes,
+			  "the notes at 40 BPM equal those at 60 BPM in " + keyMode);
+		checkEqual(slowLines, baseLines, "note lines at 40 BPM in " + keyMode);
+		check(slow->chartKey != base->chartKey,
+			  "the chart key depends on the tempo in " + keyMode);
+	}
+}
+
 } // namespace
 
 int
@@ -308,17 +361,17 @@ main()
 
 	std::map<Key, FixtureRow> fixture;
 	checkEqual(loadFixtureFile("tests/training/benchmark_keys.tsv", fixture),
-			   size_t(539),
+			   size_t(583),
 			   "rows of the first reference file");
 	checkEqual(
 	  loadFixtureFile("tests/training/benchmark_keys_added.tsv", fixture),
-	  size_t(196),
+	  size_t(212),
 	  "rows of the second reference file");
-	checkEqual(fixture.size(), size_t(735), "fixture row count");
+	checkEqual(fixture.size(), size_t(795), "fixture row count");
 	std::map<std::string, FixtureRow> sevenKeyFixture;
 	checkEqual(loadSevenKeyFixture("tests/training/benchmark_keys_7k.tsv",
 								   sevenKeyFixture),
-			   size_t(245),
+			   size_t(265),
 			   "rows of the seven-key reference file");
 
 	Benchmark::ChartFileOptions options;
@@ -328,7 +381,7 @@ main()
 	options.description = "Desc";
 
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(980), "catalog size");
+	checkEqual(catalog.size(), size_t(1060), "catalog size");
 	size_t fourKeyFiles = 0;
 	size_t sevenKeyFiles = 0;
 	for (const auto& chart : catalog) {
@@ -403,8 +456,10 @@ main()
 					   "notes sha1 of " + chart.title);
 		}
 	}
-	checkEqual(fourKeyFiles, size_t(735), "four-key files");
-	checkEqual(sevenKeyFiles, size_t(245), "seven-key files");
+	checkEqual(fourKeyFiles, size_t(795), "four-key files");
+	checkEqual(sevenKeyFiles, size_t(265), "seven-key files");
+
+	testLowestTempoFiles(catalog, options);
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
