@@ -27,7 +27,8 @@ struct ChartFileOptions
 
 /** The note rows of a chart as the .sm notes body: bars of rowsPerBar rows,
  * one row per line, bars separated by a line holding ",", ending with a line
- * holding ";". Lines end with '\n'. */
+ * holding ";". Lines end with '\n'. Rows are written as given, so the head and
+ * tail cells of a long note reach the file as the .sm format has them. */
 auto
 writeNoteRows(const std::vector<std::string>& rows) -> std::string;
 
