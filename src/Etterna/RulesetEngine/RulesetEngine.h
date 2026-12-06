@@ -15,8 +15,32 @@ enum class Family
 	OsuManiaV1,
 	OsuManiaLazer,
 	EtternaSC,
-	Quaver
+	Quaver,
+	// Wife3 scoring, with the release of a hold timed and scored as a note of
+	// its own.
+	Wife3Ln
 };
+
+// The families that score taps, mines and hold heads by the Wife curve.
+constexpr auto
+IsWifeFamily(Family family) -> bool
+{
+	return family == Family::Wife3 || family == Family::Wife3Ln;
+}
+
+inline constexpr double kWifeMaxPoints = 2.0;
+inline constexpr double kWifeMissWeight = -5.5;
+// Real-time span after an early release within which a press continues the
+// hold, before it is scaled by the music rate.
+inline constexpr double kWifeHoldGraceSec = 0.250;
+// Wife3Ln reads the Wife curve at the release offset divided by this factor,
+// and the release window is this factor times the tap window.
+inline constexpr double kWife3LnReleaseFactor = 1.5;
+// Points a release can score once the hold has been let go early and pressed
+// again.
+inline constexpr double kWife3LnBrokenReleaseCap = 0.0;
+// Best tier such a release can get: W3, the worst tier that keeps the combo.
+inline constexpr int kWife3LnBrokenReleaseTier = 2;
 
 struct RulesetSpec
 {
@@ -48,7 +72,8 @@ struct ChartNote
 	bool is_hold = false;
 	bool is_mine = false;
 	// A hold the player keeps alive by re-tapping. Only meaningful with
-	// is_hold, and ignored by the Wife3 family.
+	// is_hold. The Wife families score it as Wife3 scores a hold, so under
+	// Wife3Ln it has no release judgment of its own.
 	bool is_roll = false;
 };
 
@@ -181,6 +206,9 @@ class LiveSession
 		double head_offset_ms = 0.0;
 		int head_tier = 5;
 		bool tail_judged = false;
+		// Wife3Ln only: a roll, which is judged as Wife3 judges every hold,
+		// with no release of its own.
+		bool wife_roll = false;
 	};
 
 	struct MineNote
@@ -200,9 +228,23 @@ class LiveSession
 		HoldState hold_state = HoldState::None;
 		size_t hold_note_idx = 0;
 		double wife_drop_deadline_sec = 0.0;
+		// Wife3Ln: offset in ms of a release that waits for a press, and
+		// whether the hold has been let go and pressed again since its head.
+		double ln_pending_release_ms = 0.0;
+		bool ln_broken = false;
 		// Song time at which the active roll runs out of life without
 		// another press.
 		double roll_deadline_sec = 0.0;
+	};
+
+	// How a Wife3Ln release was judged: timed on the curve; dropped, when the
+	// player let go and never regained the hold or never hit its head; or a
+	// key still down past the release window.
+	enum class ReleaseEnd
+	{
+		Timed,
+		Dropped,
+		Overheld
 	};
 
 	enum class DueKind
@@ -246,6 +288,10 @@ class LiveSession
 	auto CurrentAccuracy() const -> double;
 	auto CurrentSd() const -> double;
 	auto KeepsComboTier(int tier) const -> bool;
+	auto SecondChanceEdgeMs() const -> double;
+	auto UsesWife3Hold(const ColNote& note) const -> bool;
+	auto UsesTimedRelease(const ColNote& note) const -> bool;
+	auto ActiveHoldUsesWife3(const ColumnState& cs) const -> bool;
 	void IncrementCombo();
 	void BreakCombo();
 	auto MakeEvent(int32_t col,
@@ -268,6 +314,16 @@ class LiveSession
 							bool expired,
 							bool overheld,
 							std::vector<JudgementEvent>& out);
+	void ResolveWifeLnRelease(int32_t col,
+							  double rel_ms,
+							  bool overheld,
+							  std::vector<JudgementEvent>& out);
+	void ScoreWifeLnRelease(int32_t col,
+							int tier,
+							double points,
+							double offset_ms,
+							ReleaseEnd end,
+							std::vector<JudgementEvent>& out);
 	void ResolveRollTail(int32_t col, std::vector<JudgementEvent>& out);
 	void KillActiveHold(int32_t col, std::vector<JudgementEvent>& out);
 	auto FindHitCandidate(ColumnState& cs, double time_sec) -> int64_t;
@@ -276,6 +332,8 @@ class LiveSession
 	TimingConfig cfg_;
 	double rate_ = 1.0;
 	double roll_window_sec_ = 0.0;
+	double hold_grace_sec_ = 0.0;
+	double release_window_sec_ = 0.0;
 	double last_advance_sec_ = 0.0;
 	std::vector<ColumnState> columns_;
 	std::array<int32_t, 6> counts_{};
