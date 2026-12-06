@@ -302,6 +302,16 @@ soundsDuringPlay(const StoryboardSample& sample) -> bool
 	return sample.layer != StoryLayer::Fail && sample.volume > 0;
 }
 
+/* Tells whether a song's storyboard sounds join its sound chain. Over music
+ * they are mostly hit sounds a mapper placed by time, so they follow the
+ * chart hit sounds preference. A song without a music file has no other
+ * sound, so its storyboard sounds play whatever the preference says. */
+inline auto
+storyboardSoundsPlay(bool chartHitSounds, bool hasMusic) -> bool
+{
+	return chartHitSounds || !hasMusic;
+}
+
 /* Returns the file a sound name stands for, or an empty string. `exists` is
  * called with a path relative to the song folder and tells whether a sound
  * file is there; the engine answers it case-insensitively. Candidates are
