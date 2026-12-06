@@ -8,6 +8,7 @@
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "sha1_for_tests.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -1117,6 +1118,539 @@ testTempoLadder(const std::vector<Benchmark::Chart>& catalog)
 	}
 }
 
+using Rows = std::vector<std::string>;
+using Benchmark::LoopError;
+
+void
+testParseLongNotes()
+{
+	const auto accepts = [](const std::string& loop,
+							const Rows& want,
+							int columns = Benchmark::columnCount) {
+		check(Benchmark::checkLoop(loop, columns) == LoopError::none,
+			  "loop is accepted: " + loop);
+		check(Benchmark::parseLoop(loop, columns) == want,
+			  "rows of the loop " + loop);
+	};
+	const auto rejects = [](const std::string& loop,
+							LoopError want,
+							int columns = Benchmark::columnCount) {
+		check(Benchmark::checkLoop(loop, columns) == want,
+			  "loop is rejected for the expected reason: " + loop);
+		check(Benchmark::parseLoop(loop, columns).empty(),
+			  "a rejected loop has no rows: " + loop);
+	};
+
+	// A long note beside taps, and a long note pressed with a tap.
+	accepts("{1:7}.2.3.2..",
+			{ "2000", "0100", "0000", "0010", "0000", "0100", "0000", "3000" });
+	accepts("{1:4}2.......",
+			{ "2100", "0000", "0000", "0000", "3000", "0000", "0000", "0000" });
+	// The head goes on the row of a rest, a tap or a chord, and several heads
+	// may precede one cell.
+	accepts("{1:7}{4:7}.2.3.2..",
+			{ "2002", "0100", "0000", "0010", "0000", "0100", "0000", "3003" });
+	accepts("{1:3}.2..", { "2000", "0100", "0000", "3000" });
+	accepts("{1:3} .2..", { "2000", "0100", "0000", "3000" });
+	accepts("{1:2}.{2:2}...", { "2000", "0200", "3000", "0300" });
+	// A mirrored hand: the same shape on the right keys.
+	accepts("{4:3}.3..", { "0002", "0010", "0000", "0003" });
+	// The center key of the seven-key mode is a key like the others.
+	accepts("{4:2}..[17]", { "0002000", "0000000", "1003001" }, 7);
+	accepts("{7:3}....", { "0000002", "0000000", "0000000", "0000003" }, 7);
+	// The tail may be the last row of the loop, and a length of one is a long
+	// note.
+	accepts(".{2:1}..", { "0000", "0200", "0300" });
+	// A note may precede the head on its key, follow the tail, and the next
+	// head may start on the row after a tail.
+	accepts("1{1:2}...", { "1000", "2000", "0000", "3000" });
+	accepts("{1:1}..1", { "2000", "3000", "1000" });
+	accepts("{1:1}..{1:1}..", { "2000", "3000", "2000", "3000" });
+	// A stray closing brace is a character that names nothing, like any other.
+	accepts("2}1", { "0100", "1000" });
+
+	rejects("{1:0}.2..", LoopError::zeroLength);
+	rejects("{1:00}.2..", LoopError::zeroLength);
+	rejects("{1:4}.2.", LoopError::tailOutsideLoop);
+	rejects("{1:3}.2.", LoopError::tailOutsideLoop);
+	rejects("{1:1}.", LoopError::tailOutsideLoop);
+	rejects("{1:3}.1..", LoopError::keyBusy);
+	rejects("{1:2}..1", LoopError::keyBusy);
+	rejects("{1:2}1..", LoopError::keyBusy);
+	rejects("{1:2}[12]..", LoopError::keyBusy);
+	rejects("{1:2}.[13].", LoopError::keyBusy);
+	rejects("{1:3}.{1:1}...", LoopError::keyBusy);
+	rejects("{1:2}{1:3}....", LoopError::keyBusy);
+	rejects("{1:1}.{1:1}.", LoopError::keyBusy);
+	rejects("{1:3", LoopError::malformedLongNote);
+	rejects("{1}.", LoopError::malformedLongNote);
+	rejects("{1:}.", LoopError::malformedLongNote);
+	rejects("{:3}.", LoopError::malformedLongNote);
+	rejects("{x:3}.", LoopError::malformedLongNote);
+	rejects("{1 :3}.", LoopError::malformedLongNote);
+	rejects("{1:-1}.", LoopError::malformedLongNote);
+	rejects("{1:2x}.", LoopError::malformedLongNote);
+	rejects("{1:12345}.", LoopError::malformedLongNote);
+	rejects("{5:3}....", LoopError::malformedLongNote);
+	rejects("{8:3}....", LoopError::malformedLongNote, 7);
+	rejects("{1:3}", LoopError::malformedLongNote);
+	rejects("{1:3}  ", LoopError::malformedLongNote);
+	rejects("2.{1:3}", LoopError::malformedLongNote);
+	rejects("[{1:2}]", LoopError::malformedLongNote);
+
+	check(Benchmark::parseLoop("{1:2}...", 0).empty(),
+		  "a width of zero names no key for a long note");
+	const Benchmark::NotePos tap{ 1, 24, 1 };
+	checkEqual(tap.durationNoteRows, 0, "a tap has no duration");
+}
+
+void
+testSectionRules()
+{
+	const auto check6 = [](int bars) {
+		return Benchmark::checkSection({ "s", 1, "{1:2}.2.2..", bars });
+	};
+	// Six rows per repetition: only a whole number of them fits 16 rows per
+	// bar.
+	check(check6(3) == LoopError::none, "three bars hold eight repetitions");
+	check(check6(0) == LoopError::none, "no bars cut nothing");
+	check(check6(-1) == LoopError::none, "negative bars cut nothing");
+	check(check6(1) == LoopError::partialRepetition,
+		  "one bar would cut a long note");
+	check(check6(2) == LoopError::partialRepetition,
+		  "two bars would cut a long note");
+	check(Benchmark::checkSection({ "s", 1, "{1:3}.2..", 1 }) ==
+			LoopError::none,
+		  "a loop of four rows fits a bar");
+	check(Benchmark::checkSection({ "s", 1, "{1:7}.2.3.2..", 1 }) ==
+			LoopError::none,
+		  "a loop of eight rows fits a bar");
+	// A tap-only loop may be cut where the section ends.
+	check(Benchmark::checkSection({ "s", 1, "[12]12[12]21", 1 }) ==
+			LoopError::none,
+		  "a tap-only loop may be cut");
+	check(Benchmark::checkSection({ "s", 1, "", 1 }) == LoopError::none,
+		  "an empty loop is no error");
+	check(Benchmark::checkSection({ "s", 1, "{1:0}.", 1 }) ==
+			LoopError::zeroLength,
+		  "a loop error is a section error");
+	check(Benchmark::checkSection({ "s", 1, "{4:4}.....", 1 }, 7) ==
+			LoopError::partialRepetition,
+		  "five rows do not fit a bar in seven keys");
+	check(Benchmark::checkSection({ "s", 1, "{4:4}.....", 5 }, 7) ==
+			LoopError::none,
+		  "five bars hold sixteen repetitions");
+
+	// A family with a rejected section lays that section out as rest rows.
+	Benchmark::FamilyDef family;
+	family.pillarId = "p";
+	family.hand = "left";
+	family.titleStem = "Left P";
+	family.sections = { { "cut", 1, "{1:2}.2.2..", 1 }, { "ok", 2, "21", 1 } };
+	const auto layout = Benchmark::buildLayout(family);
+	checkEqual(layout.rows.size(), size_t(32), "rows of a family with a cut");
+	checkEqual(
+	  layout.sections.size(), size_t(2), "spans of a family with a cut");
+	if (layout.rows.size() == 32) {
+		check(std::all_of(layout.rows.begin(),
+						  layout.rows.begin() + 16,
+						  [](const std::string& row) { return row == "0000"; }),
+			  "a rejected section is rest rows");
+		checkEqual(layout.rows[16], "0100", "the next section is laid out");
+	}
+	checkEqual(layout.notes.size(), size_t(16), "notes of the other section");
+}
+
+/* A long note of one loop repetition: the column, the loop row of its head, and
+ * the rows to its tail (0 for a tap). */
+struct LoopNote
+{
+	int col;
+	int row;
+	int length;
+};
+
+struct LongNoteCase
+{
+	std::string label;
+	std::string keyMode;
+	std::string hand;
+	std::string loopA;
+	Rows periodA;
+	std::vector<LoopNote> notesA;
+	std::string loopB;
+	Rows periodB;
+	std::vector<LoopNote> notesB;
+};
+
+/* The rows of one repetition: `given` by loop row, every other row empty. */
+auto
+periodOf(size_t length,
+		 size_t columns,
+		 const std::map<size_t, std::string>& given) -> Rows
+{
+	Rows rows(length, std::string(columns, '0'));
+	for (const auto& [row, cells] : given) {
+		rows[row] = cells;
+	}
+	return rows;
+}
+
+auto
+longNoteCases() -> std::vector<LongNoteCase>
+{
+	return {
+		{ "left 4k",
+		  "4k",
+		  "left",
+		  "{1:7}.2.2.2..",
+		  periodOf(8,
+				   4,
+				   { { 0, "2000" },
+					 { 1, "0100" },
+					 { 3, "0100" },
+					 { 5, "0100" },
+					 { 7, "3000" } }),
+		  { { 0, 0, 7 }, { 1, 1, 0 }, { 1, 3, 0 }, { 1, 5, 0 } },
+		  "{1:4}2.......",
+		  periodOf(8, 4, { { 0, "2100" }, { 4, "3000" } }),
+		  { { 0, 0, 4 }, { 1, 0, 0 } } },
+		{ "right 4k",
+		  "4k",
+		  "right",
+		  "{3:7}.4.4.4..",
+		  periodOf(8,
+				   4,
+				   { { 0, "0020" },
+					 { 1, "0001" },
+					 { 3, "0001" },
+					 { 5, "0001" },
+					 { 7, "0030" } }),
+		  { { 2, 0, 7 }, { 3, 1, 0 }, { 3, 3, 0 }, { 3, 5, 0 } },
+		  "{3:4}4.......",
+		  periodOf(8, 4, { { 0, "0021" }, { 4, "0030" } }),
+		  { { 2, 0, 4 }, { 3, 0, 0 } } },
+		{ "both 4k",
+		  "4k",
+		  "both",
+		  "{1:7}.2.3.2..",
+		  periodOf(8,
+				   4,
+				   { { 0, "2000" },
+					 { 1, "0100" },
+					 { 3, "0010" },
+					 { 5, "0100" },
+					 { 7, "3000" } }),
+		  { { 0, 0, 7 }, { 1, 1, 0 }, { 2, 3, 0 }, { 1, 5, 0 } },
+		  "{1:4}[34].......",
+		  periodOf(8, 4, { { 0, "2011" }, { 4, "3000" } }),
+		  { { 0, 0, 4 }, { 2, 0, 0 }, { 3, 0, 0 } } },
+		{ "left 7k",
+		  "7k",
+		  "left",
+		  "{1:7}.2.3.2..",
+		  periodOf(8,
+				   7,
+				   { { 0, "2000000" },
+					 { 1, "0100000" },
+					 { 3, "0010000" },
+					 { 5, "0100000" },
+					 { 7, "3000000" } }),
+		  { { 0, 0, 7 }, { 1, 1, 0 }, { 2, 3, 0 }, { 1, 5, 0 } },
+		  "{1:4}2.......",
+		  periodOf(8, 7, { { 0, "2100000" }, { 4, "3000000" } }),
+		  { { 0, 0, 4 }, { 1, 0, 0 } } },
+		{ "right 7k",
+		  "7k",
+		  "right",
+		  "{5:7}.6.7.6..",
+		  periodOf(8,
+				   7,
+				   { { 0, "0000200" },
+					 { 1, "0000010" },
+					 { 3, "0000001" },
+					 { 5, "0000010" },
+					 { 7, "0000300" } }),
+		  { { 4, 0, 7 }, { 5, 1, 0 }, { 6, 3, 0 }, { 5, 5, 0 } },
+		  "{7:4}6.......",
+		  periodOf(8, 7, { { 0, "0000012" }, { 4, "0000003" } }),
+		  { { 5, 0, 0 }, { 6, 0, 4 } } },
+		// The center key holds, and both hands play around it.
+		{ "both 7k",
+		  "7k",
+		  "both",
+		  "{4:7}.2.6.2..",
+		  periodOf(8,
+				   7,
+				   { { 0, "0002000" },
+					 { 1, "0100000" },
+					 { 3, "0000010" },
+					 { 5, "0100000" },
+					 { 7, "0003000" } }),
+		  { { 3, 0, 7 }, { 1, 1, 0 }, { 5, 3, 0 }, { 1, 5, 0 } },
+		  "{4:4}[17].......",
+		  periodOf(8, 7, { { 0, "1002001" }, { 4, "0003000" } }),
+		  { { 0, 0, 0 }, { 3, 0, 4 }, { 6, 0, 0 } } },
+	};
+}
+
+void
+testLongNoteLayout()
+{
+	for (const auto& c : longNoteCases()) {
+		const auto label = "family " + c.label;
+		Benchmark::FamilyDef family;
+		family.pillarId = "holdtest";
+		family.hand = c.hand;
+		family.titleStem = "Test " + c.label;
+		family.leadInBars = 1;
+		family.restBars = 1;
+		family.keyMode = c.keyMode;
+		family.sections = { { "a", 1, c.loopA, 2 }, { "b", 2, c.loopB, 2 } };
+		const auto* keyMode = Benchmark::findKeyMode(c.keyMode);
+		check(keyMode != nullptr, "key mode of " + label);
+		if (keyMode == nullptr) {
+			continue;
+		}
+		const auto columns = static_cast<size_t>(keyMode->columns);
+		const std::string empty(columns, '0');
+		for (const auto* loop : { &c.loopA, &c.loopB }) {
+			check(Benchmark::checkLoop(*loop, keyMode->columns) ==
+					LoopError::none,
+				  "loop of " + label + " is accepted");
+		}
+		for (const auto& section : family.sections) {
+			check(Benchmark::checkSection(section, keyMode->columns) ==
+					LoopError::none,
+				  "section " + section.name + " of " + label + " is accepted");
+		}
+		check(Benchmark::parseLoop(c.loopA, keyMode->columns) == c.periodA,
+			  "rows of the first loop of " + label);
+		check(Benchmark::parseLoop(c.loopB, keyMode->columns) == c.periodB,
+			  "rows of the second loop of " + label);
+
+		const auto layout = Benchmark::buildLayout(family);
+		// 1 lead-in bar, 2, 1 rest bar, 2.
+		checkEqual(layout.rows.size(), size_t(6 * 16), "row count of " + label);
+		checkEqual(layout.sections.size(), size_t(2), "spans of " + label);
+		if (layout.rows.size() != 6 * 16 || layout.sections.size() != 2) {
+			continue;
+		}
+		checkEqual(
+		  layout.sections[0].firstRow, 16, "first row of a in " + label);
+		checkEqual(layout.sections[0].rowCount, 32, "rows of a in " + label);
+		checkEqual(layout.sections[0].startNoteRow,
+				   16 * 12,
+				   "first note row of a in " + label);
+		checkEqual(layout.sections[0].endNoteRow,
+				   48 * 12,
+				   "end note row of a in " + label);
+		checkEqual(
+		  layout.sections[1].firstRow, 64, "first row of b in " + label);
+		checkEqual(layout.sections[1].rowCount, 32, "rows of b in " + label);
+		checkEqual(layout.sections[1].startNoteRow,
+				   64 * 12,
+				   "first note row of b in " + label);
+		checkEqual(layout.sections[1].endNoteRow,
+				   96 * 12,
+				   "end note row of b in " + label);
+
+		const Rows* periods[2] = { &c.periodA, &c.periodB };
+		const std::vector<LoopNote>* loopNotes[2] = { &c.notesA, &c.notesB };
+		for (size_t r = 0; r < layout.rows.size(); ++r) {
+			const auto inA = r >= 16 && r < 48;
+			const auto inB = r >= 64 && r < 96;
+			const auto& want = inA	 ? (*periods[0])[(r - 16) % 8]
+							   : inB ? (*periods[1])[(r - 64) % 8]
+									 : empty;
+			if (layout.rows[r] != want) {
+				checkEqual(layout.rows[r],
+						   want,
+						   "row " + std::to_string(r) + " of " + label);
+				break;
+			}
+		}
+
+		// The notes: taps and heads, once each, a head with its length in
+		// engine rows, in row then column order.
+		std::vector<Benchmark::NotePos> wantNotes;
+		int perHalf[3] = {};
+		for (size_t s = 0; s < 2; ++s) {
+			const auto first = static_cast<int>(layout.sections[s].firstRow);
+			for (int rep = 0; rep < 4; ++rep) {
+				for (const auto& note : *loopNotes[s]) {
+					wantNotes.push_back({ note.col,
+										  (first + rep * 8 + note.row) * 12,
+										  static_cast<int>(s) + 1,
+										  note.length * 12 });
+					++perHalf[s + 1];
+				}
+			}
+		}
+		checkEqual(
+		  layout.notes.size(), wantNotes.size(), "note count " + label);
+		if (layout.notes.size() == wantNotes.size()) {
+			for (size_t n = 0; n < wantNotes.size(); ++n) {
+				const auto& got = layout.notes[n];
+				const auto& want = wantNotes[n];
+				if (got.col != want.col || got.noteRow != want.noteRow ||
+					got.half != want.half ||
+					got.durationNoteRows != want.durationNoteRows) {
+					check(false,
+						  "note " + std::to_string(n) + " of " + label +
+							": column " + std::to_string(got.col) + " row " +
+							std::to_string(got.noteRow) + " half " +
+							std::to_string(got.half) + " length " +
+							std::to_string(got.durationNoteRows));
+					break;
+				}
+			}
+		}
+
+		// A long note counts once in its half: the heads and taps, not the
+		// tails.
+		int notesPerHalf[3] = {};
+		int heads = 0;
+		int tails = 0;
+		for (const auto& row : layout.rows) {
+			heads += static_cast<int>(
+			  std::count(row.begin(), row.end(), Benchmark::holdHeadCell));
+			tails += static_cast<int>(
+			  std::count(row.begin(), row.end(), Benchmark::holdTailCell));
+		}
+		int longNotes = 0;
+		for (const auto& note : layout.notes) {
+			++notesPerHalf[note.half];
+			if (note.durationNoteRows > 0) {
+				++longNotes;
+				const auto tailRow =
+				  (note.noteRow + note.durationNoteRows) / 12;
+				check(note.durationNoteRows % 12 == 0 &&
+						layout.rows[static_cast<size_t>(tailRow)]
+								   [static_cast<size_t>(note.col)] ==
+						  Benchmark::holdTailCell,
+					  "the tail of a long note is on its length in " + label);
+			}
+		}
+		checkEqual(notesPerHalf[1], perHalf[1], "notes in half 1 of " + label);
+		checkEqual(notesPerHalf[2], perHalf[2], "notes in half 2 of " + label);
+		checkEqual(heads, longNotes, "one head per long note in " + label);
+		checkEqual(tails, longNotes, "one tail per long note in " + label);
+		checkEqual(longNotes, 4 * 2, "long notes of " + label);
+
+		const auto chart = Benchmark::buildChart(
+		  family,
+		  std::make_shared<const Benchmark::Layout>(layout),
+		  120,
+		  sha1_for_tests::sha1Hex);
+		checkEqual(chart.totalNotes,
+				   static_cast<int>(wantNotes.size()),
+				   "total notes of " + label);
+	}
+}
+
+void
+testLongNoteChartKey()
+{
+	std::string seen;
+	const Benchmark::Sha1HexFn recorder = [&](const std::string& bytes) {
+		seen = bytes;
+		return std::string("digest");
+	};
+
+	// A tail is not a stored note: it reads as an empty cell, and a row of
+	// nothing but tails is no row.
+	Benchmark::computeChartKey(
+	  { "2000", "0100", "3000", "0000" }, 120, recorder);
+	checkEqual(seen,
+			   "2000120"
+			   "0100120",
+			   "a row of only a tail is skipped, a head is a 2");
+	Benchmark::computeChartKey({ "3010" }, 65, recorder);
+	checkEqual(seen, "001065", "a tail beside a tap reads as an empty cell");
+	Benchmark::computeChartKey({ "3200" }, 65, recorder);
+	checkEqual(seen, "020065", "a tail beside a head reads as an empty cell");
+	Benchmark::computeChartKey({ "3000", "0300", "0003" }, 65, recorder);
+	checkEqual(seen, "", "rows of only tails hash the empty text");
+	Benchmark::computeChartKey({ "0002000", "0003000" }, 300, recorder);
+	checkEqual(seen, "0002000300", "a seven-key head and its tail");
+
+	// Layouts built from loops: the key of the chart is the hash of the
+	// hand-written preimage.
+	const auto keyOf = [](const std::string& loop, int bpm) {
+		Benchmark::FamilyDef family;
+		family.pillarId = "holdtest";
+		family.hand = "left";
+		family.titleStem = "Test";
+		family.sections = { { "a", 1, loop, 1 } };
+		const auto layout = std::make_shared<const Benchmark::Layout>(
+		  Benchmark::buildLayout(family));
+		return Benchmark::buildChart(
+				 family, layout, bpm, sha1_for_tests::sha1Hex)
+		  .chartKey;
+	};
+	const auto repeated = [](const std::string& unit, int times) {
+		std::string text;
+		for (int i = 0; i < times; ++i) {
+			text += unit;
+		}
+		return text;
+	};
+
+	// Rows: 2000, 0100, 3000 (a tail only), 0000, four times a bar.
+	checkEqual(keyOf("{1:2}.2..", 120),
+			   "X" + sha1_for_tests::sha1Hex(repeated("2000120"
+													  "0100120",
+													  4)),
+			   "chart key of a family with a long note");
+	// Rows: 2000, 0000, 3010 (a tail and a tap), 0000.
+	checkEqual(keyOf("{1:2}..3.", 120),
+			   "X" + sha1_for_tests::sha1Hex(repeated("2000120"
+													  "0010120",
+													  4)),
+			   "chart key of a family with a tail beside a tap");
+	// A tap-only family's preimage holds only tap and empty cells.
+	checkEqual(keyOf("21", 65),
+			   "X" + sha1_for_tests::sha1Hex(repeated("010065"
+													  "100065",
+													  8)),
+			   "chart key of a tap-only family");
+	check(keyOf("{1:2}.2..", 120) != keyOf("1.2.", 120),
+		  "a long note is not a tap in the key");
+}
+
+// Every loop and section of the shipped catalog is accepted, and its chart
+// holds taps and empty cells only.
+void
+testShippedLoopsAreValid()
+{
+	for (const auto& family : Benchmark::families()) {
+		const auto* keyMode = Benchmark::findKeyMode(family.keyMode);
+		check(keyMode != nullptr, "key mode of " + family.titleStem);
+		if (keyMode == nullptr) {
+			continue;
+		}
+		for (const auto& section : family.sections) {
+			const auto where = family.titleStem + " " + section.name;
+			check(Benchmark::checkLoop(section.loop, keyMode->columns) ==
+					LoopError::none,
+				  "loop of " + where + " is accepted");
+			check(Benchmark::checkSection(section, keyMode->columns) ==
+					LoopError::none,
+				  "section " + where + " is accepted");
+		}
+		const auto layout = Benchmark::buildLayout(family);
+		for (const auto& row : layout.rows) {
+			check(row.find_first_not_of("01") == std::string::npos,
+				  "a shipped chart holds taps only: " + family.titleStem);
+		}
+		for (const auto& note : layout.notes) {
+			check(note.durationNoteRows == 0,
+				  "a shipped note is a tap: " + family.titleStem);
+		}
+	}
+}
+
 } // namespace
 
 int
@@ -1124,6 +1658,11 @@ main()
 {
 	testSha1Helper();
 	testParseLoop();
+	testParseLongNotes();
+	testSectionRules();
+	testLongNoteLayout();
+	testLongNoteChartKey();
+	testShippedLoopsAreValid();
 	testLayoutOfSyntheticFamily();
 	testKeyPreimage();
 	testBadInput();
