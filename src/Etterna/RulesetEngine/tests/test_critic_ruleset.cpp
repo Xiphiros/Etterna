@@ -122,10 +122,11 @@ RecordFailure(const char* msg, int line)
 		}                                                                      \
 	} while (false)
 
-constexpr std::array<Family, 5> kAllFamilies = {
+constexpr std::array<Family, 6> kAllFamilies = {
 	Family::Wife3,	   Family::OsuManiaV1, Family::OsuManiaLazer,
-	Family::EtternaSC, Family::Quaver,
+	Family::EtternaSC, Family::Quaver,	   Family::Wife3Ln,
 };
+constexpr size_t kFamilyCount = kAllFamilies.size();
 
 auto
 IsEventWellFormed(const JudgementEvent& ev) -> bool
@@ -458,12 +459,12 @@ TestBatchVsIncrementalEquivalence(SplitMix64& rng)
 	std::vector<ChartNote> notes;
 	std::vector<InputSample> inputs;
 	std::vector<double> ticks;
-	for (int i = 0; i < 125; ++i) {
+	for (int i = 0; i < 25 * static_cast<int>(kFamilyCount); ++i) {
 		if (ElapsedSeconds() > kMaxSuiteSeconds) {
 			RecordFailure("Suite timeout in BatchVsIncremental", __LINE__);
 			return;
 		}
-		const Family fam = kAllFamilies[static_cast<size_t>(i % 5)];
+		const Family fam = kAllFamilies[static_cast<size_t>(i) % kFamilyCount];
 		const int judge =
 		  (fam == Family::Quaver) ? rng.NextInt(0, 7) : rng.NextInt(4, 8);
 		const double od = static_cast<double>(rng.NextInt(0, 20)) * 0.5;
@@ -554,12 +555,12 @@ TestRateInvariance(SplitMix64& rng)
 	std::vector<ChartNote> notes;
 	std::vector<InputSample> inputs;
 	std::vector<double> ticks;
-	for (int i = 0; i < 75; ++i) {
+	for (int i = 0; i < 15 * static_cast<int>(kFamilyCount); ++i) {
 		if (ElapsedSeconds() > kMaxSuiteSeconds) {
 			RecordFailure("Suite timeout in RateInvariance", __LINE__);
 			return;
 		}
-		const Family fam = kAllFamilies[static_cast<size_t>(i % 5)];
+		const Family fam = kAllFamilies[static_cast<size_t>(i) % kFamilyCount];
 		const int judge =
 		  (fam == Family::Quaver) ? rng.NextInt(0, 7) : rng.NextInt(4, 8);
 		const double od = static_cast<double>(rng.NextInt(0, 20)) * 0.5;
@@ -919,13 +920,13 @@ TestMalformedAndExtremeInputs(SplitMix64& rng)
 							 RulesetSpec{ fam, 4, 8.0, true });
 	}
 
-	// 50 deterministic PRNG chaos cases (total PRNG cases = 125 + 75 + 50 = 250)
-	for (int i = 0; i < 50; ++i) {
+	// 10 deterministic PRNG chaos cases per family
+	for (int i = 0; i < 10 * static_cast<int>(kFamilyCount); ++i) {
 		if (ElapsedSeconds() > kMaxSuiteSeconds) {
 			RecordFailure("Suite timeout in ChaosFuzz", __LINE__);
 			return;
 		}
-		const Family fam = kAllFamilies[static_cast<size_t>(i % 5)];
+		const Family fam = kAllFamilies[static_cast<size_t>(i) % kFamilyCount];
 		const int n_cnt = rng.NextInt(0, 20);
 		std::vector<ChartNote> cn;
 		cn.reserve(static_cast<size_t>(n_cnt));
@@ -966,8 +967,8 @@ TestConcurrentSafety()
 	SplitMix64 setup_rng(0xC0FFEE123456789ULL);
 	GenerateRandomScenario(setup_rng, true, notes, inputs, ticks);
 
-	std::array<EvaluationResult, 5> expected{};
-	for (size_t f = 0; f < 5; ++f) {
+	std::array<EvaluationResult, kFamilyCount> expected{};
+	for (size_t f = 0; f < kFamilyCount; ++f) {
 		expected[f] = EvaluateReplay(
 		  notes, inputs, 1.25, 8.0, RulesetSpec{ kAllFamilies[f], 4, 8.0, false });
 	}
@@ -978,7 +979,8 @@ TestConcurrentSafety()
 	for (size_t tid = 0; tid < 8; ++tid) {
 		pool.emplace_back([&, tid]() {
 			for (int iter = 0; iter < 25; ++iter) {
-				const size_t f = (tid + static_cast<size_t>(iter)) % 5U;
+				const size_t f =
+				  (tid + static_cast<size_t>(iter)) % kFamilyCount;
 				const RulesetSpec spec{ kAllFamilies[f], 4, 8.0, false };
 				const auto r = EvaluateReplay(notes, inputs, 1.25, 8.0, spec);
 				if (!ResultsBitIdentical(r, expected[f])) {
