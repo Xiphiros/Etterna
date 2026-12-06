@@ -238,7 +238,7 @@ Player::GetTimingWindowScale() -> float
 	if (TRAININGMAN != nullptr) {
 		const auto scoring = TRAININGMAN->GetScoringInForce();
 		if (scoring.has_value() &&
-			scoring->family == RulesetEngine::Family::Wife3) {
+			RulesetEngine::IsWifeFamily(scoring->family)) {
 			return std::clamp(
 			  static_cast<float>(
 				RulesetEngine::Wife3TimingScale(scoring->judge)),
