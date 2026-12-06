@@ -16,8 +16,9 @@
  * This unit includes only the C++ standard library. */
 namespace Training {
 
-/** The tempo ladder of the benchmark charts, in beats per minute. A hand's
- * working tempo is always on this ladder, from minBpm to maxBpm. */
+/** The tempo ladder of counted progress, in beats per minute. A hand's
+ * working tempo is always on this ladder, from minBpm to maxBpm; benchmark
+ * charts also exist below it, from lowestChartBpm. */
 constexpr int minBpm = 60;
 constexpr int maxBpm = 300;
 constexpr int bpmStep = 5;
