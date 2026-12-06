@@ -606,10 +606,16 @@ testRankBoundaryRounding()
 void
 testCatalogAgreement()
 {
+	// The catalog's charts start at the lowest chart tempo, below the ladder
+	// that counted progress uses; the top and the step are the ladder's own.
 	const Benchmark::TempoRange& range = Benchmark::tempoRange();
-	checkEqual(range.minBpm, minBpm, "catalog min tempo");
+	checkEqual(range.minBpm, lowestChartBpm, "catalog min tempo");
 	checkEqual(range.maxBpm, maxBpm, "catalog max tempo");
 	checkEqual(range.stepBpm, bpmStep, "catalog tempo step");
+	check(range.minBpm < minBpm, "the catalog has charts below the ladder");
+	checkEqual((minBpm - range.minBpm) % range.stepBpm,
+			   0,
+			   "the ladder lies on the catalog's tempo grid");
 
 	check(!Benchmark::families().empty(), "the catalog has families");
 	for (const Benchmark::FamilyDef& family : Benchmark::families()) {
@@ -5267,6 +5273,305 @@ testLayoutRatingAndFourKeyRatingStayApart()
 			  "seven-key tempo");
 }
 
+// ---------------------------------------------------------------------------
+// Plays below the ladder. Charts exist from lowestChartBpm up, but a hand's
+// working tempo starts at minBpm and never drops under it, so a play on a
+// slower chart is never at the working tempo and counts for nothing.
+
+static_assert(lowestChartBpm < minBpm,
+			  "the chart tempos reach below the ladder");
+
+const int slowTempos[] = { lowestChartBpm, 45, 50, 55 };
+
+// A clean play of each hand at every slow tempo and one hard miss.
+constexpr int slowPlayCount = 9;
+
+// The plays of the four-key pillar of Script, as one script of plays.
+struct SlowFourKey
+{
+	Script script;
+
+	ScoreAttempt& play(std::string_view hand,
+					   int bpm,
+					   double wife,
+					   const std::string& key)
+	{
+		return script.play(hand, bpm, wife, key);
+	}
+	void nextDay() { script.nextDay(); }
+	void skip(int seconds) { script.at += seconds; }
+	const std::vector<ScoreAttempt>& plays() const { return script.plays; }
+};
+
+// The plays of one seven-key layout entry, as one script of plays.
+struct SlowLayout
+{
+	LayoutScript script;
+	std::size_t entry;
+
+	explicit SlowLayout(std::size_t entryIndex)
+	  : entry(entryIndex)
+	{
+	}
+	ScoreAttempt& play(std::string_view hand,
+					   int bpm,
+					   double wife,
+					   const std::string& key)
+	{
+		return script.play(entry, hand, bpm, wife, key);
+	}
+	void nextDay() { script.nextDay(); }
+	void skip(int seconds) { script.at += seconds; }
+	const std::vector<ScoreAttempt>& plays() const { return script.plays; }
+};
+
+bool
+isSlowKey(const std::string& key)
+{
+	return key.rfind("SLOW", 0) == 0;
+}
+
+// Adds the slow plays, or only the time they take, so a script with and one
+// without them put every other play at the same second.
+template<typename Plays>
+void
+addSlowPlays(Plays& p, bool withSlow, const std::string& tag)
+{
+	if (!withSlow) {
+		p.skip(slowPlayCount);
+		return;
+	}
+	for (const int bpm : slowTempos) {
+		for (const std::string_view hand : { handLeft, handRight }) {
+			p.play(
+			  hand,
+			  bpm,
+			  99.0,
+			  sformat(
+				"SLOW%s_%s_%d", tag.c_str(), std::string(hand).c_str(), bpm));
+		}
+	}
+	p.play(handLeft, slowTempos[0], 50.0, "SLOW" + tag + "_MISS");
+}
+
+// Both hands climb to 100 BPM, then play days follow: a pass day (stage 1),
+// a soft miss (stage 2) and a second soft miss that moves the left hand down
+// because the streak is still open (stage 3). Slow plays come before each
+// counted play of a day and on the day of the climb.
+template<typename Plays>
+void
+buildSlowScenario(Plays& p, int stage, bool withSlow)
+{
+	for (int b = minBpm; b < 100; b += bpmStep) {
+		p.play(handLeft, b, 99.0, sformat("UL%d", b));
+		p.play(handRight, b, 99.0, sformat("UR%d", b));
+	}
+	addSlowPlays(p, withSlow, "A");
+	p.nextDay();
+	addSlowPlays(p, withSlow, "B");
+	p.play(handLeft, 100, 97.5, "P1");
+	if (stage >= 2) {
+		p.nextDay();
+		addSlowPlays(p, withSlow, "C");
+		p.play(handLeft, 100, 97.5, "W1").tensionFlagged = true;
+	}
+	if (stage >= 3) {
+		p.nextDay();
+		addSlowPlays(p, withSlow, "D");
+		p.play(handLeft, 100, 97.5, "W2").tensionFlagged = true;
+	}
+}
+
+// The summary and the attempts of the result with the slow plays equal those
+// without them, except for the attempts the slow plays add, and each slow play
+// has the verdict of a play at another tempo. A hand's latest scores are shown
+// for every attempt with a usable number, so the scenario gives its slow right
+// hand plays the score of that hand's last counted play, and the slow left
+// hand plays always come before a counted left hand play.
+void
+checkSlowPlaysChangeNothing(const PillarSummary& base,
+							const std::vector<ScoreAttempt>& baseAttempts,
+							const PillarSummary& with,
+							const std::vector<ScoreAttempt>& withAttempts,
+							int groups,
+							const std::string& what)
+{
+	PillarSummary summary = with;
+	checkEqual(summary.totalAttempts,
+			   base.totalAttempts + groups * slowPlayCount,
+			   what + " total attempts");
+	summary.totalAttempts = base.totalAttempts;
+	checkSamePillar(summary, base, what);
+
+	std::vector<ScoreAttempt> counted;
+	int slow = 0;
+	for (const ScoreAttempt& a : withAttempts) {
+		if (!isSlowKey(a.scoreKey)) {
+			counted.push_back(a);
+			continue;
+		}
+		++slow;
+		checkEnum(a.verdict.kind,
+				  VerdictKind::OffWorkingBpm,
+				  what + " verdict of " + a.scoreKey);
+		check(!a.triggersDemote, what + " no demotion by " + a.scoreKey);
+		checkEqual(
+		  a.verdict.workingBpm, 100, what + " working tempo at " + a.scoreKey);
+	}
+	checkEqual(slow, groups * slowPlayCount, what + " slow plays");
+	checkSameAttempts(counted, baseAttempts, what);
+}
+
+// Clean plays and a hard miss at 40 to 55 BPM leave the working tempos, the
+// peaks, the pass days, the open soft-fail streak, the closed day, the
+// epochs and the rating exactly as they are without those plays.
+void
+testSlowPlaysChangeNothing()
+{
+	for (int stage = 1; stage <= 3; ++stage) {
+		const std::string at = sformat(" at stage %d", stage);
+		const int groups = stage + 1;
+
+		SlowFourKey base;
+		buildSlowScenario(base, stage, false);
+		SlowFourKey with;
+		buildSlowScenario(with, stage, true);
+		const EvaluationResult rb = evaluateAll(base.plays());
+		const EvaluationResult rw = evaluateAll(with.plays());
+		checkSlowPlaysChangeNothing(pillarById(rb, pillarDouble),
+									attemptsOf(rb, pillarDouble),
+									pillarById(rw, pillarDouble),
+									attemptsOf(rw, pillarDouble),
+									groups,
+									"four-key" + at);
+		checkSameRating(rw.rating, rb.rating, "four-key rating" + at);
+		checkEqual(pillarById(rw, pillarDouble).left.workingBpm,
+				   stage == 3 ? 95 : 100,
+				   "four-key left tempo" + at);
+		if (stage == 1) {
+			checkEqual(
+			  pillarById(rw, pillarDouble).left.passDaysAtWorking.size(),
+			  std::size_t{ 1 },
+			  "four-key pass day kept" + at);
+		}
+		if (stage == 3) {
+			checkEnum(playByKey(rw, "W2").verdict.kind,
+					  VerdictKind::Demoted,
+					  "the open streak still moves the hand down");
+		}
+
+		for (std::size_t entry = 0; entry < layoutPillarDefs.size(); ++entry) {
+			const std::string id = layoutIds[entry];
+			SlowLayout layoutBase(entry);
+			buildSlowScenario(layoutBase, stage, false);
+			SlowLayout layoutWith(entry);
+			buildSlowScenario(layoutWith, stage, true);
+			const EvaluationResult lb = evaluateAll(layoutBase.plays());
+			const EvaluationResult lw = evaluateAll(layoutWith.plays());
+			checkSlowPlaysChangeNothing(layoutById(lb, id),
+										layoutAttemptsOf(lb, id),
+										layoutById(lw, id),
+										layoutAttemptsOf(lw, id),
+										groups,
+										id + at);
+			for (const char* hand : { "left", "right" }) {
+				checkSameRating(layoutRatingSummary(lw, hand),
+								layoutRatingSummary(lb, hand),
+								id + " rating " + hand + at);
+			}
+			checkEqual(layoutById(lw, id).left.workingBpm,
+					   stage == 3 ? 95 : 100,
+					   id + " left tempo" + at);
+			if (stage == 3) {
+				checkEnum(layoutPlayByKey(lw, id, "W2").verdict.kind,
+						  VerdictKind::Demoted,
+						  id + " the open streak still moves the hand down");
+			}
+		}
+	}
+}
+
+// With only slow plays, a profile reads as a fresh one: every hand at the
+// lowest tempo of the ladder and the floor rating.
+void
+testSlowPlaysAloneStartAtTheLadderFloor()
+{
+	const EvaluationResult fresh = evaluateAll({});
+	const auto checkFloor = [](const PillarSummary& p,
+							   const std::vector<ScoreAttempt>& attempts,
+							   const std::string& what) {
+		for (const HandProgress* h : { &p.left, &p.right }) {
+			const std::string hand = what + " " + h->hand;
+			checkHandMoves(*h, minBpm, minBpm, 0, 0, hand);
+			check(h->passDaysAtWorking.empty(), hand + " pass days");
+			checkEnum(h->nextGate, NextGateKind::PassDays, hand + " gate");
+			checkBits(h->progressToNext, 0.0, hand + " progress");
+		}
+		checkEqual(p.unlockedWorkingBpm, minBpm, what + " unlocked");
+		checkEqual(p.peakVerifiedBpm, minBpm, what + " peak");
+		checkBits(p.workingRating, 100.0, what + " working rating");
+		checkBits(p.peakRating, 100.0, what + " peak rating");
+		checkEqual(
+		  attempts.size(), std::size_t(slowPlayCount), what + " plays");
+		for (const ScoreAttempt& a : attempts) {
+			checkEnum(a.verdict.kind,
+					  VerdictKind::OffWorkingBpm,
+					  what + " verdict of " + a.scoreKey);
+			checkEqual(a.verdict.workingBpm,
+					   minBpm,
+					   what + " working tempo at " + a.scoreKey);
+		}
+	};
+
+	SlowFourKey four;
+	addSlowPlays(four, true, "A");
+	const EvaluationResult r = evaluateAll(four.plays());
+	checkFloor(
+	  pillarById(r, pillarDouble), attemptsOf(r, pillarDouble), "four-key");
+	checkSameRating(r.rating, fresh.rating, "four-key rating");
+
+	for (std::size_t entry = 0; entry < layoutPillarDefs.size(); ++entry) {
+		const std::string id = layoutIds[entry];
+		SlowLayout seven(entry);
+		addSlowPlays(seven, true, "A");
+		const EvaluationResult l = evaluateAll(seven.plays());
+		checkFloor(layoutById(l, id), layoutAttemptsOf(l, id), id);
+		for (const char* hand : { "left", "right" }) {
+			checkSameRating(layoutRatingSummary(l, hand),
+							layoutRatingSummary(fresh, hand),
+							id + " rating " + hand);
+		}
+	}
+}
+
+// A hard miss moves a hand down by up to several steps, and the move stops at
+// the lowest tempo of the ladder, never at a tempo that only has charts.
+void
+testMoveDownStopsAtTheLadderFloorWithSlowCharts()
+{
+	for (const int start : { minBpm, minBpm + bpmStep }) {
+		SlowFourKey s;
+		for (int b = minBpm; b < start; b += bpmStep) {
+			s.play(handLeft, b, 99.0, sformat("UL%d", b));
+			s.play(handRight, b, 99.0, sformat("UR%d", b));
+		}
+		addSlowPlays(s, true, "A");
+		s.play(handLeft, start, 50.0, "MISS");
+		const EvaluationResult r = evaluateAll(s.plays());
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		const std::string what = sformat("floor from %d", start);
+		checkEnum(
+		  playByKey(r, "MISS").verdict.kind, VerdictKind::Demoted, what);
+		checkEqual(playByKey(r, "MISS").verdict.workingBpm,
+				   minBpm,
+				   what + " verdict tempo");
+		checkEqual(p.left.workingBpm, minBpm, what + " left tempo");
+		check(!p.left.epochs.empty() && p.left.epochs.back().toBpm == minBpm,
+			  what + " event tempo");
+		checkEqual(p.left.peakVerifiedBpm, start, what + " left peak");
+	}
+}
+
 } // namespace
 
 int
@@ -5333,6 +5638,9 @@ main()
 	testLayoutRatingAlwaysCountsTheBothHandsEntry();
 	testLayoutRatingInvalidHandReadsAsTheDefault();
 	testLayoutRatingAndFourKeyRatingStayApart();
+	testSlowPlaysChangeNothing();
+	testSlowPlaysAloneStartAtTheLadderFloor();
+	testMoveDownStopsAtTheLadderFloorWithSlowCharts();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
