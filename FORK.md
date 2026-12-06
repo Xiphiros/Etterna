@@ -9,6 +9,13 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.5.1] - 2026-12-05 (based on Etterna 0.75.1)
+
+### Added
+
+- Every training family has charts at 40, 45, 50 and 55 BPM besides 60 to 300, in every key mode; plays on them are never counted, and counted progress, its start tempo and the rating line keep 60 BPM as their lowest tempo.
+- `TRAININGMAN:GetProgressionRules` reports `lowestBpm`, the lowest tempo a training chart exists at.
+
 ## [0.5.0] - 2026-12-05 (based on Etterna 0.75.1)
 
 ### Added
