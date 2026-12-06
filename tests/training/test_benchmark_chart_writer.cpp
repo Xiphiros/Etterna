@@ -10,9 +10,11 @@
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
 #include "sha1_for_tests.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -349,6 +351,134 @@ testLowestTempoFiles(const std::vector<Benchmark::Chart>& catalog,
 	}
 }
 
+/* True when, in every column, each '2' is followed by exactly one '3' before
+ * any other note in that column, a '3' closes an open '2', and no hold is open
+ * at the end: the way the .sm reader pairs heads with tails. */
+auto
+holdsArePaired(const std::vector<std::string>& rows) -> bool
+{
+	const auto width = rows.empty() ? size_t(0) : rows.front().size();
+	std::vector<bool> open(width, false);
+	for (const auto& row : rows) {
+		if (row.size() != width) {
+			return false;
+		}
+		for (size_t col = 0; col < width; ++col) {
+			const auto cell = row[col];
+			if (cell == Benchmark::holdHeadCell) {
+				if (open[col]) {
+					return false;
+				}
+				open[col] = true;
+			} else if (cell == Benchmark::holdTailCell) {
+				if (!open[col]) {
+					return false;
+				}
+				open[col] = false;
+			} else if (cell != Benchmark::emptyCell && open[col]) {
+				return false;
+			}
+		}
+	}
+	return std::none_of(open.begin(), open.end(), [](bool b) { return b; });
+}
+
+void
+testHoldPairing()
+{
+	check(!holdsArePaired({ "2000", "0100", "3000", "2010" }),
+		  "a hold left open at the end is not paired");
+	check(holdsArePaired({ "2000", "0100", "3000", "2010", "3010" }),
+		  "a closed hold and a tap on another key are paired");
+	check(holdsArePaired({ "2000", "3000", "2000", "3000" }),
+		  "a hold may start on the row after a tail");
+	check(holdsArePaired({ "1000", "0100" }), "taps only are paired");
+	check(holdsArePaired({}), "no rows are paired");
+	check(!holdsArePaired({ "3000" }), "a tail without a head");
+	check(!holdsArePaired({ "2000", "2000", "3000" }), "a second head");
+	check(!holdsArePaired({ "2000", "1000", "3000" }), "a tap inside a hold");
+	check(!holdsArePaired({ "2000", "3000", "3000" }), "a second tail");
+	check(!holdsArePaired({ "2000", "300" }), "rows of different widths");
+}
+
+// The rows of a chart with long notes reach the file as they are, and every
+// head has its tail.
+void
+testLongNoteChartText(const Benchmark::ChartFileOptions& options)
+{
+	struct Case
+	{
+		std::string label;
+		std::string keyMode;
+		std::string loop;
+		int bars;
+	};
+	const std::vector<Case> cases = {
+		{ "four keys", "4k", "{1:7}.2.3.2..", 2 },
+		{ "four keys, chord", "4k", "{1:4}[34].......", 1 },
+		{ "seven keys, center key", "7k", "{4:4}[17].......", 1 },
+	};
+	for (const auto& c : cases) {
+		Benchmark::FamilyDef family;
+		family.pillarId = "holdtest";
+		family.hand = "both";
+		family.titleStem = "Test";
+		family.leadInBars = 1;
+		family.keyMode = c.keyMode;
+		family.sections = { { "a", 1, c.loop, c.bars } };
+		const auto chart =
+		  Benchmark::buildChart(family,
+								std::make_shared<const Benchmark::Layout>(
+								  Benchmark::buildLayout(family)),
+								90,
+								sha1_for_tests::sha1Hex);
+		check(chart.layout != nullptr, "layout of " + c.label);
+		if (chart.layout == nullptr) {
+			continue;
+		}
+		const auto& rows = chart.layout->rows;
+		const auto sm = Benchmark::writeChartFile(chart, options);
+
+		int lineCount = 0;
+		std::vector<std::string> fileRows;
+		for (const auto& line : splitLines(noteRowsText(sm, lineCount))) {
+			if (line != ",") {
+				fileRows.push_back(line);
+			}
+		}
+		check(fileRows == rows, "the file holds the rows of " + c.label);
+		// One line per row, and a separator between two bars.
+		checkEqual(lineCount,
+				   static_cast<int>(rows.size()) +
+					 static_cast<int>(rows.size()) / Benchmark::rowsPerBar - 1,
+				   "note lines of " + c.label);
+		check(holdsArePaired(fileRows),
+			  "every head has its tail in " + c.label);
+
+		int heads = 0;
+		int tails = 0;
+		for (const auto& row : fileRows) {
+			heads += static_cast<int>(
+			  std::count(row.begin(), row.end(), Benchmark::holdHeadCell));
+			tails += static_cast<int>(
+			  std::count(row.begin(), row.end(), Benchmark::holdTailCell));
+		}
+		check(heads > 0, "the file of " + c.label + " has a long note");
+		checkEqual(heads, tails, "heads and tails of " + c.label);
+		// The tail is a cell of the file and not a note of the chart.
+		int stored = 0;
+		for (const auto& row : fileRows) {
+			stored += static_cast<int>(
+			  row.size() -
+			  static_cast<size_t>(
+				std::count(row.begin(), row.end(), Benchmark::emptyCell)) -
+			  static_cast<size_t>(
+				std::count(row.begin(), row.end(), Benchmark::holdTailCell)));
+		}
+		checkEqual(stored, chart.totalNotes, "notes of the chart " + c.label);
+	}
+}
+
 } // namespace
 
 int
@@ -358,6 +488,7 @@ main()
 	testNoteRows();
 	testStepsType();
 	testBadInput();
+	testHoldPairing();
 
 	std::map<Key, FixtureRow> fixture;
 	checkEqual(loadFixtureFile("tests/training/benchmark_keys.tsv", fixture),
@@ -413,6 +544,8 @@ main()
 				break;
 			}
 		}
+		check(holdsArePaired(chart.layout->rows),
+			  "holds are paired in " + chart.title);
 
 		if (chart.keyMode == "4k") {
 			++fourKeyFiles;
@@ -460,6 +593,7 @@ main()
 	checkEqual(sevenKeyFiles, size_t(265), "seven-key files");
 
 	testLowestTempoFiles(catalog, options);
+	testLongNoteChartText(options);
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
