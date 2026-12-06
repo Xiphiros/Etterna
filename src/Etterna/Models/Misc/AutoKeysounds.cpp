@@ -20,7 +20,9 @@
 
 #include "Etterna/Globals/global.h"
 #include "AutoKeysounds.h"
+#include "Core/Services/Locator.hpp"
 #include "Etterna/Singletons/GameState.h"
+#include "Etterna/Singletons/PrefsManager.h"
 #include "Etterna/Models/NoteLoaders/NotesLoaderOSU.h"
 #include "Etterna/Models/NoteLoaders/OsuSoundRules.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
@@ -118,10 +120,30 @@ AutoKeysounds::LoadStoryboardSoundsInto(RageSoundReader_Chain* pChain)
 	// and needs no beat conversion. Music joins the chain at 0 without the
 	// play latency, so samples over music take none either; a song without
 	// music shifts them like auto keysounds, in step with hit-note sounds.
+	const auto sounds = OsuLoader::LoadStoryboardSounds(sChartPath);
+	if (sounds.empty()) {
+		return;
+	}
+
+	// The preference is read here, as the song loads, so it must be set
+	// before then to apply to this song.
+	const auto bHasMusic = m_pSharedSound != nullptr;
+	if (!OsuSoundRules::storyboardSoundsPlay(PREFSMAN->ChartHitSounds,
+											 bHasMusic)) {
+		Locator::getLogger()->info(
+		  "Left out {} storyboard sounds of {}: chart hit sounds are off",
+		  sounds.size(),
+		  sChartPath);
+		return;
+	}
+
 	const auto sChartDir = Dirname(sChartPath);
-	const auto fLatency =
-	  m_pSharedSound != nullptr ? 0.0 : SOUNDMAN->GetPlayLatency();
-	for (const auto& sound : OsuLoader::LoadStoryboardSounds(sChartPath)) {
+	const auto fLatency = bHasMusic ? 0.0 : SOUNDMAN->GetPlayLatency();
+	Locator::getLogger()->info(
+	  "Added {} storyboard sounds of {} to the sound chain",
+	  sounds.size(),
+	  sChartPath);
+	for (const auto& sound : sounds) {
 		const auto iIndex = pChain->LoadSound(sChartDir + sound.file);
 		const auto fSeconds =
 		  OsuSoundRules::chainStartSeconds(sound.timeMs, fLatency);
