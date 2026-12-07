@@ -728,7 +728,9 @@ Steps::CalcEtternaMetadata(Calc* calc)
 		ComputeMultiKeyCacheFromNoteData(*m_pNoteData, GetTimingData());
 	}
 
-	ChartKey = GenerateChartKey(*m_pNoteData, GetTimingData());
+	if (!m_bChartKeyAssigned) {
+		ChartKey = GenerateChartKey(*m_pNoteData, GetTimingData());
+	}
 
 	// set first and last second for this steps object
 	if (!cereal.empty() || !m_pNoteData->IsEmpty()) {
