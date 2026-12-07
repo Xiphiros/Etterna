@@ -59,16 +59,37 @@ constexpr std::string_view pillarHandoff = "handoff";
 constexpr std::string_view pillarAnchor = "anchor";
 constexpr std::string_view pillarJumptrill = "jumptrill";
 constexpr std::string_view pillarTwoHandTrill = "twohandtrill";
-constexpr std::array<std::string_view, 9> pillarIds = {
-	pillarTrill,	  pillarTriples,   pillarDouble,
-	pillarParadiddle, pillarBracket,   pillarHandoff,
-	pillarAnchor,	  pillarJumptrill, pillarTwoHandTrill,
+constexpr std::string_view pillarChordRoll = "chordroll";
+constexpr std::string_view pillarChordJack = "chordjack";
+constexpr std::array<std::string_view, 11> pillarIds = {
+	pillarTrill,		pillarTriples,	 pillarDouble,	  pillarParadiddle,
+	pillarBracket,		pillarHandoff,	 pillarAnchor,	  pillarJumptrill,
+	pillarTwoHandTrill, pillarChordRoll, pillarChordJack,
 };
 
 /** The seven-key pillars. They are not in pillarIds: their attempts count in
  * the layout entries below, which stay out of the overall rating. */
 constexpr std::string_view pillarBracket7k = "bracket7k";
 constexpr std::string_view pillarTwoHandBracket7k = "twohandbracket7k";
+constexpr std::string_view pillarTrill7k = "trill7k";
+constexpr std::string_view pillarTwoHandTrill7k = "twohandtrill7k";
+constexpr std::string_view pillarSplitJumptrill7k = "splitjumptrill7k";
+constexpr std::string_view pillarRotatingAnchor7k = "rotatinganchor7k";
+constexpr std::string_view pillarThumbAnchor7k = "thumbanchor7k";
+constexpr std::string_view pillarBracketOther7k = "bracketother7k";
+constexpr std::string_view pillarJackStays7k = "jackstays7k";
+constexpr std::string_view pillarJackPairs7k = "jackpairs7k";
+constexpr std::string_view pillarChordLadder7k = "chordladder7k";
+constexpr std::string_view pillarThreeKeySlide7k = "threekeyslide7k";
+constexpr std::string_view pillarThumbBlocks7k = "thumbblocks7k";
+constexpr std::string_view pillarPairsAlone7k = "pairsalone7k";
+constexpr std::string_view pillarRoll7k = "roll7k";
+constexpr std::string_view pillarRollEveryOther7k = "rolleveryother7k";
+constexpr std::string_view pillarFullStair7k = "fullstair7k";
+constexpr std::string_view pillarChordRoll7k = "chordroll7k";
+constexpr std::string_view pillarJumpHands7k = "jumphands7k";
+constexpr std::string_view pillarJumpOuter7k = "jumpouter7k";
+constexpr std::string_view pillarJumpStream7k = "jumpstream7k";
 
 /** One progress entry for seven-key attempts: the attempts of one pillar played
  * under one note layout, evaluated as one left/right pair. centerKeyHand is
@@ -76,7 +97,9 @@ constexpr std::string_view pillarTwoHandBracket7k = "twohandbracket7k";
  * family is the one played, or empty for a pillar that does not depend on it.
  * A one-hand pillar has one entry per setting value, so each layout of a hand
  * keeps its own tempo; a left and a right family played under the same value
- * are the pair kept within one step of each other. */
+ * are the pair kept within one step of each other. A pillar played with both
+ * hands has one entry per setting value when its charts name the owner of the
+ * center key, and one entry with an empty centerKeyHand when they name none. */
 struct LayoutPillarDef
 {
 	std::string_view keyMode;
@@ -84,11 +107,41 @@ struct LayoutPillarDef
 	std::string_view centerKeyHand;
 };
 
-/** The layout entries, in the order of EvaluationResult::layoutPillars. */
-constexpr std::array<LayoutPillarDef, 3> layoutPillarDefs = { {
+/** The layout entries, in the order of EvaluationResult::layoutPillars: the
+ * seven-key pillars in the order of the catalog's families, each with its
+ * owner of the center key left before right. */
+constexpr std::array<LayoutPillarDef, 31> layoutPillarDefs = { {
   { "7k", pillarBracket7k, "left" },
   { "7k", pillarBracket7k, "right" },
   { "7k", pillarTwoHandBracket7k, "" },
+  { "7k", pillarTrill7k, "left" },
+  { "7k", pillarTrill7k, "right" },
+  { "7k", pillarTwoHandTrill7k, "left" },
+  { "7k", pillarTwoHandTrill7k, "right" },
+  { "7k", pillarSplitJumptrill7k, "left" },
+  { "7k", pillarSplitJumptrill7k, "right" },
+  { "7k", pillarRotatingAnchor7k, "left" },
+  { "7k", pillarRotatingAnchor7k, "right" },
+  { "7k", pillarThumbAnchor7k, "" },
+  { "7k", pillarBracketOther7k, "left" },
+  { "7k", pillarBracketOther7k, "right" },
+  { "7k", pillarJackStays7k, "left" },
+  { "7k", pillarJackStays7k, "right" },
+  { "7k", pillarJackPairs7k, "left" },
+  { "7k", pillarJackPairs7k, "right" },
+  { "7k", pillarChordLadder7k, "" },
+  { "7k", pillarThreeKeySlide7k, "" },
+  { "7k", pillarThumbBlocks7k, "" },
+  { "7k", pillarPairsAlone7k, "left" },
+  { "7k", pillarPairsAlone7k, "right" },
+  { "7k", pillarRoll7k, "" },
+  { "7k", pillarRollEveryOther7k, "" },
+  { "7k", pillarFullStair7k, "" },
+  { "7k", pillarChordRoll7k, "" },
+  { "7k", pillarJumpHands7k, "left" },
+  { "7k", pillarJumpHands7k, "right" },
+  { "7k", pillarJumpOuter7k, "" },
+  { "7k", pillarJumpStream7k, "" },
 } };
 
 /** The id of a layout entry or an unrated entry: the pillar id alone when
@@ -123,18 +176,92 @@ constexpr std::string_view pillarStaggeredRelease7k = "staggeredrelease7k";
 constexpr std::string_view pillarStaggeredPress7k = "staggeredpress7k";
 constexpr std::string_view pillarStaggeredEnds7k = "staggeredends7k";
 
+/** Four-key long note pillars of hold shapes. */
+constexpr std::string_view pillarHoldAndTap = "holdandtap";
+constexpr std::string_view pillarChordOneStays = "chordonestays";
+constexpr std::string_view pillarHoldInsideHold = "holdinsidehold";
+constexpr std::string_view pillarOuterKeysHeld = "outerkeysheld";
+constexpr std::string_view pillarOneHandHolds = "onehandholds";
+constexpr std::string_view pillarHoldAgain = "holdagain";
+constexpr std::string_view pillarTapIntoHold = "tapintohold";
+constexpr std::string_view pillarTapAfterHold = "tapafterhold";
+constexpr std::string_view pillarHoldHandoff = "holdhandoff";
+constexpr std::string_view pillarTapOnRelease = "taponrelease";
+constexpr std::string_view pillarOverlap = "overlap";
+constexpr std::string_view pillarLineAcross = "lineacross";
+
+/** Four-key long note pillars that invert the pattern of a tap pillar. */
+constexpr std::string_view pillarInverseTrill = "invtrill";
+constexpr std::string_view pillarInverseTwoHandTrill = "invtwohandtrill";
+constexpr std::string_view pillarInverseTriples = "invtriples";
+constexpr std::string_view pillarInverseDouble = "invdouble";
+constexpr std::string_view pillarInverseParadiddle = "invparadiddle";
+constexpr std::string_view pillarInverseAnchor = "invanchor";
+constexpr std::string_view pillarInverseBracket = "invbracket";
+constexpr std::string_view pillarInverseJumptrill = "invjumptrill";
+constexpr std::string_view pillarInverseChordRoll = "invchordroll";
+constexpr std::string_view pillarInverseChordJack = "invchordjack";
+constexpr std::string_view pillarInverseHandoff = "invhandoff";
+
+/** Seven-key long note pillars of hold shapes. */
+constexpr std::string_view pillarHoldAndTap7k = "holdandtap7k";
+constexpr std::string_view pillarChordOneStays7k = "chordonestays7k";
+constexpr std::string_view pillarHoldOneTrillTwo7k = "holdonetrilltwo7k";
+constexpr std::string_view pillarHoldTwoTapOne7k = "holdtwotapone7k";
+constexpr std::string_view pillarHoldInsideHold7k = "holdinsidehold7k";
+constexpr std::string_view pillarOuterKeysHeld7k = "outerkeysheld7k";
+constexpr std::string_view pillarOneHandHolds7k = "onehandholds7k";
+constexpr std::string_view pillarHoldAgain7k = "holdagain7k";
+constexpr std::string_view pillarTapIntoHold7k = "tapintohold7k";
+constexpr std::string_view pillarTapAfterHold7k = "tapafterhold7k";
+constexpr std::string_view pillarHoldHandoff7k = "holdhandoff7k";
+constexpr std::string_view pillarTapOnRelease7k = "taponrelease7k";
+constexpr std::string_view pillarOverlap7k = "overlap7k";
+constexpr std::string_view pillarOverlapRoll7k = "overlaproll7k";
+constexpr std::string_view pillarLineAcross7k = "lineacross7k";
+
+/** Seven-key long note pillars that invert the pattern of a tap pillar. */
+constexpr std::string_view pillarInverseTrill7k = "invtrill7k";
+constexpr std::string_view pillarInverseTwoHandTrill7k = "invtwohandtrill7k";
+constexpr std::string_view pillarInverseSplitJumptrill7k =
+  "invsplitjumptrill7k";
+constexpr std::string_view pillarInverseRotatingAnchor7k =
+  "invrotatinganchor7k";
+constexpr std::string_view pillarInverseThumbAnchor7k = "invthumbanchor7k";
+constexpr std::string_view pillarInverseBracket7k = "invbracket7k";
+constexpr std::string_view pillarInverseTwoHandBracket7k =
+  "invtwohandbracket7k";
+constexpr std::string_view pillarInverseBracketOther7k = "invbracketother7k";
+constexpr std::string_view pillarInverseJackStays7k = "invjackstays7k";
+constexpr std::string_view pillarInverseJackPairs7k = "invjackpairs7k";
+constexpr std::string_view pillarInverseChordLadder7k = "invchordladder7k";
+constexpr std::string_view pillarInverseThreeKeySlide7k = "invthreekeyslide7k";
+constexpr std::string_view pillarInverseThumbBlocks7k = "invthumbblocks7k";
+constexpr std::string_view pillarInversePairsAlone7k = "invpairsalone7k";
+constexpr std::string_view pillarInverseRoll7k = "invroll7k";
+constexpr std::string_view pillarInverseRollEveryOther7k =
+  "invrolleveryother7k";
+constexpr std::string_view pillarInverseFullStair7k = "invfullstair7k";
+constexpr std::string_view pillarInverseChordRoll7k = "invchordroll7k";
+constexpr std::string_view pillarInverseJumpHands7k = "invjumphands7k";
+constexpr std::string_view pillarInverseJumpOuter7k = "invjumpouter7k";
+constexpr std::string_view pillarInverseJumpStream7k = "invjumpstream7k";
+
 /** One progress entry that has no rating: the attempts of one long note pillar,
  * evaluated as one left/right pair under the rules a rated pillar follows, with
  * the numbers of the attempts' own scoring family (passThresholdsFor()). The
  * fields mean what they mean in LayoutPillarDef. A four-key pillar has one
- * entry and an empty centerKeyHand. A seven-key one-hand pillar has one entry
- * per owner of the center key, as a layout entry has, and staggeredends7k,
- * whose charts of both hands name the owner too, has one entry per owner as
- * well. */
+ * entry and an empty centerKeyHand. A seven-key pillar has one entry per owner
+ * of the center key, as a layout entry has, when its charts name the owner,
+ * whether they are one-hand charts or charts of both hands, and one entry with
+ * an empty centerKeyHand when they name none. */
 using UnratedPillarDef = LayoutPillarDef;
 
-/** The unrated entries, in the order of EvaluationResult::unratedPillars. */
-constexpr std::array<UnratedPillarDef, 15> unratedPillarDefs = { {
+/** The unrated entries, in the order of EvaluationResult::unratedPillars:
+ * release to staggeredends of four keys, the same five of seven keys, then
+ * the other long note pillars, four keys before seven, each with its owner of
+ * the center key left before right. */
+constexpr std::array<UnratedPillarDef, 98> unratedPillarDefs = { {
   { "4k", pillarRelease, "" },
   { "4k", pillarLongChord, "" },
   { "4k", pillarStaggeredRelease, "" },
@@ -150,6 +277,89 @@ constexpr std::array<UnratedPillarDef, 15> unratedPillarDefs = { {
   { "7k", pillarStaggeredPress7k, "right" },
   { "7k", pillarStaggeredEnds7k, "left" },
   { "7k", pillarStaggeredEnds7k, "right" },
+  { "4k", pillarHoldAndTap, "" },
+  { "4k", pillarChordOneStays, "" },
+  { "4k", pillarHoldInsideHold, "" },
+  { "4k", pillarOuterKeysHeld, "" },
+  { "4k", pillarOneHandHolds, "" },
+  { "4k", pillarHoldAgain, "" },
+  { "4k", pillarTapIntoHold, "" },
+  { "4k", pillarTapAfterHold, "" },
+  { "4k", pillarHoldHandoff, "" },
+  { "4k", pillarTapOnRelease, "" },
+  { "4k", pillarOverlap, "" },
+  { "4k", pillarLineAcross, "" },
+  { "4k", pillarInverseTrill, "" },
+  { "4k", pillarInverseTwoHandTrill, "" },
+  { "4k", pillarInverseTriples, "" },
+  { "4k", pillarInverseDouble, "" },
+  { "4k", pillarInverseParadiddle, "" },
+  { "4k", pillarInverseAnchor, "" },
+  { "4k", pillarInverseBracket, "" },
+  { "4k", pillarInverseJumptrill, "" },
+  { "4k", pillarInverseChordRoll, "" },
+  { "4k", pillarInverseChordJack, "" },
+  { "4k", pillarInverseHandoff, "" },
+  { "7k", pillarHoldAndTap7k, "left" },
+  { "7k", pillarHoldAndTap7k, "right" },
+  { "7k", pillarChordOneStays7k, "left" },
+  { "7k", pillarChordOneStays7k, "right" },
+  { "7k", pillarHoldOneTrillTwo7k, "left" },
+  { "7k", pillarHoldOneTrillTwo7k, "right" },
+  { "7k", pillarHoldTwoTapOne7k, "left" },
+  { "7k", pillarHoldTwoTapOne7k, "right" },
+  { "7k", pillarHoldInsideHold7k, "left" },
+  { "7k", pillarHoldInsideHold7k, "right" },
+  { "7k", pillarOuterKeysHeld7k, "left" },
+  { "7k", pillarOuterKeysHeld7k, "right" },
+  { "7k", pillarOneHandHolds7k, "left" },
+  { "7k", pillarOneHandHolds7k, "right" },
+  { "7k", pillarHoldAgain7k, "left" },
+  { "7k", pillarHoldAgain7k, "right" },
+  { "7k", pillarTapIntoHold7k, "left" },
+  { "7k", pillarTapIntoHold7k, "right" },
+  { "7k", pillarTapAfterHold7k, "left" },
+  { "7k", pillarTapAfterHold7k, "right" },
+  { "7k", pillarHoldHandoff7k, "left" },
+  { "7k", pillarHoldHandoff7k, "right" },
+  { "7k", pillarTapOnRelease7k, "left" },
+  { "7k", pillarTapOnRelease7k, "right" },
+  { "7k", pillarOverlap7k, "left" },
+  { "7k", pillarOverlap7k, "right" },
+  { "7k", pillarOverlapRoll7k, "left" },
+  { "7k", pillarOverlapRoll7k, "right" },
+  { "7k", pillarLineAcross7k, "" },
+  { "7k", pillarInverseTrill7k, "left" },
+  { "7k", pillarInverseTrill7k, "right" },
+  { "7k", pillarInverseTwoHandTrill7k, "left" },
+  { "7k", pillarInverseTwoHandTrill7k, "right" },
+  { "7k", pillarInverseSplitJumptrill7k, "left" },
+  { "7k", pillarInverseSplitJumptrill7k, "right" },
+  { "7k", pillarInverseRotatingAnchor7k, "left" },
+  { "7k", pillarInverseRotatingAnchor7k, "right" },
+  { "7k", pillarInverseThumbAnchor7k, "" },
+  { "7k", pillarInverseBracket7k, "left" },
+  { "7k", pillarInverseBracket7k, "right" },
+  { "7k", pillarInverseTwoHandBracket7k, "" },
+  { "7k", pillarInverseBracketOther7k, "left" },
+  { "7k", pillarInverseBracketOther7k, "right" },
+  { "7k", pillarInverseJackStays7k, "left" },
+  { "7k", pillarInverseJackStays7k, "right" },
+  { "7k", pillarInverseJackPairs7k, "left" },
+  { "7k", pillarInverseJackPairs7k, "right" },
+  { "7k", pillarInverseChordLadder7k, "" },
+  { "7k", pillarInverseThreeKeySlide7k, "" },
+  { "7k", pillarInverseThumbBlocks7k, "" },
+  { "7k", pillarInversePairsAlone7k, "left" },
+  { "7k", pillarInversePairsAlone7k, "right" },
+  { "7k", pillarInverseRoll7k, "" },
+  { "7k", pillarInverseRollEveryOther7k, "" },
+  { "7k", pillarInverseFullStair7k, "" },
+  { "7k", pillarInverseChordRoll7k, "" },
+  { "7k", pillarInverseJumpHands7k, "left" },
+  { "7k", pillarInverseJumpHands7k, "right" },
+  { "7k", pillarInverseJumpOuter7k, "" },
+  { "7k", pillarInverseJumpStream7k, "" },
 } };
 
 /** Accuracy of one half of a chart (half 1 or half 2). */
@@ -425,8 +635,8 @@ struct PillarSummary
 {
 	std::string id;
 	/** The center-key hand of a layout entry (layoutPillarDefs) or an unrated
-	 * entry (unratedPillarDefs); empty for a four-key pillar and for the layout
-	 * entry of both hands. */
+	 * entry (unratedPillarDefs); empty for a four-key pillar and for an entry
+	 * whose charts name no owner of the center key. */
 	std::string centerKeyHand;
 	HandProgress left;
 	HandProgress right;
