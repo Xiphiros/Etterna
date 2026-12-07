@@ -2,6 +2,7 @@
 #define TRAINING_ROUTINE_H
 
 #include "BenchmarkCatalog.h"
+#include "CenterKeyHand.h"
 #include "TrainingModel.h"
 #include "TrainingTypes.h"
 
@@ -21,6 +22,13 @@
  * A routine is a selection of those steps in the order of the full routine.
  * Playing a chart from any routine counts exactly like playing it from the
  * full one: this unit only chooses and orders, it never changes the rules.
+ *
+ * Each key mode has its own steps and routines: four keys
+ * (Benchmark::fourKeyModeId) and seven keys (Benchmark::sevenKeyModeId). A
+ * seven-key step reads the progress entry and the chart of the player's
+ * center-key setting. The functions that build, list or select steps take the
+ * key mode and default to four keys; a key mode with no routines gives empty
+ * lists.
  *
  * Ids are stable lowercase data. A screen translates them; this unit holds no
  * display text beyond the chart titles of the catalog.
@@ -64,7 +72,9 @@ struct RoutineStep
 	/** Position in the full routine, 0-based; kept when a routine selects the
 	 * step. */
 	int fullIndex = 0;
-	/** "speed", "control" or "twohands". */
+	/** The group of the step's pillar: "speed", "control" or "twohands" in four
+	 * keys; "trills", "anchors", "brackets", "chordjacks", "rolls" or
+	 * "handstrade" in seven. */
 	std::string group;
 	std::string pillarId;
 	/** handLeft, handRight, or handBoth for a pillar with one chart for both
@@ -129,11 +139,27 @@ struct RoutineSummary
 	std::optional<int> firstOpenIndex;
 };
 
-/** The 15 steps of the full routine, in order: the group "speed" (trill,
- * triples, double), then "control" (paradiddle, bracket, anchor), then
- * "twohands" (handoff, jumptrill, twohandtrill). Inside a group the pillars
- * keep that order, and a pillar with a left and a right chart gives its left
- * step before its right one.
+/** The steps of the full routine of a key mode, in order.
+ *
+ * Four keys, 17 steps: the group "speed" (trill, triples, double), then
+ * "control" (paradiddle, bracket, anchor), then "twohands" (handoff, jumptrill,
+ * twohandtrill, chordroll, chordjack). Inside a group the pillars keep that
+ * order, and a pillar with a left and a right chart gives its left step before
+ * its right one.
+ *
+ * Seven keys, 27 steps, in six groups: "trills" (trill7k, twohandtrill7k,
+ * splitjumptrill7k), "anchors" (rotatinganchor7k, thumbanchor7k), "brackets"
+ * (bracket7k, twohandbracket7k, bracketother7k), "chordjacks" (jackstays7k,
+ * jackpairs7k, chordladder7k, threekeyslide7k, thumbblocks7k, pairsalone7k),
+ * "rolls" (roll7k, rolleveryother7k, fullstair7k, chordroll7k) and
+ * "handstrade" (jumphands7k, jumpouter7k, jumpstream7k), with the same rule
+ * for the hands. A seven-key step reads the layout entry of its pillar for the
+ * owner of the center key that centerKeyHand names (any text but "left" or
+ * "right" reads as defaultCenterKeyHand), or the entry that names no owner
+ * when the pillar has one, and takes the chart of that entry's owner.
+ *
+ * A key mode with no routines gives no steps. keyMode is a Benchmark::KeyMode
+ * id. centerKeyHand is read in seven keys only.
  *
  * A step's workingBpm is the working tempo of its hand; a both-hands step uses
  * the slower hand's, the tempo at which the pillar counts as unlocked.
@@ -179,14 +205,23 @@ struct RoutineSummary
  * hand of a play is a miss and no play passed, and Played when an attempt of
  * either hand is a counted play and no play passed or missed.
  *
+ * A step offers the chart of the current version of its family. A counted
+ * pass or miss of today on a chart of an earlier version is still the step's
+ * pass or miss: that chart is the step's chart for the day, and the next day
+ * the step offers the current version again.
+ *
  * result is the output of evaluateAll(), so the verdicts are filled. Rebuild
- * the steps after every change of the result, the catalog, the play day or the
- * dayStartHour. */
+ * the steps after every change of the result, the catalog, the play day, the
+ * dayStartHour or, in seven keys, the center-key setting. The chart lookup
+ * reads CatalogIndex::byOffer, so the catalog must come from indexCatalog(). */
 auto
 buildDailySteps(const EvaluationResult& result,
 				const Benchmark::CatalogIndex& catalog,
 				std::string_view playDay,
-				int dayStartHour = 0) -> std::vector<RoutineStep>;
+				int dayStartHour = 0,
+				std::string_view keyMode = Benchmark::fourKeyModeId,
+				std::string_view centerKeyHand = defaultCenterKeyHand)
+  -> std::vector<RoutineStep>;
 
 /** The length of a chart's click track in seconds, rounded to hundredths: its
  * rows rounded up to whole bars, as ClickTrackSynth counts them, plus the
@@ -195,26 +230,37 @@ buildDailySteps(const EvaluationResult& result,
 auto
 chartDurationSec(const Benchmark::Chart& chart) -> double;
 
-/** The ids of the routines, in the order a screen lists them. */
+/** The ids of the routines of a key mode, in the order a screen lists them.
+ * Four keys: "full", "speed", "control", "twohands", "left", "right". Seven
+ * keys: "full" and one routine for each group, named by the group's id, in the
+ * order of the full routine; seven keys have no "left" or "right" routine. An
+ * unknown key mode has none. */
 auto
-routineIds() -> std::vector<std::string_view>;
+routineIds(std::string_view keyMode = Benchmark::fourKeyModeId)
+  -> std::vector<std::string_view>;
 
 /** The steps of one routine, a selection of the full routine's steps in their
  * order, with the states worked out again inside the routine: its first step
- * that is not settled is Next. An unknown id gives an empty list. */
+ * that is not settled is Next. fullSteps are the steps of the same key mode. An
+ * id the key mode does not have gives an empty list. */
 auto
-stepsOfRoutine(std::string_view id, const std::vector<RoutineStep>& fullSteps)
+stepsOfRoutine(std::string_view id,
+			   const std::vector<RoutineStep>& fullSteps,
+			   std::string_view keyMode = Benchmark::fourKeyModeId)
   -> std::vector<RoutineStep>;
 
-/** Counts and times of one routine; an unknown id gives a summary with no
- * steps. */
+/** Counts and times of one routine; an id the key mode does not have gives a
+ * summary with no steps. */
 auto
-summarizeRoutine(std::string_view id, const std::vector<RoutineStep>& fullSteps)
+summarizeRoutine(std::string_view id,
+				 const std::vector<RoutineStep>& fullSteps,
+				 std::string_view keyMode = Benchmark::fourKeyModeId)
   -> RoutineSummary;
 
-/** The summary of every routine, in routineIds() order. */
+/** The summary of every routine of the key mode, in routineIds() order. */
 auto
-summarizeRoutines(const std::vector<RoutineStep>& fullSteps)
+summarizeRoutines(const std::vector<RoutineStep>& fullSteps,
+				  std::string_view keyMode = Benchmark::fourKeyModeId)
   -> std::vector<RoutineSummary>;
 
 } // namespace Training
