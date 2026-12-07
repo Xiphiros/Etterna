@@ -1732,6 +1732,59 @@ testCatalogChart(const PointsFn& points, const std::string& label)
 	checkEqual(both.size(), std::size_t{ 2 }, label + " handoff attempts");
 }
 
+// The family named in an attempt is the family of the chart's own version. The
+// shipped table holds first versions only, so the same chart marked as a later
+// version has no family there and its attempt has no family name; the
+// families of a table with several versions are checked in the catalog test.
+void
+testFamilyNameFollowsTheVersion(const PointsFn& points,
+								const std::string& label)
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+	const auto& first = catalogChart(catalog, "trill", "left", 120);
+	const auto f = facts("S_version", 0.99, "Tier02", first.totalNotes);
+
+	const auto before = evaluatePlay(f, first, std::nullopt, points);
+	checkEqual(before.size(), std::size_t{ 1 }, label + " version 1 count");
+	if (before.size() == 1) {
+		checkEqual(before[0].familyName,
+				   std::string("Left Trill"),
+				   label + " version 1 family name");
+	}
+
+	auto later = first;
+	later.version = 2;
+	const auto after = evaluatePlay(f, later, std::nullopt, points);
+	checkEqual(after.size(), std::size_t{ 1 }, label + " version 2 count");
+	if (after.size() == 1) {
+		checkEqual(after[0].familyName,
+				   std::string(),
+				   label + " version 2 has no family in the shipped table");
+		checkEqual(after[0].pillarId,
+				   std::string("trill"),
+				   label + " version 2 pillar");
+		checkEqual(
+		  after[0].hand, std::string("left"), label + " version 2 hand");
+		checkEqual(after[0].bpm, 120, label + " version 2 tempo");
+	}
+
+	// A chart of an earlier version is not current; its play counts as before.
+	auto earlier = first;
+	earlier.current = false;
+	const auto old = evaluatePlay(f, earlier, std::nullopt, points);
+	checkEqual(old.size(), std::size_t{ 1 }, label + " earlier version count");
+	if (old.size() == 1) {
+		checkEqual(old[0].familyName,
+				   std::string("Left Trill"),
+				   label + " earlier version family name");
+		checkEqual(old[0].pillarId,
+				   std::string("trill"),
+				   label + " earlier version pillar");
+		checkEqual(old[0].bpm, 120, label + " earlier version tempo");
+	}
+}
+
 // ---- Padding that must change nothing ---------------------------------------
 
 class Rng
@@ -3109,6 +3162,7 @@ main()
 		testChartWithoutLayout(points, label);
 		testGeneratedCases(points, label);
 		testCatalogChart(points, label);
+		testFamilyNameFollowsTheVersion(points, label);
 		testUnknownKeyModeGivesNoAttempts(points, label);
 		testSevenKeySingleHand(points, label);
 		testSevenKeyBothHands(points, label);
