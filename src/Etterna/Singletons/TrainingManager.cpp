@@ -64,7 +64,7 @@ IsGameplayRunning() -> bool
 	return DLMAN != nullptr && DLMAN->InGameplay();
 }
 
-/** The evaluation of no attempts: nine pillars and the three layout entries
+/** The evaluation of no attempts: every pillar, layout entry and unrated entry
  * at the starting tempo. The "7k" paths of the Lua bindings read the entries
  * and the seven-key rating from it before the first result exists. */
 auto
@@ -1356,11 +1356,12 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
-	// The nine four-key pillars, or with the argument "7k" the three seven-key
-	// layout entries in the order of Training::layoutPillarDefs. A layout
-	// entry's table is a pillar table whose id is the entry id, plus pillarId
-	// (the catalog pillar), centerKeyHand ("left", "right" or "" for the
-	// both-hands entry), keyMode and inUse, which is true when the entry
+	// The rated four-key pillars (Training::pillarIds), or with the argument
+	// "7k" the seven-key layout entries in the order of
+	// Training::layoutPillarDefs. A layout entry's table is a pillar table
+	// whose id is the entry id, plus pillarId (the catalog pillar),
+	// centerKeyHand ("left", "right" or "" for an entry of charts that name no
+	// owner of the center key), keyMode and inUse, which is true when the entry
 	// is played under the hand the progress measures with. Its hands have no
 	// latestSpreadGapMs: a seven-key hand has no finger measures.
 	static int GetPillars(T* p, lua_State* L)
@@ -1411,11 +1412,12 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// seven keys. An entry is a pillar table as GetPillars gives it, without
 	// rating, peakRating, rankIndex and rankId (an unrated pillar has none),
 	// plus pillarId (the catalog pillar), keyMode, centerKeyHand ("" for a
-	// four-key entry), inUse (true for a four-key entry; for a seven-key one,
-	// true when the entry is played under the hand the progress measures with,
-	// as in GetPillars("7k")) and scoring (the ruleset family id of the
-	// pillar's charts). Its id is the progressId of the pillar's charts in
-	// GetCharts and the argument of GetAttempts. GetPillars and
+	// four-key entry and for a seven-key entry whose charts name no owner of
+	// the center key), inUse (true for an entry with no center-key hand; for
+	// any other, true when the entry is played under the hand the progress
+	// measures with, as in GetPillars("7k")) and scoring (the ruleset family
+	// id of the pillar's charts). Its id is the progressId of the pillar's
+	// charts in GetCharts and the argument of GetAttempts. GetPillars and
 	// GetRatingSummary never include these pillars. The hands of a seven-key
 	// entry have no latestSpreadGapMs.
 	static int GetUnratedPillars(T* p, lua_State* L)
