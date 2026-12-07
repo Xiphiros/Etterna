@@ -200,6 +200,22 @@ class Steps
 		dummy, dummy, dummy, dummy, dummy, dummy, dummy
 	};
 	void SetChartKey(const std::string& k) { ChartKey = k; }
+	/**
+	 * @brief Gives the steps a chart key that is not derived from its notes,
+	 * and keeps it: CalcEtternaMetadata leaves an assigned key as it is. Meant
+	 * for a chart whose identity the caller defines, called before the steps
+	 * are registered anywhere that indexes them by key.
+	 *
+	 * The assignment is a property of this object, so Steps::operator= takes
+	 * the key and the assignment of its source: a steps object that is read
+	 * again from its file and copied over this one gives up the key. The cache
+	 * and simfile loaders set a key with SetChartKey while a steps object is
+	 * being loaded, before any caller can assign one. */
+	void AssignChartKey(const std::string& k)
+	{
+		ChartKey = k;
+		m_bChartKeyAssigned = true;
+	}
 	void SetAllMSD(const std::vector<std::vector<float>>& msd)
 	{
 		diffByRate = msd;
@@ -326,6 +342,9 @@ class Steps
 
   private:
 	std::string ChartKey = "";
+	/** Whether ChartKey was assigned (AssignChartKey) rather than derived from
+	 * the notes. */
+	bool m_bChartKeyAssigned = false;
 	struct UniquePtrNoteData
 	{
 		std::unique_ptr<NoteData> p;
