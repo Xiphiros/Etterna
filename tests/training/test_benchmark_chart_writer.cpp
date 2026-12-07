@@ -2,10 +2,13 @@
 // sources: src/Etterna/Models/Training/BenchmarkChartWriter.cpp
 //
 // Standalone test of the benchmark chart writer: the header text, the steps
-// type, and the note rows of all 1060 charts against
-// tests/training/benchmark_keys.tsv and tests/training/benchmark_keys_added.tsv
-// for the 795 four-key charts and tests/training/benchmark_keys_7k.tsv for the
-// 265 seven-key ones. Run from the repository root.
+// type, and the note rows of the 1060 charts that are scored on presses alone
+// against tests/training/benchmark_keys.tsv and
+// tests/training/benchmark_keys_added.tsv for the 795 four-key charts and
+// tests/training/benchmark_keys_7k.tsv for the 265 seven-key ones. The 1431
+// charts that hold long notes are written with every head paired with its tail
+// and the rows of their layout, and their note rows are checked against
+// tests/training/benchmark_keys_long.tsv. Run from the repository root.
 
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
 #include "sha1_for_tests.h"
@@ -85,8 +88,9 @@ loadFixtureFile(const std::string& path, std::map<Key, FixtureRow>& rows)
 	return rows.size() - before;
 }
 
-/* Reads the seven-key reference file into rows keyed by chart key. The
- * center-key hand cell may be empty, so the fields are split on every tab. */
+/* Reads the seven-key reference file, or the long note one, which ends in the
+ * same three columns, into rows keyed by chart key. The center-key hand cell
+ * may be empty, so the fields are split on every tab. */
 auto
 loadSevenKeyFixture(const std::string& path,
 					std::map<std::string, FixtureRow>& rows) -> size_t
@@ -504,6 +508,11 @@ main()
 								   sevenKeyFixture),
 			   size_t(265),
 			   "rows of the seven-key reference file");
+	std::map<std::string, FixtureRow> longNoteFixture;
+	checkEqual(loadSevenKeyFixture("tests/training/benchmark_keys_long.tsv",
+								   longNoteFixture),
+			   size_t(1431),
+			   "rows of the long note reference file");
 
 	Benchmark::ChartFileOptions options;
 	options.artist = "Artist";
@@ -512,9 +521,10 @@ main()
 	options.description = "Desc";
 
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(1060), "catalog size");
+	checkEqual(catalog.size(), size_t(1060 + 1431), "catalog size");
 	size_t fourKeyFiles = 0;
 	size_t sevenKeyFiles = 0;
+	size_t longNoteFiles = 0;
 	for (const auto& chart : catalog) {
 		const auto sm = Benchmark::writeChartFile(chart, options);
 		check(sm == Benchmark::writeChartFile(chart, options),
@@ -546,6 +556,51 @@ main()
 		}
 		check(holdsArePaired(chart.layout->rows),
 			  "holds are paired in " + chart.title);
+
+		if (chart.scoring == RulesetEngine::Family::Wife3Ln) {
+			// A chart that holds long notes: the file holds the rows of the
+			// layout as they are, with every head paired with its tail, and
+			// its key mode's steps type.
+			++longNoteFiles;
+			std::vector<std::string> fileRows;
+			for (const auto& line : splitLines(notes)) {
+				if (line != ",") {
+					fileRows.push_back(line);
+				}
+			}
+			check(fileRows == chart.layout->rows,
+				  "the file holds the rows of " + chart.title);
+			check(holdsArePaired(fileRows),
+				  "every head has its tail in the file of " + chart.title);
+			checkEqual(
+			  lineCount,
+			  static_cast<int>(fileRows.size()) +
+				static_cast<int>(fileRows.size()) / Benchmark::rowsPerBar - 1,
+			  "note lines of " + chart.title);
+			check(notes.find(Benchmark::holdHeadCell) != std::string::npos,
+				  "the file of " + chart.title + " has a long note");
+			// The key list pins the note rows as the tap lists do, which the
+			// chart key does not: it reads no empty row. A missing row is
+			// printed whole, ready to be added to the list.
+			const auto notesSha1 = sha1_for_tests::sha1Hex(notes);
+			const auto found = longNoteFixture.find(chart.chartKey);
+			if (found == longNoteFixture.end()) {
+				check(false,
+					  "no pinned row, add: " + chart.pillarId + "\t" +
+						chart.hand + "\t" + chart.keyMode + "\t" +
+						chart.centerKeyHand + "\t" + std::to_string(chart.bpm) +
+						"\t" + chart.chartKey + "\t" + notesSha1 + "\t" +
+						std::to_string(lineCount));
+				continue;
+			}
+			checkEqual(lineCount,
+					   found->second.noteLines,
+					   "pinned note lines of " + chart.title);
+			checkEqual(notesSha1,
+					   found->second.notesSha1,
+					   "pinned notes sha1 of " + chart.title);
+			continue;
+		}
 
 		if (chart.keyMode == "4k") {
 			++fourKeyFiles;
@@ -591,6 +646,7 @@ main()
 	}
 	checkEqual(fourKeyFiles, size_t(795), "four-key files");
 	checkEqual(sevenKeyFiles, size_t(265), "seven-key files");
+	checkEqual(longNoteFiles, size_t(1431), "long note files");
 
 	testLowestTempoFiles(catalog, options);
 	testLongNoteChartText(options);
