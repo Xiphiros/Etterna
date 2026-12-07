@@ -2,13 +2,16 @@
 // sources: src/Etterna/Models/Training/BenchmarkChartWriter.cpp
 //
 // Standalone test of the benchmark chart writer: the header text, the steps
-// type, and the note rows of the 1060 charts that are scored on presses alone
-// against tests/training/benchmark_keys.tsv and
+// type, and the note rows of the 1060 charts of the first catalog that are
+// scored on presses alone against tests/training/benchmark_keys.tsv and
 // tests/training/benchmark_keys_added.tsv for the 795 four-key charts and
 // tests/training/benchmark_keys_7k.tsv for the 265 seven-key ones. The 1431
-// charts that hold long notes are written with every head paired with its tail
-// and the rows of their layout, and their note rows are checked against
-// tests/training/benchmark_keys_long.tsv. Run from the repository root.
+// charts of the first catalog that hold long notes are written with every head
+// paired with its tail and the rows of their layout, and their note rows are
+// checked against tests/training/benchmark_keys_long.tsv. The 9275 charts
+// appended after those 2491 are checked, tap charts and long note charts, in
+// the same way against tests/training/benchmark_keys_appended.tsv. Run from the
+// repository root.
 
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
 #include "Etterna/Models/Training/TrainingAttemptEvaluator.h"
@@ -123,6 +126,45 @@ loadSevenKeyFixture(const std::string& path,
 		rows[fields[5]] = row;
 	}
 	return rows.size();
+}
+
+/* Reads the list of the charts appended after the first catalog into rows
+ * keyed by chart key: ten tab-separated fields, of which the key, the notes
+ * hash and the note lines are read. The center-key hand cell may be empty. */
+auto
+loadAppendedFixture(const std::string& path,
+					std::map<std::string, FixtureRow>& rows) -> size_t
+{
+	std::ifstream in(path);
+	check(in.is_open(), "fixture opens: " + path);
+	std::string line;
+	size_t listed = 0;
+	while (std::getline(in, line)) {
+		if (line.empty() || line[0] == '#') {
+			continue;
+		}
+		std::vector<std::string> fields;
+		size_t from = 0;
+		while (true) {
+			const auto tab = line.find('\t', from);
+			fields.push_back(line.substr(from, tab - from));
+			if (tab == std::string::npos) {
+				break;
+			}
+			from = tab + 1;
+		}
+		if (fields.size() != 10) {
+			check(false, "appended fixture row has 10 fields: " + line);
+			continue;
+		}
+		FixtureRow row;
+		row.notesSha1 = fields[6];
+		row.noteLines = std::stoi(fields[7]);
+		check(rows.emplace(fields[5], row).second,
+			  "appended fixture key once: " + fields[5]);
+		++listed;
+	}
+	return listed;
 }
 
 auto
@@ -530,6 +572,11 @@ main()
 								   longNoteFixture),
 			   size_t(1431),
 			   "rows of the long note reference file");
+	std::map<std::string, FixtureRow> appendedFixture;
+	checkEqual(loadAppendedFixture("tests/training/benchmark_keys_appended.tsv",
+								   appendedFixture),
+			   size_t(9275),
+			   "rows of the appended reference file");
 
 	Benchmark::ChartFileOptions options;
 	options.artist = "Artist";
@@ -538,11 +585,18 @@ main()
 	options.description = "Desc";
 
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	checkEqual(catalog.size(), size_t(1060 + 1431), "catalog size");
+	// The first 2491 charts have their own key lists; the 9275 after them have
+	// the appended one.
+	constexpr size_t firstCatalogCharts = 1060 + 1431;
+	checkEqual(catalog.size(), firstCatalogCharts + 9275, "catalog size");
 	size_t fourKeyFiles = 0;
 	size_t sevenKeyFiles = 0;
 	size_t longNoteFiles = 0;
-	for (const auto& chart : catalog) {
+	size_t appendedTapFiles = 0;
+	size_t appendedLongNoteFiles = 0;
+	for (size_t index = 0; index < catalog.size(); ++index) {
+		const auto& chart = catalog[index];
+		const bool appended = index >= firstCatalogCharts;
 		const auto sm = Benchmark::writeChartFile(chart, options);
 		check(sm == Benchmark::writeChartFile(chart, options),
 			  "deterministic output of " + chart.title);
@@ -580,7 +634,7 @@ main()
 			// A chart that holds long notes: the file holds the rows of the
 			// layout as they are, with every head paired with its tail, and
 			// its key mode's steps type.
-			++longNoteFiles;
+			++(appended ? appendedLongNoteFiles : longNoteFiles);
 			std::vector<std::string> fileRows;
 			for (const auto& line : splitLines(notes)) {
 				if (line != ",") {
@@ -602,8 +656,9 @@ main()
 			// chart key does not: it reads no empty row. A missing row is
 			// printed whole, ready to be added to the list.
 			const auto notesSha1 = sha1_for_tests::sha1Hex(notes);
-			const auto found = longNoteFixture.find(chart.chartKey);
-			if (found == longNoteFixture.end()) {
+			const auto& pins = appended ? appendedFixture : longNoteFixture;
+			const auto found = pins.find(chart.chartKey);
+			if (found == pins.end()) {
 				check(false,
 					  "no pinned row, add: " + chart.pillarId + "\t" +
 						chart.hand + "\t" + chart.keyMode + "\t" +
@@ -622,7 +677,7 @@ main()
 		}
 
 		if (chart.keyMode == "4k") {
-			++fourKeyFiles;
+			++(appended ? appendedTapFiles : fourKeyFiles);
 			// The file of a four-key chart is the four-key text, unchanged by
 			// the key mode.
 			check(sm == Benchmark::writeChartFile(
@@ -631,28 +686,37 @@ main()
 			check(sm.find("dance-single") != std::string::npos &&
 					sm.find("kb7") == std::string::npos,
 				  "four-key steps type of " + chart.title);
+			// A chart of the first catalog is pinned by pillar, hand and tempo;
+			// two of the later ones share those with a first version.
 			const auto found =
 			  fixture.find(Key(chart.pillarId, chart.hand, chart.bpm));
-			check(found != fixture.end(),
-				  "fixture row exists for " + chart.title);
-			if (found == fixture.end()) {
+			const FixtureRow* pin = nullptr;
+			if (appended) {
+				const auto listed = appendedFixture.find(chart.chartKey);
+				pin = listed == appendedFixture.end() ? nullptr
+													  : &listed->second;
+			} else {
+				pin = found == fixture.end() ? nullptr : &found->second;
+			}
+			check(pin != nullptr, "fixture row exists for " + chart.title);
+			if (pin == nullptr) {
 				continue;
 			}
-			checkEqual(lineCount,
-					   found->second.noteLines,
-					   "note lines of " + chart.title);
+			checkEqual(
+			  lineCount, pin->noteLines, "note lines of " + chart.title);
 			checkEqual(sha1_for_tests::sha1Hex(notes),
-					   found->second.notesSha1,
+					   pin->notesSha1,
 					   "notes sha1 of " + chart.title);
 		} else {
-			++sevenKeyFiles;
+			++(appended ? appendedTapFiles : sevenKeyFiles);
 			check(sm.find("kb7-single") != std::string::npos &&
 					sm.find("dance-single") == std::string::npos,
 				  "seven-key steps type of " + chart.title);
-			const auto found = sevenKeyFixture.find(chart.chartKey);
-			check(found != sevenKeyFixture.end(),
+			const auto& pins = appended ? appendedFixture : sevenKeyFixture;
+			const auto found = pins.find(chart.chartKey);
+			check(found != pins.end(),
 				  "seven-key fixture row exists for " + chart.title);
-			if (found == sevenKeyFixture.end()) {
+			if (found == pins.end()) {
 				continue;
 			}
 			checkEqual(lineCount,
@@ -666,6 +730,8 @@ main()
 	checkEqual(fourKeyFiles, size_t(795), "four-key files");
 	checkEqual(sevenKeyFiles, size_t(265), "seven-key files");
 	checkEqual(longNoteFiles, size_t(1431), "long note files");
+	checkEqual(appendedTapFiles, size_t(42 * 53), "appended tap files");
+	checkEqual(appendedLongNoteFiles, size_t(133 * 53), "appended long files");
 
 	testLowestTempoFiles(catalog, options);
 	testLongNoteChartText(options);
