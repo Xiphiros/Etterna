@@ -1,6 +1,8 @@
 #ifndef BENCHMARK_CATALOG_H
 #define BENCHMARK_CATALOG_H
 
+#include "Etterna/RulesetEngine/RulesetEngine.h"
+
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -16,7 +18,9 @@
  * particular family, so adding or changing a family is a data edit only. Each
  * family plays in one key mode (keyModes()), which sets the width of its rows.
  *
- * This unit includes only the C++ standard library. */
+ * This unit includes only the C++ standard library and the ruleset header,
+ * which needs nothing beyond the standard library; it supplies the type that
+ * names how a family's plays are scored. */
 namespace Benchmark {
 
 /** Bytes in, lowercase hexadecimal SHA-1 digest out. Injected so the unit does
@@ -87,6 +91,10 @@ struct FamilyDef
 	 * key: the family its hand plays when the center key belongs to that hand.
 	 * Empty when the family does not depend on the owner. */
 	std::string centerKeyHand{};
+	/** The ruleset family a play of this family is scored with. Wife3 judges
+	 * the presses only; Wife3Ln also times the release of every long note, so a
+	 * family that holds long notes names it. */
+	RulesetEngine::Family scoring{ RulesetEngine::Family::Wife3 };
 };
 
 /** The tempo ladder shared by every family, in beats per minute. */
@@ -143,9 +151,10 @@ struct Chart
 	/** The engine's chart key: "X" plus the lowercase hex digest. */
 	std::string chartKey;
 	int totalNotes = 0;
-	/** The family's key mode id and center-key hand. */
+	/** The family's key mode id, center-key hand and scoring family. */
 	std::string keyMode{ fourKeyModeId };
 	std::string centerKeyHand{};
+	RulesetEngine::Family scoring{ RulesetEngine::Family::Wife3 };
 	/** Shared by the charts of one family. Null in a default-constructed Chart
 	 * and in one built from a null layout; writeChartFile then writes no rows.
 	 */
