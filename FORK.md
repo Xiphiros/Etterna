@@ -9,6 +9,24 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.7.0] - 2026-12-07 (based on Etterna 0.75.1)
+
+### Added
+
+- The training catalog has ten pillars of charts with long notes, 27 families in four and seven keys; like the other training charts they are installed as private charts and left out of ratings and recommendations.
+- A play of a chart with long notes is judged, shown and saved with Wife3 LN at judge 4, whatever scoring the player has selected, and the selection is neither changed nor written to disk.
+- The plays of these pillars count in progress with no rating and no routine step: each pillar keeps a working tempo per hand, and a seven-key pillar one per hand that presses the center key.
+- Plays scored with Wife3 LN are held to lower numbers than plays of taps: a clean pass needs 95 percent overall and in both halves, 96.5 percent moves a hand up at once, below 92 percent overall or 91.5 percent in a half moves it down, and below 86.5 percent overall moves it down by the larger step.
+- A play of a chart with long notes that has no input data, or none with a release in it, is listed with no accuracy and changes nothing.
+- `TRAININGMAN:GetUnratedPillars`, with the argument `"7k"` for the seven-key entries, lists the pillars that have progress and no rating, `TRAININGMAN:GetAttempts` answers for their ids, and `TRAININGMAN:GetPillars` and `TRAININGMAN:GetRatingSummary` never include them.
+- The chart, family and attempt tables of `TRAININGMAN` carry `scoring`, the id of the ruleset family the plays are judged under, `TRAININGMAN:GetProgressionRules` takes an optional scoring id and answers with the pass and demotion numbers of that family, and `TRAININGMAN:GetActiveScoring` takes an optional chart key and answers with the scoring a start of that chart would use.
+
+### Changed
+
+- A training chart with long notes is identified by a key that also counts the length of every long note, which the engine gives the chart when it loads the chart's folder; a folder whose long notes have other lengths is generated again.
+- A play of a chart with long notes that used No Holds or Hold Rolls is not counted, because those change the chart's notes.
+- The song offset of a training chart cannot be changed: a change made during a training play is put back when the play ends, and a change of the global offset is still offered for saving.
+
 ## [0.6.0] - 2026-12-06 (based on Etterna 0.75.1)
 
 ### Added
