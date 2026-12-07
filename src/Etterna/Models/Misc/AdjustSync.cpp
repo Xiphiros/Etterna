@@ -85,12 +85,26 @@ AdjustSync::IsSyncDataChanged()
 	return syncing;
 }
 
+auto
+AdjustSync::CanSaveSyncChanges() -> bool
+{
+	return SONGMAN == nullptr ||
+		   !SONGMAN->IsPrivateSong(GAMESTATE->m_pCurSong);
+}
+
 void
 AdjustSync::SaveSyncChanges()
 {
+	// Saving a changed song timing reloads the song from its folder and
+	// rewrites it, which would replace the chart key a private song was
+	// registered under and move its song offset away from the one its chart
+	// was generated with. Only the global offset of such a song is saved.
+	if (!CanSaveSyncChanges()) {
+		RevertSongSyncChanges();
+	}
 	/* TODO: Save all of the timing data changes.
 	 * Luckily, only the song timing data needs comparing here. */
-	if (GAMESTATE->m_pCurSong &&
+	if (GAMESTATE->m_pCurSong && CanSaveSyncChanges() &&
 		s_vpTimingDataOriginal[0] != GAMESTATE->m_pCurSong->m_SongTiming) {
 
 		// Hack: Otherwise it doesnt work (files created are called /.sm and
@@ -106,6 +120,26 @@ AdjustSync::SaveSyncChanges()
 		PREFSMAN->SavePrefsToDisk();
 	ResetOriginalSyncData();
 	s_fStandardDeviation = 0.0f;
+}
+
+void
+AdjustSync::RevertSongSyncChanges()
+{
+	// ResetOriginalSyncData holds the song's timing, then the timing of each of
+	// its steps in order; with no song it holds one default entry.
+	if (GAMESTATE->m_pCurSong == nullptr) {
+		return;
+	}
+	const auto& vpSteps = GAMESTATE->m_pCurSong->GetAllSteps();
+	if (s_vpTimingDataOriginal.size() != vpSteps.size() + 1) {
+		return;
+	}
+	GAMESTATE->m_pCurSong->m_SongTiming = s_vpTimingDataOriginal[0];
+	size_t location = 1;
+	for (auto* s : vpSteps) {
+		s->m_Timing = s_vpTimingDataOriginal[location];
+		++location;
+	}
 }
 
 void
