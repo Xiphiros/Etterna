@@ -1075,13 +1075,16 @@ FindUnratedDef(const std::string& entryId) -> const Training::LayoutPillarDef*
 	return FindEntryDef(Training::unratedPillarDefs, entryId);
 }
 
-/** The scoring family of the charts of a pillar, from the catalog's families;
- * the family of a pillar that has none is the default, Wife3. */
+/** The scoring family of the charts of a pillar, from the current version of
+ * the catalog's families; the family of a pillar that has none is the default,
+ * Wife3. */
 auto
 ScoringOfPillar(std::string_view pillarId) -> RulesetEngine::Family
 {
-	for (const auto& family : Benchmark::families()) {
-		if (family.pillarId == pillarId) {
+	const auto& table = Benchmark::families();
+	for (const auto& family : table) {
+		if (family.pillarId == pillarId &&
+			Benchmark::isCurrentVersion(table, family)) {
 			return family.scoring;
 		}
 	}
@@ -1154,7 +1157,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		lua_createtable(L, static_cast<int>(charts.size()), 0);
 		int index = 1;
 		for (const auto& chart : charts) {
-			lua_createtable(L, 0, 11);
+			lua_createtable(L, 0, 13);
 			LuaHelpers::Push(L, chart.chartKey);
 			lua_setfield(L, -2, "chartKey");
 			LuaHelpers::Push(L, chart.pillarId);
@@ -1186,6 +1189,11 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			// under, as the ruleset tables of GAMESTATE spell it.
 			SetString(
 			  L, "scoring", RulesetEngine::FamilyToString(chart.scoring));
+			// The family's version, and whether it is the highest of its
+			// family: only a current chart is offered to play, while the
+			// plays of an earlier one keep counting.
+			SetInteger(L, "version", chart.version);
+			SetBool(L, "current", chart.current);
 			lua_rawseti(L, -2, index);
 			++index;
 		}
@@ -1199,14 +1207,15 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// "left", "right" or "" when the family does not depend on the owner of the
 	// center key; scoring is the id of the ruleset family the family's plays
 	// are judged and measured under ("wife3", or "wife3_ln" for a family that
-	// holds long notes).
+	// holds long notes); version counts the designs of one pillar, hand, key
+	// mode and center-key hand from 1, and current is true for the highest.
 	static int GetFamilies(T* /* p */, lua_State* L)
 	{
 		const auto& families = Benchmark::families();
 		lua_createtable(L, static_cast<int>(families.size()), 0);
 		int index = 1;
 		for (const auto& family : families) {
-			lua_createtable(L, 0, 9);
+			lua_createtable(L, 0, 11);
 			SetString(L, "pillarId", family.pillarId);
 			SetString(L, "hand", family.hand);
 			SetString(L, "title", family.titleStem);
@@ -1216,6 +1225,9 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			SetString(L, "centerKeyHand", family.centerKeyHand);
 			SetString(
 			  L, "scoring", RulesetEngine::FamilyToString(family.scoring));
+			SetInteger(L, "version", family.version);
+			SetBool(
+			  L, "current", Benchmark::isCurrentVersion(families, family));
 			lua_createtable(L, static_cast<int>(family.sections.size()), 0);
 			int sectionIndex = 1;
 			for (const auto& section : family.sections) {
