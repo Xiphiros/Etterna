@@ -248,22 +248,6 @@ finalizeColumns(const std::vector<std::vector<double>>& offsets,
 	return columns;
 }
 
-// The family a chart was built from. Families of one pillar and hand can
-// differ only in the center-key hand they name, so the chart's own
-// center-key hand is part of the match; an empty one matches only a family
-// that names none.
-auto
-familyOf(const Benchmark::Chart& chart) -> const Benchmark::FamilyDef*
-{
-	for (const auto& family : Benchmark::families()) {
-		if (family.pillarId == chart.pillarId && family.hand == chart.hand &&
-			family.centerKeyHand == chart.centerKeyHand) {
-			return &family;
-		}
-	}
-	return nullptr;
-}
-
 auto
 withinOneOf(double value, double tolerance) -> bool
 {
@@ -670,7 +654,10 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.pillarId = chart.pillarId;
 	attempt.centerKeyHand = chart.centerKeyHand;
 	attempt.scoring = chart.scoring;
-	if (const auto* family = familyOf(chart)) {
+	// The family of the chart's own version: a play of an earlier version keeps
+	// the name that version had.
+	if (const auto* family =
+		  Benchmark::familyOfChart(Benchmark::families(), chart)) {
 		attempt.familyName = family->titleStem;
 	}
 	attempt.hand = std::string(hand);
