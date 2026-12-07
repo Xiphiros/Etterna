@@ -324,6 +324,43 @@ testLayoutOfSyntheticFamily()
 	checkEqual(unknownChart.keyMode, "9k", "a chart keeps its family's mode");
 }
 
+// A family names the ruleset family its plays are scored with and its charts
+// carry it. Every shipped family scores on presses alone.
+void
+testScoringFamily()
+{
+	for (const auto& family : Benchmark::families()) {
+		check(family.scoring == RulesetEngine::Family::Wife3,
+			  "family " + family.titleStem + " is scored as Wife3");
+	}
+	for (const auto& chart : Benchmark::buildCatalog(Benchmark::Sha1HexFn())) {
+		check(chart.scoring == RulesetEngine::Family::Wife3,
+			  "chart " + chart.title + " is scored as Wife3");
+	}
+	check(Benchmark::FamilyDef{}.scoring == RulesetEngine::Family::Wife3,
+		  "a default family is scored as Wife3");
+	check(Benchmark::Chart{}.scoring == RulesetEngine::Family::Wife3,
+		  "a default chart is scored as Wife3");
+
+	Benchmark::FamilyDef family;
+	family.pillarId = "held";
+	family.hand = "left";
+	family.titleStem = "Held";
+	family.leadInBars = 1;
+	family.restBars = 1;
+	family.sections = { { "holds", 1, "{1:4}2.......", 2 } };
+	family.scoring = RulesetEngine::Family::Wife3Ln;
+	const auto layout =
+	  std::make_shared<const Benchmark::Layout>(Benchmark::buildLayout(family));
+	const auto chart =
+	  Benchmark::buildChart(family, layout, 120, sha1_for_tests::sha1Hex);
+	check(chart.scoring == RulesetEngine::Family::Wife3Ln,
+		  "a chart carries the scoring family of its family");
+	const auto keyless = Benchmark::buildChart(family, nullptr, 120, {});
+	check(keyless.scoring == RulesetEngine::Family::Wife3Ln,
+		  "a chart without a layout carries the scoring family too");
+}
+
 void
 testKeyPreimage()
 {
@@ -1664,6 +1701,7 @@ main()
 	testLongNoteChartKey();
 	testShippedLoopsAreValid();
 	testLayoutOfSyntheticFamily();
+	testScoringFamily();
 	testKeyPreimage();
 	testBadInput();
 	testKeyModes();
