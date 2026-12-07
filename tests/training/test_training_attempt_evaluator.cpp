@@ -3039,9 +3039,36 @@ testTimedReleasesOnTapOnlyChart()
 	}
 }
 
+// Every chart of the catalog that is scored with timed releases can have its
+// halves told apart at the highest rate a play counts at: at every tempo, the
+// one rest bar between a half's last release and the next half's first press is
+// wider than twice the reach of a judgment, and the chart at the top tempo is
+// the one that decides it. A chart scored on presses alone is not asked.
+void
+testCatalogTimedReleaseHalvesAreSeparable()
+{
+	const auto catalog = Benchmark::buildCatalog(
+	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+	std::size_t timed = 0;
+	std::size_t pressOnly = 0;
+	for (const auto& chart : catalog) {
+		if (chart.scoring != RulesetEngine::Family::Wife3Ln) {
+			++pressOnly;
+			continue;
+		}
+		++timed;
+		check(halvesSeparable(chart, 1.0 + rateTolerance),
+			  "the halves of " + chart.title + " can be told apart");
+	}
+	checkEqual(timed, std::size_t{ 1431 }, "charts scored with timed releases");
+	checkEqual(
+	  pressOnly, std::size_t{ 1060 }, "charts scored on presses alone");
+}
+
 void
 testTimedReleases()
 {
+	testCatalogTimedReleaseHalvesAreSeparable();
 	for (const auto& spec : timedFamilies) {
 		testTimedReleasesOnTimeAndLate(spec);
 		testTimedReleasesDroppedAndCapped(spec);
