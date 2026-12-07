@@ -48,6 +48,12 @@ BuildReplay(const Replay& engineReplay) -> Training::Replay
 	const auto& inputs = engineReplay.GetInputDataVector();
 	const auto& misses = engineReplay.GetMissReplayDataVector();
 	Training::Replay built;
+	// The engine re-judges a saved play with these two floats widened to double
+	// (ScoreManager::EvaluateScoreRuleset), not rounded to their text, and the
+	// evaluator moves the notes of a long note play by the same amounts.
+	built.songOffsetSeconds = static_cast<double>(engineReplay.GetSongOffset());
+	built.globalOffsetSeconds =
+	  static_cast<double>(engineReplay.GetGlobalOffset());
 	built.events.reserve(inputs.size());
 	for (const auto& input : inputs) {
 		Training::ReplayEvent event;
@@ -155,7 +161,18 @@ replayFromSavedFile(const HighScore& score) -> std::optional<Replay>
 }
 
 auto
-modifiersChangeNotes(const std::string& modifiers) -> bool
+chartHoldsLongNotes(const Benchmark::Chart& chart) -> bool
+{
+	return chart.layout != nullptr &&
+		   std::any_of(chart.layout->notes.begin(),
+					   chart.layout->notes.end(),
+					   [](const Benchmark::NotePos& note) {
+						   return note.durationNoteRows > 0;
+					   });
+}
+
+auto
+modifiersChangeNotes(const std::string& modifiers, bool holdsLongNotes) -> bool
 {
 	if (modifiers.empty()) {
 		return false;
@@ -172,11 +189,23 @@ modifiersChangeNotes(const std::string& modifiers) -> bool
 			return true;
 		}
 	}
+	// NoHolds, NoRolls and NoMines precede TRANSFORM_LITTLE in the enum, so
+	// the loop below never reads them. NoRolls and NoMines change nothing on
+	// a chart that holds no rolls and no mines. NoHolds turns every long note
+	// into a tap, and HoldRolls (skipped below) into a roll, which the Wife3
+	// LN scoring judges without a release of its own: neither plays the chart
+	// as written.
+	if (holdsLongNotes &&
+		(options.m_bTransforms[PlayerOptions::TRANSFORM_NOHOLDS] ||
+		 options.m_bTransforms[PlayerOptions::TRANSFORM_HOLDROLLS])) {
+		return true;
+	}
 	for (int transform = PlayerOptions::TRANSFORM_LITTLE;
 		 transform < PlayerOptions::NUM_TRANSFORMS;
 		 ++transform) {
-		// These retype holds or remove lifts and fakes, which a chart of taps
-		// does not hold, so they leave the notes as written. AttackMines is
+		// On a chart of taps these retype holds or remove lifts and fakes,
+		// which the chart does not hold, so they leave the notes as written; a
+		// chart with long notes is decided above for HoldRolls. AttackMines is
 		// parsed and saved but no note data transform applies it.
 		if (transform == PlayerOptions::TRANSFORM_HOLDROLLS ||
 			transform == PlayerOptions::TRANSFORM_NOLIFTS ||
@@ -300,7 +329,8 @@ TrainingProgress::MeasureScore(HighScore& score,
 	}
 	// The saved modifier text is the one fact both a play in memory and a
 	// score after a restart carry, so both reach the same decision.
-	if (Training::modifiersChangeNotes(score.GetModifiers())) {
+	if (Training::modifiersChangeNotes(score.GetModifiers(),
+									   Training::chartHoldsLongNotes(*chart))) {
 		return {};
 	}
 	try {
