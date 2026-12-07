@@ -148,7 +148,8 @@ struct Chart
 	std::string hand;
 	std::string title;
 	int bpm = 0;
-	/** The engine's chart key: "X" plus the lowercase hex digest. */
+	/** The chart's key, computeChartKey() of its layout: "X" plus the lowercase
+	 * hex digest. */
 	std::string chartKey;
 	int totalNotes = 0;
 	/** The family's key mode id, center-key hand and scoring family. */
@@ -256,13 +257,48 @@ checkSection(const SectionDef& section, int columns = columnCount) -> LoopError;
 auto
 buildLayout(const FamilyDef& family) -> Layout;
 
-/** The engine's chart key for a constant-tempo chart. The preimage is, for
- * each row that holds a stored note, its characters followed by the tempo as
- * the engine truncates it: int(bpm + 0.374643f). The engine writes each stored
- * note's type number: tapCell for a tap, holdHeadCell for the head of a long
- * note. A tail is not stored, so it reads as emptyCell, and a row that holds
- * nothing but tails and empty cells adds nothing, like an empty row. An empty
- * sha1Hex gives an empty key. */
+/** One row of a chart as its key reads it. */
+struct KeyRow
+{
+	/** One character per column: the type number of the note stored in it,
+	 * tapCell or holdHeadCell, or emptyCell. A tail is not a stored note and
+	 * reads as emptyCell. */
+	std::string cells;
+	/** The tempo of the row as the engine truncates it: int(bpm + 0.374643f).
+	 */
+	int tempo = 0;
+	/** The length of each long note that starts on this row, in column order,
+	 * in engine note rows (the unit of NotePos::durationNoteRows). */
+	std::vector<int> holdLengths;
+};
+
+/** The key of a training chart, from the rows it reads. Every chart of the
+ * catalog is identified by this key. A key is "X" plus the lowercase hex SHA-1
+ * of a text made of, for each row that holds a stored note, in order: the
+ * row's cells, the tempo as decimal digits, and for each long note that starts
+ * on the row ':', its length as decimal digits and ';'. A row that holds no
+ * stored note adds nothing.
+ *
+ * The text up to the lengths is the engine's own key of a chart
+ * (Steps::GenerateChartKey): the type numbers and the tempo of the rows that
+ * hold a stored note. The engine's key does not read how long a note is held;
+ * this key adds the length of every long note, so two charts that press the
+ * same keys on the same rows and hold them for different lengths are different
+ * charts. A chart without long notes has the text of the engine's key, byte
+ * for byte. ':' and ';' are neither a type number nor a tempo digit, so a
+ * length is never read as cells or a tempo. Like the engine's key, the text
+ * does not mark where a tempo ends or record empty rows; that no two catalog
+ * charts share a key is checked by test. An empty sha1Hex gives an empty
+ * key. */
+auto
+computeChartKeyFromRows(const std::vector<KeyRow>& rows,
+						const Sha1HexFn& sha1Hex) -> std::string;
+
+/** The key of a constant-tempo chart laid out as rows of the Layout notation:
+ * computeChartKeyFromRows() over the rows with the tempo truncated as the
+ * engine does. A tail row of a long note ends it, and the length of the note
+ * is the distance from its head to that tail; a head with no tail below it has
+ * length 0. */
 auto
 computeChartKey(const std::vector<std::string>& rows,
 				int bpm,
