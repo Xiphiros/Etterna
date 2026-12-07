@@ -1040,18 +1040,107 @@ families() -> const std::vector<FamilyDef>&
 }
 
 auto
-findFamily(std::string_view pillarId,
+isSameFamily(const FamilyDef& a, const FamilyDef& b) -> bool
+{
+	return a.pillarId == b.pillarId && a.hand == b.hand &&
+		   a.keyMode == b.keyMode && a.centerKeyHand == b.centerKeyHand;
+}
+
+auto
+checkVersions(const std::vector<FamilyDef>& table) -> VersionError
+{
+	for (size_t i = 0; i < table.size(); ++i) {
+		// Each family is checked once, from its first member in the table.
+		const auto isFirst =
+		  std::none_of(table.begin(),
+					   table.begin() + static_cast<std::ptrdiff_t>(i),
+					   [&](const FamilyDef& earlier) {
+						   return isSameFamily(earlier, table[i]);
+					   });
+		if (!isFirst) {
+			continue;
+		}
+		std::vector<int> versions;
+		for (const auto& family : table) {
+			if (isSameFamily(family, table[i])) {
+				versions.push_back(family.version);
+			}
+		}
+		std::sort(versions.begin(), versions.end());
+		if (std::adjacent_find(versions.begin(), versions.end()) !=
+			versions.end()) {
+			return VersionError::repeatedVersion;
+		}
+		for (size_t n = 0; n < versions.size(); ++n) {
+			if (versions[n] != static_cast<int>(n) + 1) {
+				return VersionError::missingVersion;
+			}
+		}
+	}
+	return VersionError::none;
+}
+
+auto
+isCurrentVersion(const std::vector<FamilyDef>& table, const FamilyDef& family)
+  -> bool
+{
+	return std::none_of(
+	  table.begin(), table.end(), [&](const FamilyDef& other) {
+		  return isSameFamily(other, family) && other.version > family.version;
+	  });
+}
+
+auto
+findFamily(const std::vector<FamilyDef>& table,
+		   std::string_view pillarId,
 		   std::string_view hand,
 		   std::string_view centerKeyHand) -> const FamilyDef*
 {
-	for (const auto& family : families()) {
+	const FamilyDef* match = nullptr;
+	for (const auto& family : table) {
 		if (family.pillarId == pillarId && family.hand == hand &&
 			(family.centerKeyHand.empty() ||
 			 family.centerKeyHand == centerKeyHand)) {
+			match = &family;
+			break;
+		}
+	}
+	if (match == nullptr) {
+		return nullptr;
+	}
+	// The versions of a family share the fields the match reads, so each of
+	// them matches too; the first one in the table is not necessarily the
+	// current one.
+	const FamilyDef* current = match;
+	for (const auto& family : table) {
+		if (isSameFamily(family, *match) && family.version > current->version) {
+			current = &family;
+		}
+	}
+	return current;
+}
+
+auto
+familyOfChart(const std::vector<FamilyDef>& table, const Chart& chart)
+  -> const FamilyDef*
+{
+	for (const auto& family : table) {
+		if (family.pillarId == chart.pillarId && family.hand == chart.hand &&
+			family.keyMode == chart.keyMode &&
+			family.centerKeyHand == chart.centerKeyHand &&
+			family.version == chart.version) {
 			return &family;
 		}
 	}
 	return nullptr;
+}
+
+auto
+findFamily(std::string_view pillarId,
+		   std::string_view hand,
+		   std::string_view centerKeyHand) -> const FamilyDef*
+{
+	return findFamily(families(), pillarId, hand, centerKeyHand);
 }
 
 auto
@@ -1233,7 +1322,8 @@ auto
 buildChart(const FamilyDef& family,
 		   const std::shared_ptr<const Layout>& layout,
 		   int bpm,
-		   const Sha1HexFn& sha1Hex) -> Chart
+		   const Sha1HexFn& sha1Hex,
+		   bool current) -> Chart
 {
 	Chart chart;
 	chart.pillarId = family.pillarId;
@@ -1243,6 +1333,8 @@ buildChart(const FamilyDef& family,
 	chart.keyMode = family.keyMode;
 	chart.centerKeyHand = family.centerKeyHand;
 	chart.scoring = family.scoring;
+	chart.version = family.version;
+	chart.current = current;
 	if (layout) {
 		chart.chartKey = computeChartKey(layout->rows, bpm, sha1Hex);
 		chart.totalNotes = static_cast<int>(layout->notes.size());
@@ -1252,18 +1344,26 @@ buildChart(const FamilyDef& family,
 }
 
 auto
-buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>
+buildCatalog(const std::vector<FamilyDef>& table, const Sha1HexFn& sha1Hex)
+  -> std::vector<Chart>
 {
 	const auto& range = tempoRange();
 	std::vector<Chart> charts;
-	for (const auto& family : families()) {
+	for (const auto& family : table) {
 		const auto layout = std::make_shared<const Layout>(buildLayout(family));
+		const auto current = isCurrentVersion(table, family);
 		for (auto bpm = range.minBpm; bpm <= range.maxBpm;
 			 bpm += std::max(1, range.stepBpm)) {
-			charts.push_back(buildChart(family, layout, bpm, sha1Hex));
+			charts.push_back(buildChart(family, layout, bpm, sha1Hex, current));
 		}
 	}
 	return charts;
+}
+
+auto
+buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>
+{
+	return buildCatalog(families(), sha1Hex);
 }
 
 auto
@@ -1300,7 +1400,7 @@ findChartByCenterKey(const CatalogIndex& index,
 					 std::string_view centerKeyHand) -> const Chart*
 {
 	for (const auto& chart : index.charts) {
-		if (chart.pillarId == pillarId && chart.hand == hand &&
+		if (chart.current && chart.pillarId == pillarId && chart.hand == hand &&
 			chart.bpm == bpm &&
 			(chart.centerKeyHand.empty() ||
 			 chart.centerKeyHand == centerKeyHand)) {
@@ -1310,11 +1410,26 @@ findChartByCenterKey(const CatalogIndex& index,
 	return nullptr;
 }
 
+namespace {
+
+/* The part of a folder name that tells the versions of a family apart. The
+ * first version has none, so its folder keeps the name it always had. */
 auto
-chartFolderName(const std::string& pillarId, const std::string& hand, int bpm)
-  -> std::string
+versionPart(int version) -> std::string
 {
-	return pillarId + "-" + hand + "-" + zeroPadded(bpm, 3);
+	return version > 1 ? "-v" + std::to_string(version) : std::string();
+}
+
+} // namespace
+
+auto
+chartFolderName(const std::string& pillarId,
+				const std::string& hand,
+				int bpm,
+				int version) -> std::string
+{
+	return pillarId + "-" + hand + versionPart(version) + "-" +
+		   zeroPadded(bpm, 3);
 }
 
 auto
@@ -1322,16 +1437,17 @@ chartFolderName(const std::string& keyMode,
 				const std::string& pillarId,
 				const std::string& hand,
 				const std::string& centerKeyHand,
-				int bpm) -> std::string
+				int bpm,
+				int version) -> std::string
 {
 	if (keyMode == fourKeyModeId) {
-		return chartFolderName(pillarId, hand, bpm);
+		return chartFolderName(pillarId, hand, bpm, version);
 	}
 	auto name = keyMode + "-" + pillarId + "-" + hand;
 	if (!centerKeyHand.empty()) {
 		name += "-center-" + centerKeyHand;
 	}
-	return name + "-" + zeroPadded(bpm, 3);
+	return name + versionPart(version) + "-" + zeroPadded(bpm, 3);
 }
 
 auto
@@ -1341,7 +1457,8 @@ chartFolderName(const Chart& chart) -> std::string
 						   chart.pillarId,
 						   chart.hand,
 						   chart.centerKeyHand,
-						   chart.bpm);
+						   chart.bpm,
+						   chart.version);
 }
 
 } // namespace Benchmark
