@@ -348,6 +348,17 @@ testRoutineMemberships()
 				   "steps of pillar " + std::string(id));
 	}
 
+	// The long note pillars have no routine slot: the routines keep their
+	// fifteen steps of the nine rated four-key pillars.
+	checkEqual(full.size(), static_cast<std::size_t>(15), "routine step count");
+	for (const UnratedPillarDef& def : unratedPillarDefs) {
+		for (const RoutineStep& s : full) {
+			check(s.pillarId != def.pillarId,
+				  "no step names the unrated pillar " +
+					std::string(def.pillarId));
+		}
+	}
+
 	// The slots agree with the catalog: a pillar has charts for both hands
 	// exactly when its chart is the hand "both".
 	for (const RoutineStep& s : full) {
