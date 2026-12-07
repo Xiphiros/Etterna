@@ -32,8 +32,22 @@ class AdjustSync
 	static void ResetAutosync();
 	static auto IsSyncDataChanged() -> bool;
 
+	/** False while the current song is a private song (SongManager), a
+	 * generated training chart whose files and song offset are not the player's
+	 * to change: the timing changes of such a song are put back with
+	 * RevertSongSyncChanges instead of being offered for saving, and a change
+	 * of the global offset is offered as for any song. True for every other
+	 * song. */
+	static auto CanSaveSyncChanges() -> bool;
+
+	/** Saves the sync changes. For a song that CanSaveSyncChanges() refuses it
+	 * puts the song's timing back first, so only the global offset is saved. */
 	static void SaveSyncChanges();
 	static void RevertSyncChanges();
+	/** Puts the timing of the current song and its steps back as it was when
+	 * the stage began; leaves the global offset as it is. Does nothing when the
+	 * stored timing does not belong to the current song. */
+	static void RevertSongSyncChanges();
 	static void HandleAutosync(float fNoteOffBySeconds, float fStepTime);
 	static void AutosyncOffset();
 	static void GetSyncChangeTextGlobal(std::vector<std::string>& vsAddTo);
