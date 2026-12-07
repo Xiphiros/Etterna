@@ -410,36 +410,58 @@ TrainingManager::CheckDayChange(float deltaSeconds)
 	const auto dayChanged = !m_sDayCheckDate.empty() && date != m_sDayCheckDate;
 	const auto changed = dayChanged || hourChanged;
 	m_sDayCheckDate = date;
-	if (!changed || !m_bDailyStepsBuilt) {
+	if (!changed || (!m_DailySteps4k.built && !m_DailySteps7k.built)) {
 		return;
 	}
-	m_bDailyStepsBuilt = false;
+	m_DailySteps4k.built = false;
+	m_DailySteps7k.built = false;
 	if (!republished && MESSAGEMAN != nullptr) {
 		MESSAGEMAN->Broadcast("TrainingProgressChanged");
 	}
 }
 
 auto
-TrainingManager::GetDailySteps() -> const std::vector<Training::RoutineStep>&
+TrainingManager::GetDailySteps(std::string_view keyMode)
+  -> const std::vector<Training::RoutineStep>&
+{
+	if (keyMode == Benchmark::fourKeyModeId) {
+		return GetDailyStepsCache(m_DailySteps4k, keyMode);
+	}
+	if (keyMode == Benchmark::sevenKeyModeId) {
+		return GetDailyStepsCache(m_DailySteps7k, keyMode);
+	}
+	static const std::vector<Training::RoutineStep> noSteps;
+	return noSteps;
+}
+
+auto
+TrainingManager::GetDailyStepsCache(DailyStepsCache& cache,
+									std::string_view keyMode)
+  -> const std::vector<Training::RoutineStep>&
 {
 	const auto revision = m_Progress.GetRevision();
 	// The hour the result was evaluated with, so the steps and the pass days
 	// agree on where a day starts even before the next day check runs.
 	const auto hour = m_Progress.GetDayStartHour();
 	const auto date = CurrentPlayDay(hour);
-	if (m_bDailyStepsBuilt && revision == m_uDailyStepsRevision &&
-		hour == m_iDailyStepsDayStartHour && date == m_sDailyStepsDate) {
-		return m_DailySteps;
+	// The hand the progress measures with, not the profile's current setting:
+	// the steps then agree with the layout entries the result holds.
+	const auto centerKeyHand = m_Progress.GetCenterKeyHand();
+	if (cache.built && revision == cache.revision &&
+		hour == cache.dayStartHour && date == cache.date &&
+		centerKeyHand == cache.centerKeyHand) {
+		return cache.steps;
 	}
 	const auto& result =
 	  m_Progress.HasResult() ? m_Progress.GetResult() : StartingResult();
-	m_DailySteps =
-	  Training::buildDailySteps(result, GetCatalog(), date, hour);
-	m_uDailyStepsRevision = revision;
-	m_iDailyStepsDayStartHour = hour;
-	m_sDailyStepsDate = date;
-	m_bDailyStepsBuilt = true;
-	return m_DailySteps;
+	cache.steps = Training::buildDailySteps(
+	  result, GetCatalog(), date, hour, keyMode, centerKeyHand);
+	cache.revision = revision;
+	cache.dayStartHour = hour;
+	cache.date = date;
+	cache.centerKeyHand = centerKeyHand;
+	cache.built = true;
+	return cache.steps;
 }
 
 void
@@ -1105,6 +1127,27 @@ RulesFamilyFromArg(lua_State* L, int index) -> RulesetEngine::Family
 	return RulesetEngine::Family::Wife3;
 }
 
+/** The key mode of the optional Lua argument at index, for the routine
+ * methods: four keys when the argument is absent or nil. Returns false, after
+ * logging ERR_TRAINING_UNKNOWN_KEY_MODE, for an argument that is not the id of
+ * a key mode with routines. */
+auto
+RoutineKeyModeArg(lua_State* L, int index, std::string& keyMode) -> bool
+{
+	keyMode = std::string(Benchmark::fourKeyModeId);
+	if (lua_isnoneornil(L, index)) {
+		return true;
+	}
+	if (Lua_StringArg(L, index, keyMode) &&
+		!Training::routineIds(keyMode).empty()) {
+		return true;
+	}
+	LogError("ERR_TRAINING_UNKNOWN_KEY_MODE",
+			 keyMode == Benchmark::fourKeyModeId ? "argument is not a string"
+												 : keyMode);
+	return false;
+}
+
 } // namespace
 
 class LunaTrainingManager : public Luna<TrainingManager>
@@ -1531,9 +1574,20 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The routines of a key mode: with no argument or "4k" the four-key
+	// routines, with "7k" the seven-key ones under the center-key hand the
+	// progress measures with (the hand of GetPillars("7k")'s inUse entries). A
+	// seven-key id is "full" or the id of one of its groups. Any other key mode
+	// gives an empty table.
 	static int GetRoutines(T* p, lua_State* L)
 	{
-		const auto summaries = Training::summarizeRoutines(p->GetDailySteps());
+		std::string keyMode;
+		if (!RoutineKeyModeArg(L, 1, keyMode)) {
+			lua_createtable(L, 0, 0);
+			return 1;
+		}
+		const auto summaries =
+		  Training::summarizeRoutines(p->GetDailySteps(keyMode), keyMode);
 		lua_createtable(L, static_cast<int>(summaries.size()), 0);
 		int index = 1;
 		for (const auto& summary : summaries) {
@@ -1553,12 +1607,18 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The steps of the routine with this id (the second argument is the key
+	// mode as in GetRoutines). An id the key mode does not have, a missing id
+	// and an unknown key mode give an empty table.
 	static int GetRoutineSteps(T* p, lua_State* L)
 	{
 		std::string routineId;
+		std::string keyMode;
 		std::vector<Training::RoutineStep> steps;
-		if (Lua_StringArg(L, 1, routineId)) {
-			steps = Training::stepsOfRoutine(routineId, p->GetDailySteps());
+		if (RoutineKeyModeArg(L, 2, keyMode) &&
+			Lua_StringArg(L, 1, routineId)) {
+			steps = Training::stepsOfRoutine(
+			  routineId, p->GetDailySteps(keyMode), keyMode);
 		}
 		lua_createtable(L, static_cast<int>(steps.size()), 0);
 		int index = 1;
