@@ -95,6 +95,13 @@ struct FamilyDef
 	 * the presses only; Wife3Ln also times the release of every long note, so a
 	 * family that holds long notes names it. */
 	RulesetEngine::Family scoring{ RulesetEngine::Family::Wife3 };
+	/** 1 for the first design of a family. Families that share a pillar id, a
+	 * hand, a key mode and a center-key hand are versions of one family, and a
+	 * changed design is appended with the next number. Only the highest version
+	 * is offered to play; an earlier one keeps its charts and keys, so the
+	 * saved plays of those charts keep counting. checkVersions() holds the
+	 * numbering rule. */
+	int version = 1;
 };
 
 /** The tempo ladder shared by every family, in beats per minute. */
@@ -156,6 +163,11 @@ struct Chart
 	std::string keyMode{ fourKeyModeId };
 	std::string centerKeyHand{};
 	RulesetEngine::Family scoring{ RulesetEngine::Family::Wife3 };
+	/** The version of the chart's family, and whether it is the highest of its
+	 * family. A chart that is not current is still found by its key and its
+	 * plays still count; the lookups that choose a chart to play skip it. */
+	int version = 1;
+	bool current = true;
 	/** Shared by the charts of one family. Null in a default-constructed Chart
 	 * and in one built from a null layout; writeChartFile then writes no rows.
 	 */
@@ -181,17 +193,61 @@ findKeyMode(std::string_view id) -> const KeyMode*;
 
 /** The family table: pillar, hand, sections, lengths and lead-in of every
  * benchmark chart. Order is the canonical catalog order. Chart keys are tied
- * to saved scores, so a family is appended, never moved or changed. */
+ * to saved scores, so a family is appended, never moved or changed; a changed
+ * design is appended as the next version of its family. */
 auto
 families() -> const std::vector<FamilyDef>&;
 
 auto
 tempoRange() -> const TempoRange&;
 
+/** True when both are versions of one family: the same pillar id, hand, key
+ * mode and center-key hand. */
+auto
+isSameFamily(const FamilyDef& a, const FamilyDef& b) -> bool;
+
+/** Why a family table's version numbers are rejected. */
+enum class VersionError
+{
+	none,
+	/** Two versions of one family have the same number. */
+	repeatedVersion,
+	/** The numbers of one family are not 1 to n: one is missing, or one is
+	 * below 1. */
+	missingVersion,
+};
+
+/** VersionError::none when the versions of every family in the table are
+ * numbered 1 to n, each once, else the first fault in table order. */
+auto
+checkVersions(const std::vector<FamilyDef>& table) -> VersionError;
+
+/** True when no family of the table that is a version of the same family as
+ * this one has a higher version. */
+auto
+isCurrentVersion(const std::vector<FamilyDef>& table, const FamilyDef& family)
+  -> bool;
+
 /** The family of this pillar and hand that a player with the given owner of
- * the center key plays, or null. A family whose centerKeyHand is empty matches
- * any owner; one that names a hand matches only that owner, so an empty owner
- * finds only the families that do not depend on it. */
+ * the center key plays, or null: the highest version of the first family the
+ * table matches. A family whose centerKeyHand is empty matches any owner; one
+ * that names a hand matches only that owner, so an empty owner finds only the
+ * families that do not depend on it. */
+auto
+findFamily(const std::vector<FamilyDef>& table,
+		   std::string_view pillarId,
+		   std::string_view hand,
+		   std::string_view centerKeyHand) -> const FamilyDef*;
+
+/** The family the chart was built from: the one in the table with the chart's
+ * pillar id, hand, key mode, center-key hand and version, or null when there
+ * is none. Unlike findFamily() it gives an earlier version for the chart of an
+ * earlier version. */
+auto
+familyOfChart(const std::vector<FamilyDef>& table, const Chart& chart)
+  -> const FamilyDef*;
+
+/** findFamily() over families(). */
 auto
 findFamily(std::string_view pillarId,
 		   std::string_view hand,
@@ -308,14 +364,24 @@ computeChartKey(const std::vector<std::string>& rows,
 auto
 chartTitle(const FamilyDef& family, int bpm) -> std::string;
 
-/** A null layout gives a chart with no key and no notes. */
+/** A null layout gives a chart with no key and no notes. The chart takes the
+ * family's version; `current` says whether that version is the highest of its
+ * family, which a single family cannot tell (see isCurrentVersion()). */
 auto
 buildChart(const FamilyDef& family,
 		   const std::shared_ptr<const Layout>& layout,
 		   int bpm,
-		   const Sha1HexFn& sha1Hex) -> Chart;
+		   const Sha1HexFn& sha1Hex,
+		   bool current = true) -> Chart;
 
-/** Every chart: families in table order, tempos ascending within a family. */
+/** Every chart of the table: families in table order, tempos ascending within
+ * a family. Each chart is marked current as isCurrentVersion() says for its
+ * family. */
+auto
+buildCatalog(const std::vector<FamilyDef>& table, const Sha1HexFn& sha1Hex)
+  -> std::vector<Chart>;
+
+/** buildCatalog() over families(). */
 auto
 buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>;
 
@@ -324,15 +390,17 @@ buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>;
 auto
 indexCatalog(std::vector<Chart> charts) -> CatalogIndex;
 
-/** The chart with the given key, or null when the catalog has none. The
- * pointer stays valid while the index exists and its charts are not changed. */
+/** The chart with the given key, or null when the catalog has none. The chart
+ * is of any version, current or not. The pointer stays valid while the index
+ * exists and its charts are not changed. */
 auto
 findChart(const CatalogIndex& index, const std::string& chartKey)
   -> const Chart*;
 
 /** The chart of this pillar, hand and tempo that a player with the given owner
- * of the center key plays, or null. The first match in catalog order wins; the
- * owner matches as in findFamily(). */
+ * of the center key plays, or null. Only a chart of a current version is
+ * found; of those the first match in catalog order wins, and the owner matches
+ * as in findFamily(). */
 auto
 findChartByCenterKey(const CatalogIndex& index,
 					 std::string_view pillarId,
@@ -340,29 +408,35 @@ findChartByCenterKey(const CatalogIndex& index,
 					 int bpm,
 					 std::string_view centerKeyHand) -> const Chart*;
 
-/** A folder name for a four-key chart: "<pillar id>-<hand>-<bpm, three
- * digits>", for example "trill-left-065". It depends only on those three
- * values, never on the title text, and is unique per chart as long as pillar
- * ids and hands are lowercase ASCII letters and digits without hyphens. Charts
- * of other key modes use the overload below. */
+/** A folder name for a four-key chart: "<pillar id>-<hand>[-v<version>]-<bpm,
+ * three digits>", for example "trill-left-065" and, for version 2,
+ * "trill-left-v2-065". Version 1, and any number below it, adds nothing, so
+ * the name of a first version never changes. It depends only on those values,
+ * never on the title text, and is unique per chart as long as pillar ids and
+ * hands are lowercase ASCII letters and digits without hyphens. Charts of
+ * other key modes use the overload below. */
 auto
-chartFolderName(const std::string& pillarId, const std::string& hand, int bpm)
-  -> std::string;
+chartFolderName(const std::string& pillarId,
+				const std::string& hand,
+				int bpm,
+				int version = 1) -> std::string;
 
 /** The folder name of a chart of any key mode. A four-key chart keeps the name
  * above, whatever its center-key hand. Any other key mode starts the name with
  * its id and adds the center-key hand when there is one:
- * "<key mode>-<pillar id>-<hand>[-center-<center-key hand>]-<bpm, three
- * digits>", for example "7k-bracket7k-left-center-right-085" and
- * "7k-twohandbracket7k-both-085". The names stay unique across the catalog
- * while ids, pillar ids and hands are lowercase ASCII letters and digits
- * without hyphens and no four-key pillar id equals a key mode id. */
+ * "<key mode>-<pillar id>-<hand>[-center-<center-key hand>][-v<version>]-<bpm,
+ * three digits>", for example "7k-bracket7k-left-center-right-085" and
+ * "7k-twohandbracket7k-both-v2-085". The version part is as above. The names
+ * stay unique across the catalog while ids, pillar ids and hands are lowercase
+ * ASCII letters and digits without hyphens and no four-key pillar id equals a
+ * key mode id. */
 auto
 chartFolderName(const std::string& keyMode,
 				const std::string& pillarId,
 				const std::string& hand,
 				const std::string& centerKeyHand,
-				int bpm) -> std::string;
+				int bpm,
+				int version = 1) -> std::string;
 
 auto
 chartFolderName(const Chart& chart) -> std::string;
