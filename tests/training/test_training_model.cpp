@@ -2000,11 +2000,12 @@ testWaitingHandIsReleased()
 void
 testPillarIdList()
 {
-	const char* want[] = { "trill",		 "triples",	  "double",
-						   "paradiddle", "bracket",	  "handoff",
-						   "anchor",	 "jumptrill", "twohandtrill" };
+	const char* want[] = { "trill",		  "triples",   "double",
+						   "paradiddle",  "bracket",   "handoff",
+						   "anchor",	  "jumptrill", "twohandtrill",
+						   "chordroll", "chordjack" };
 	checkEqual(pillarIds.size(), sizeof want / sizeof want[0], "pillar count");
-	for (std::size_t i = 0; i < pillarIds.size() && i < 9; ++i) {
+	for (std::size_t i = 0; i < pillarIds.size() && i < 11; ++i) {
 		checkEqual(std::string(pillarIds[i]),
 				   std::string(want[i]),
 				   sformat("pillar id %zu", i));
@@ -4523,11 +4524,83 @@ testLatestSpreadGapIgnoresHandsWithoutMeasures()
 // Seven-key layout entries. A seven-key attempt counts in the entry of its
 // pillar and center-key hand, kept apart from the four-key pillars.
 
+// The ids are spelled out here, apart from the constants, so a misspelt id or a
+// changed order fails this check. The first three entries are the first layout
+// entries; the tests of the rules read those three.
 const char* const layoutIds[] = {
 	"bracket7k-center-left",
 	"bracket7k-center-right",
 	"twohandbracket7k",
+	"trill7k-center-left",
+	"trill7k-center-right",
+	"twohandtrill7k-center-left",
+	"twohandtrill7k-center-right",
+	"splitjumptrill7k-center-left",
+	"splitjumptrill7k-center-right",
+	"rotatinganchor7k-center-left",
+	"rotatinganchor7k-center-right",
+	"thumbanchor7k",
+	"bracketother7k-center-left",
+	"bracketother7k-center-right",
+	"jackstays7k-center-left",
+	"jackstays7k-center-right",
+	"jackpairs7k-center-left",
+	"jackpairs7k-center-right",
+	"chordladder7k",
+	"threekeyslide7k",
+	"thumbblocks7k",
+	"pairsalone7k-center-left",
+	"pairsalone7k-center-right",
+	"roll7k",
+	"rolleveryother7k",
+	"fullstair7k",
+	"chordroll7k",
+	"jumphands7k-center-left",
+	"jumphands7k-center-right",
+	"jumpouter7k",
+	"jumpstream7k",
 };
+constexpr std::size_t layoutEntryCount = 31;
+constexpr std::size_t firstLayoutEntryCount = 3;
+
+// The center-key hand a spelled-out entry id names: the text after
+// "-center-", or empty for an id without it.
+std::string
+ownerOfSpelledId(const std::string& id)
+{
+	const std::string marker = "-center-";
+	const auto at = id.find(marker);
+	return at == std::string::npos ? std::string()
+								   : id.substr(at + marker.size());
+}
+
+// The tempos of the layout entries a hand's setting reads, in the order of the
+// entries: the one-hand and both-hands entries of its owner and the entries
+// that name no owner. tempoOf gives each entry's tempo by its index.
+template<typename TempoOf>
+std::vector<int>
+tempoOfEntriesInUse(const std::string& hand, TempoOf tempoOf)
+{
+	std::vector<int> tempos;
+	for (std::size_t i = 0; i < layoutEntryCount; ++i) {
+		const std::string owner = ownerOfSpelledId(layoutIds[i]);
+		if (owner.empty() || owner == hand) {
+			tempos.push_back(tempoOf(i));
+		}
+	}
+	return tempos;
+}
+
+// The harmonic mean of tempos, summed in order like the rating's.
+double
+harmonicMeanOf(const std::vector<int>& tempos)
+{
+	double inverse = 0.0;
+	for (const int bpm : tempos) {
+		inverse += 1.0 / static_cast<double>(bpm);
+	}
+	return static_cast<double>(tempos.size()) / inverse;
+}
 
 // A seven-key attempt: seven column entries and no finger measures, the way
 // the attempt evaluator reports a hand that plays three or four columns.
@@ -4729,9 +4802,9 @@ checkSameAttempts(const std::vector<ScoreAttempt>& got,
 }
 
 // The entry table and the catalog describe the same seven-key families: each
-// family maps to exactly one entry, an entry with a center-key hand holds one
-// left and one right family, and the entry without one holds one family of
-// both hands.
+// family maps to exactly one entry; an entry with a center-key hand holds
+// either one left and one right family or one family of both hands, and an
+// entry without one holds one family of both hands.
 void
 testLayoutEntriesAgreeWithTheCatalog()
 {
@@ -4780,20 +4853,25 @@ testLayoutEntriesAgreeWithTheCatalog()
 			checkEqual(both, 1, "entry " + id + " both-hands families");
 			checkEqual(left + right, 0, "entry " + id + " one-hand families");
 		} else {
-			checkEqual(left, 1, "entry " + id + " left families");
-			checkEqual(right, 1, "entry " + id + " right families");
-			checkEqual(both, 0, "entry " + id + " both-hands families");
+			const bool pair = left == 1 && right == 1 && both == 0;
+			const bool together = left == 0 && right == 0 && both == 1;
+			check(pair || together,
+				  "entry " + id + " holds a pair or a family of both hands");
 		}
 	}
 }
 
 // The entry ids are fixed, distinct, and never in pillarIds; the pillar list
-// stays the nine four-key pillars.
+// holds the eleven rated four-key pillars.
 void
 testLayoutEntryIds()
 {
-	checkEqual(layoutPillarDefs.size(), std::size_t{ 3 }, "entry count");
-	for (std::size_t i = 0; i < layoutPillarDefs.size(); ++i) {
+	checkEqual(layoutPillarDefs.size(), layoutEntryCount, "entry count");
+	checkEqual(sizeof layoutIds / sizeof layoutIds[0],
+			   layoutEntryCount,
+			   "spelled out entry ids");
+	for (std::size_t i = 0; i < layoutPillarDefs.size() && i < layoutEntryCount;
+		 ++i) {
 		const std::string id = layoutPillarId(
 		  layoutPillarDefs[i].pillarId, layoutPillarDefs[i].centerKeyHand);
 		checkEqual(id, std::string(layoutIds[i]), sformat("entry id %zu", i));
@@ -4810,7 +4888,7 @@ testLayoutEntryIds()
 		check(pillar != pillarBracket7k && pillar != pillarTwoHandBracket7k,
 			  "a seven-key pillar is not in the pillar list");
 	}
-	checkEqual(pillarIds.size(), std::size_t{ 9 }, "pillar count");
+	checkEqual(pillarIds.size(), std::size_t{ 11 }, "pillar count");
 	checkEqual(layoutPillarId(pillarBracket7k, ""),
 			   std::string("bracket7k"),
 			   "entry id without a center-key hand");
@@ -4890,7 +4968,7 @@ testLayoutRouting()
 	};
 	const EvaluationResult r = evaluateAll(plays);
 
-	checkEqual(r.attemptsByLayout.size(), std::size_t{ 3 }, "routed entries");
+	checkEqual(r.attemptsByLayout.size(), layoutEntryCount, "routed entries");
 	check(scoreKeysOf(layoutAttemptsOf(r, layoutIds[0])) ==
 			std::vector<std::string>({ "R_CL1", "R_CL2" }),
 		  "routed to bracket7k-center-left");
@@ -4900,18 +4978,135 @@ testLayoutRouting()
 	check(scoreKeysOf(layoutAttemptsOf(r, layoutIds[2])) ==
 			std::vector<std::string>({ "R_TH" }),
 		  "routed to twohandbracket7k");
-	checkEqual(r.layoutPillars.size(), std::size_t{ 3 }, "routed summaries");
+	checkEqual(r.layoutPillars.size(), layoutEntryCount, "routed summaries");
 	checkEqual(layoutById(r, layoutIds[0]).totalAttempts, 2, "total 0");
 	checkEqual(layoutById(r, layoutIds[1]).totalAttempts, 1, "total 1");
 	checkEqual(layoutById(r, layoutIds[2]).totalAttempts, 1, "total 2");
 
-	checkEqual(r.attemptsByPillar.size(), std::size_t{ 9 }, "pillar lists");
+	checkEqual(r.attemptsByPillar.size(), std::size_t{ 11 }, "pillar lists");
 	check(r.attemptsByPillar.count("bracket7k") == 0,
 		  "a seven-key pillar has no pillar list");
 	check(scoreKeysOf(attemptsOf(r, pillarTrill)) ==
 			std::vector<std::string>({ "R_TRILL" }),
 		  "a four-key attempt stays in its pillar");
-	checkEqual(r.pillars.size(), std::size_t{ 9 }, "pillar summaries");
+	checkEqual(r.pillars.size(), std::size_t{ 11 }, "pillar summaries");
+}
+
+// An attempt of a four-key tap pillar added later counts in that pillar and in
+// the four-key rating; one of a seven-key tap pillar counts in the layout entry
+// of its owner of the center key and in that owner's rating only.
+void
+testAddedTapPillarsRoute()
+{
+	// The pillar's place in the pillar list is its place in the rating's sum.
+	const std::pair<const char*, std::size_t> added[] = { { "chordroll", 9 },
+														  { "chordjack", 10 } };
+	for (const auto& [id, place] : added) {
+		Script climb;
+		climb.climbTo(90);
+		for (ScoreAttempt& a : climb.plays) {
+			a.pillarId = id;
+		}
+		const EvaluationResult r = evaluateAll(climb.plays);
+		checkEqual(pillarById(r, id).totalAttempts,
+				   2 * stepsFromFloor(90),
+				   std::string(id) + " counts in its pillar");
+		checkEqual(pillarById(r, id).left.workingBpm,
+				   90,
+				   std::string(id) + " left hand climbed");
+		checkEqual(pillarById(r, id).right.workingBpm,
+				   90,
+				   std::string(id) + " right hand climbed");
+		checkEqual(attemptsOf(r, id).size(),
+				   static_cast<std::size_t>(2 * stepsFromFloor(90)),
+				   std::string(id) + " attempt list");
+		std::vector<int> tempos(11, minBpm);
+		tempos[place] = 90;
+		checkBits(r.rating.workingHarmonicBpm,
+				  harmonicMeanOf(tempos),
+				  std::string(id) + " rating counts the pillar at its tempo");
+		check(r.rating.workingRating > evaluateAll({}).rating.workingRating,
+			  std::string(id) + " raises the rating");
+		for (const PillarSummary& p : r.layoutPillars) {
+			checkEqual(p.totalAttempts, 0, std::string(id) + " not in layouts");
+		}
+		for (const PillarSummary& p : r.unratedPillars) {
+			checkEqual(p.totalAttempts, 0, std::string(id) + " not unrated");
+		}
+	}
+
+	// Each owner of a seven-key tap pillar has its own entry and its own
+	// rating; the entry of the other owner and every other entry stay at the
+	// floor.
+	for (const char* owner : { "left", "right" }) {
+		const std::string entry = std::string("trill7k-center-") + owner;
+		std::size_t index = layoutEntryCount;
+		for (std::size_t i = 0; i < layoutEntryCount; ++i) {
+			if (entry == layoutIds[i]) {
+				index = i;
+			}
+		}
+		check(index < layoutEntryCount, "the entry " + entry + " is listed");
+		if (index == layoutEntryCount) {
+			continue;
+		}
+		LayoutScript climb;
+		climb.climbTo(index, 90);
+		const EvaluationResult r = evaluateAll(climb.plays);
+		checkEqual(layoutById(r, entry).left.workingBpm,
+				   90,
+				   entry + " left hand climbed");
+		checkEqual(layoutById(r, entry).totalAttempts,
+				   2 * stepsFromFloor(90),
+				   entry + " counts its attempts");
+		for (std::size_t i = 0; i < layoutEntryCount; ++i) {
+			if (layoutIds[i] != entry) {
+				checkEqual(layoutById(r, layoutIds[i]).totalAttempts,
+						   0,
+						   entry + " plays stay out of " + layoutIds[i]);
+			}
+		}
+		const auto atEntry = [&](std::size_t i) {
+			return std::string(layoutIds[i]) == entry ? 90 : minBpm;
+		};
+		for (const char* hand : { "left", "right" }) {
+			const auto tempos = tempoOfEntriesInUse(hand, atEntry);
+			checkEqual(tempos.size(), std::size_t{ 21 }, "entries in use");
+			checkBits(layoutRatingSummary(r, hand).workingHarmonicBpm,
+					  harmonicMeanOf(tempos),
+					  entry + " rating under the " + hand + " setting");
+		}
+		for (const PillarSummary& p : r.pillars) {
+			checkEqual(p.totalAttempts, 0, entry + " not in " + p.id);
+		}
+		for (const PillarSummary& p : r.unratedPillars) {
+			checkEqual(p.totalAttempts, 0, entry + " not in " + p.id);
+		}
+	}
+
+	// An entry whose charts name no owner takes the attempts that name none,
+	// and not those that name one.
+	const EvaluationResult none = evaluateAll(
+	  { layoutAttempt(pillarRoll7k,
+					  "",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:00",
+					  "A_NO_OWNER",
+					  99.0),
+		layoutAttempt(pillarRoll7k,
+					  "left",
+					  handLeft,
+					  60,
+					  "2026-03-01 10:00:01",
+					  "D_OWNER",
+					  99.0) });
+	checkEqual(layoutById(none, "roll7k").totalAttempts, 1, "roll7k attempts");
+	for (const PillarSummary& p : none.layoutPillars) {
+		if (p.id != "roll7k") {
+			checkEqual(p.totalAttempts, 0, "roll7k plays stay out of " + p.id);
+		}
+	}
 }
 
 // Each layout of a one-hand pillar has its own tempo: plays on the layout
@@ -5015,30 +5210,36 @@ testLayoutDayRuleIsPerEntryAndHand()
 			  VerdictKind::Demoted,
 			  "the both-hands entry counts its own miss");
 
+	// Every entry that took a miss closed its left hand for the day; the other
+	// entries had no miss and are open.
 	const std::string day = "2026-03-02";
-	for (const char* id : layoutIds) {
+	for (std::size_t i = 0; i < layoutEntryCount; ++i) {
+		const std::string id = layoutIds[i];
 		const PillarSummary& p = layoutById(r, id);
-		checkEqual(p.left.closedDay, day, std::string(id) + " left day");
-		checkEqual(
-		  p.right.closedDay, std::string(), std::string(id) + " right day");
+		checkEqual(p.left.closedDay,
+				   i < firstLayoutEntryCount ? day : std::string(),
+				   id + " left day");
+		checkEqual(p.right.closedDay, std::string(), id + " right day");
 	}
 }
 
-// With no seven-key attempts the three entries stand at the lowest tempo, and
-// every entry has an empty attempt list.
+// With no seven-key attempts every entry stands at the lowest tempo, and every
+// entry has an empty attempt list.
 void
 testLayoutStartingEntries()
 {
 	const EvaluationResult r = evaluateAll({});
-	checkEqual(r.layoutPillars.size(), std::size_t{ 3 }, "starting entries");
+	checkEqual(r.layoutPillars.size(), layoutEntryCount, "starting entries");
 	checkEqual(
-	  r.attemptsByLayout.size(), std::size_t{ 3 }, "starting attempt lists");
-	for (std::size_t i = 0; i < r.layoutPillars.size() && i < 3; ++i) {
+	  r.attemptsByLayout.size(), layoutEntryCount, "starting attempt lists");
+	for (std::size_t i = 0;
+		 i < r.layoutPillars.size() && i < layoutEntryCount;
+		 ++i) {
 		const PillarSummary& p = r.layoutPillars[i];
 		const std::string at = std::string("starting ") + layoutIds[i];
 		checkEqual(p.id, std::string(layoutIds[i]), at + " id");
 		checkEqual(p.centerKeyHand,
-				   std::string(layoutPillarDefs[i].centerKeyHand),
+				   ownerOfSpelledId(layoutIds[i]),
 				   at + " center-key hand");
 		checkHand(p.left, "left", HandWant(), at);
 		checkHand(p.right, "right", HandWant(), at);
@@ -5156,26 +5357,38 @@ checkSameRating(const RatingSummary& got,
 	  got.progressToNextRank, want.progressToNextRank, what + " progress");
 }
 
-// With no seven-key attempts the rating is the one of the two starting
-// entries of the hand's layout, at the lowest tempo.
+// With no seven-key attempts the rating is the one of the starting entries of
+// the hand's layout: the entries of its owner and the entries that name none,
+// at the lowest tempo.
 void
 testLayoutRatingStartsAtTheFloor()
 {
 	const EvaluationResult r = evaluateAll({});
-	const char* const hands[] = { "left", "right" };
-	for (std::size_t i = 0; i < 2; ++i) {
-		const std::string at = std::string("floor ") + hands[i] + " ";
-		const RatingSummary got = layoutRatingSummary(r, hands[i]);
-		const RatingSummary want = computeRatingSummary(
-		  { layoutById(r, layoutIds[i]), layoutById(r, layoutIds[2]) });
-		checkSameRating(got, want, at + "entries");
-		checkBits(got.workingRating, 100.0, at + "rating");
-		checkBits(got.workingHarmonicBpm, minBpm, at + "tempo");
+	for (const char* hand : { "left", "right" }) {
+		const std::string at = std::string("floor ") + hand + " ";
+		const RatingSummary got = layoutRatingSummary(r, hand);
+		std::vector<PillarSummary> inUse;
+		for (std::size_t i = 0; i < layoutEntryCount; ++i) {
+			const std::string owner = ownerOfSpelledId(layoutIds[i]);
+			if (owner.empty() || owner == hand) {
+				inUse.push_back(layoutById(r, layoutIds[i]));
+			}
+		}
+		checkEqual(inUse.size(), std::size_t{ 21 }, at + "entries in use");
+		checkSameRating(got, computeRatingSummary(inUse), at + "entries");
+		// The mean of 21 equal tempos is the lowest tempo up to the rounding
+		// of the sum, so the rating is 100 up to that rounding.
+		const double floorTempo = harmonicMeanOf(std::vector<int>(21, minBpm));
+		checkBits(got.workingHarmonicBpm, floorTempo, at + "tempo");
+		checkBits(got.workingRating, bpmToRating(floorTempo), at + "rating");
+		check(std::fabs(got.workingRating - 100.0) < 1e-9,
+			  at + "rating is 100 up to rounding");
 	}
 }
 
 // The rating reads the one-hand entry in use and the both-hands entry, and
-// never the other one-hand entry.
+// never the other one-hand entry. Every entry that is not played stands at the
+// lowest tempo and counts in the mean.
 void
 testLayoutRatingReadsTheEntriesInUse()
 {
@@ -5185,8 +5398,15 @@ testLayoutRatingReadsTheEntriesInUse()
 	s.climbTo(2, 80);
 	const EvaluationResult r = evaluateAll(s.plays);
 
-	const double left = 2.0 / (1.0 / 90.0 + 1.0 / 80.0);
-	const double right = 2.0 / (1.0 / 70.0 + 1.0 / 80.0);
+	const std::map<std::size_t, int> played = { { 0, 90 },
+												{ 1, 70 },
+												{ 2, 80 } };
+	const auto tempoOf = [&](std::size_t i) {
+		const auto it = played.find(i);
+		return it == played.end() ? minBpm : it->second;
+	};
+	const double left = harmonicMeanOf(tempoOfEntriesInUse("left", tempoOf));
+	const double right = harmonicMeanOf(tempoOfEntriesInUse("right", tempoOf));
 	const RatingSummary withLeft = layoutRatingSummary(r, "left");
 	const RatingSummary withRight = layoutRatingSummary(r, "right");
 	checkBits(withLeft.workingHarmonicBpm, left, "left setting tempo");
@@ -5196,20 +5416,22 @@ testLayoutRatingReadsTheEntriesInUse()
 	  withRight.workingRating, bpmToRating(right), "right setting rating");
 	check(withLeft.workingRating != withRight.workingRating,
 		  "the two settings give different ratings");
-	checkSameRating(withLeft,
-					computeRatingSummary({ layoutById(r, layoutIds[0]),
-										   layoutById(r, layoutIds[2]) }),
-					"left setting entries");
-	checkSameRating(withRight,
-					computeRatingSummary({ layoutById(r, layoutIds[1]),
-										   layoutById(r, layoutIds[2]) }),
-					"right setting entries");
+	// The 21 entries a hand reads, written out: 90 and 80 against 19 at 60.
+	check(std::fabs(left - 21.0 / (1.0 / 90.0 + 1.0 / 80.0 + 19.0 / 60.0)) <
+			1e-9,
+		  "left setting tempo from the formula");
+	check(std::fabs(right - 21.0 / (1.0 / 70.0 + 1.0 / 80.0 + 19.0 / 60.0)) <
+			1e-9,
+		  "right setting tempo from the formula");
 
-	// Reading every entry of the pillar would put a third number in the mean.
-	const double all = 3.0 / (1.0 / 90.0 + 1.0 / 70.0 + 1.0 / 80.0);
-	check(withLeft.workingHarmonicBpm != all &&
-			withRight.workingHarmonicBpm != all,
-		  "the other one-hand entry is not read");
+	// Reading every entry would put the other owner's entries in the mean.
+	std::vector<int> every;
+	for (std::size_t i = 0; i < layoutEntryCount; ++i) {
+		every.push_back(tempoOf(i));
+	}
+	check(withLeft.workingHarmonicBpm != harmonicMeanOf(every) &&
+			withRight.workingHarmonicBpm != harmonicMeanOf(every),
+		  "the other one-hand entries are not read");
 }
 
 // The both-hands entry counts under either setting.
@@ -5223,13 +5445,16 @@ testLayoutRatingAlwaysCountsTheBothHandsEntry()
 	more.climbTo(2, 100);
 	const EvaluationResult without = evaluateAll(base.plays);
 	const EvaluationResult with = evaluateAll(more.plays);
+	const auto tempoOf = [](std::size_t i) {
+		return i < 2 ? 80 : i == 2 ? 100 : minBpm;
+	};
 	for (const char* hand : { "left", "right" }) {
 		const RatingSummary a = layoutRatingSummary(without, hand);
 		const RatingSummary b = layoutRatingSummary(with, hand);
 		check(b.workingRating > a.workingRating,
 			  std::string("both-hands entry raises the rating, ") + hand);
 		checkBits(b.workingHarmonicBpm,
-				  2.0 / (1.0 / 80.0 + 1.0 / 100.0),
+				  harmonicMeanOf(tempoOfEntriesInUse(hand, tempoOf)),
 				  std::string("both-hands entry tempo, ") + hand);
 	}
 }
@@ -5283,7 +5508,7 @@ testLayoutRatingAndFourKeyRatingStayApart()
 						  hand);
 	}
 	checkBits(layoutRatingSummary(both, "left").workingHarmonicBpm,
-			  85.0,
+			  harmonicMeanOf(std::vector<int>(21, 85)),
 			  "seven-key tempo");
 }
 
@@ -6208,8 +6433,94 @@ const char* const unratedIds[] = {
 	"staggeredpress7k-center-right",
 	"staggeredends7k-center-left",
 	"staggeredends7k-center-right",
+	"holdandtap",
+	"chordonestays",
+	"holdinsidehold",
+	"outerkeysheld",
+	"onehandholds",
+	"holdagain",
+	"tapintohold",
+	"tapafterhold",
+	"holdhandoff",
+	"taponrelease",
+	"overlap",
+	"lineacross",
+	"invtrill",
+	"invtwohandtrill",
+	"invtriples",
+	"invdouble",
+	"invparadiddle",
+	"invanchor",
+	"invbracket",
+	"invjumptrill",
+	"invchordroll",
+	"invchordjack",
+	"invhandoff",
+	"holdandtap7k-center-left",
+	"holdandtap7k-center-right",
+	"chordonestays7k-center-left",
+	"chordonestays7k-center-right",
+	"holdonetrilltwo7k-center-left",
+	"holdonetrilltwo7k-center-right",
+	"holdtwotapone7k-center-left",
+	"holdtwotapone7k-center-right",
+	"holdinsidehold7k-center-left",
+	"holdinsidehold7k-center-right",
+	"outerkeysheld7k-center-left",
+	"outerkeysheld7k-center-right",
+	"onehandholds7k-center-left",
+	"onehandholds7k-center-right",
+	"holdagain7k-center-left",
+	"holdagain7k-center-right",
+	"tapintohold7k-center-left",
+	"tapintohold7k-center-right",
+	"tapafterhold7k-center-left",
+	"tapafterhold7k-center-right",
+	"holdhandoff7k-center-left",
+	"holdhandoff7k-center-right",
+	"taponrelease7k-center-left",
+	"taponrelease7k-center-right",
+	"overlap7k-center-left",
+	"overlap7k-center-right",
+	"overlaproll7k-center-left",
+	"overlaproll7k-center-right",
+	"lineacross7k",
+	"invtrill7k-center-left",
+	"invtrill7k-center-right",
+	"invtwohandtrill7k-center-left",
+	"invtwohandtrill7k-center-right",
+	"invsplitjumptrill7k-center-left",
+	"invsplitjumptrill7k-center-right",
+	"invrotatinganchor7k-center-left",
+	"invrotatinganchor7k-center-right",
+	"invthumbanchor7k",
+	"invbracket7k-center-left",
+	"invbracket7k-center-right",
+	"invtwohandbracket7k",
+	"invbracketother7k-center-left",
+	"invbracketother7k-center-right",
+	"invjackstays7k-center-left",
+	"invjackstays7k-center-right",
+	"invjackpairs7k-center-left",
+	"invjackpairs7k-center-right",
+	"invchordladder7k",
+	"invthreekeyslide7k",
+	"invthumbblocks7k",
+	"invpairsalone7k-center-left",
+	"invpairsalone7k-center-right",
+	"invroll7k",
+	"invrolleveryother7k",
+	"invfullstair7k",
+	"invchordroll7k",
+	"invjumphands7k-center-left",
+	"invjumphands7k-center-right",
+	"invjumpouter7k",
+	"invjumpstream7k",
 };
-constexpr std::size_t unratedEntryCount = 15;
+constexpr std::size_t unratedEntryCount = 98;
+// The first fifteen entries are the first long note pillars; the tests of the
+// rules read those.
+constexpr std::size_t firstUnratedEntryCount = 15;
 
 const PillarSummary&
 unratedById(const EvaluationResult& r, std::string_view id)
@@ -6328,12 +6639,16 @@ testUnratedEntryIds()
 		  id, std::string(unratedIds[i]), sformat("unrated id %zu", i));
 		check(def.keyMode == "4k" || def.keyMode == "7k",
 			  "key mode of unrated entry " + id);
-		// A four-key entry has no owner of the center key; every seven-key
-		// entry names one, the one of both hands as well.
+		// A four-key entry has no owner of the center key; a seven-key entry
+		// names one, or none when its charts depend on none.
 		check(def.keyMode == "4k"
 				? def.centerKeyHand.empty()
-				: (def.centerKeyHand == "left" || def.centerKeyHand == "right"),
+				: (def.centerKeyHand.empty() || def.centerKeyHand == "left" ||
+				   def.centerKeyHand == "right"),
 			  "center-key hand of unrated entry " + id);
+		checkEqual(std::string(def.centerKeyHand),
+				   ownerOfSpelledId(unratedIds[i]),
+				   "center-key hand of unrated entry " + id + " as spelled");
 		for (std::string_view pillar : pillarIds) {
 			check(id != pillar,
 				  "unrated id " + id + " is not a rated pillar id");
@@ -6506,8 +6821,8 @@ testUnratedRouting()
 	check(scoreKeysOf(layoutAttemptsOf(r, layoutIds[0])) ==
 			std::vector<std::string>({ "R_LAYOUT" }),
 		  "a layout attempt stays in its entry");
-	checkEqual(r.attemptsByPillar.size(), std::size_t{ 9 }, "pillar lists");
-	checkEqual(r.attemptsByLayout.size(), std::size_t{ 3 }, "layout lists");
+	checkEqual(r.attemptsByPillar.size(), std::size_t{ 11 }, "pillar lists");
+	checkEqual(r.attemptsByLayout.size(), layoutEntryCount, "layout lists");
 	for (std::string_view id : pillarIds) {
 		check(r.attemptsByUnrated.count(std::string(id)) == 0,
 			  "a rated pillar id has no unrated list");
@@ -6699,6 +7014,69 @@ testUnratedEntriesAreSeparate()
 	}
 }
 
+// The plays of every layout entry and of every unrated entry reach the entry
+// the spelled-out list names for that place, and nothing else: no other entry
+// of either list, no rated pillar, and neither rating moves for an unrated
+// entry.
+void
+testEveryEntryTakesOnlyItsOwnAttempts()
+{
+	const EvaluationResult fresh = evaluateAll({});
+	for (std::size_t entry = 0; entry < layoutEntryCount; ++entry) {
+		const std::string id = layoutIds[entry];
+		LayoutScript climb;
+		climb.climbTo(entry, 80);
+		const EvaluationResult r = evaluateAll(climb.plays);
+		checkEqual(layoutById(r, id).left.workingBpm, 80, id + " left hand");
+		checkEqual(layoutById(r, id).right.workingBpm, 80, id + " right hand");
+		checkEqual(layoutById(r, id).totalAttempts,
+				   2 * stepsFromFloor(80),
+				   id + " counts its attempts");
+		int elsewhere = 0;
+		for (const PillarSummary& p : r.layoutPillars) {
+			elsewhere += p.id == id ? 0 : p.totalAttempts;
+		}
+		for (const PillarSummary& p : r.pillars) {
+			elsewhere += p.totalAttempts;
+		}
+		for (const PillarSummary& p : r.unratedPillars) {
+			elsewhere += p.totalAttempts;
+		}
+		checkEqual(elsewhere, 0, id + " plays count nowhere else");
+		checkSameRating(r.rating, fresh.rating, id + " four-key rating");
+	}
+
+	for (std::size_t entry = 0; entry < unratedEntryCount; ++entry) {
+		const std::string id = unratedIds[entry];
+		UnratedScript climb;
+		climb.climbTo(entry, 80);
+		const EvaluationResult r = evaluateAll(climb.plays);
+		checkEqual(unratedById(r, id).left.workingBpm, 80, id + " left hand");
+		checkEqual(unratedById(r, id).right.workingBpm, 80, id + " right hand");
+		checkEqual(unratedById(r, id).totalAttempts,
+				   2 * stepsFromFloor(80),
+				   id + " counts its attempts");
+		checkBits(unratedById(r, id).workingRating, 0.0, id + " has no rating");
+		int elsewhere = 0;
+		for (const PillarSummary& p : r.unratedPillars) {
+			elsewhere += p.id == id ? 0 : p.totalAttempts;
+		}
+		for (const PillarSummary& p : r.pillars) {
+			elsewhere += p.totalAttempts;
+		}
+		for (const PillarSummary& p : r.layoutPillars) {
+			elsewhere += p.totalAttempts;
+		}
+		checkEqual(elsewhere, 0, id + " plays count nowhere else");
+		checkSameRating(r.rating, fresh.rating, id + " four-key rating");
+		for (const char* hand : { "left", "right" }) {
+			checkSameRating(layoutRatingSummary(r, hand),
+							layoutRatingSummary(fresh, hand),
+							id + " seven-key rating " + hand);
+		}
+	}
+}
+
 // Attempts of the unrated entries change nothing in the rated pillars, the
 // layout entries or any rating: every one of them is bit-identical to the
 // result of the other attempts alone; the mixed input lists the unrated
@@ -6841,6 +7219,7 @@ main()
 	testLayoutEntriesAgreeWithTheCatalog();
 	testLayoutEntryIds();
 	testLayoutRouting();
+	testAddedTapPillarsRoute();
 	testLayoutTemposAreSeparate();
 	testLayoutDemotionPullsItsPairOnly();
 	testLayoutDayRuleIsPerEntryAndHand();
@@ -6863,6 +7242,7 @@ main()
 	testUnratedRouting();
 	testUnratedEntriesFollowTheRules();
 	testUnratedEntriesAreSeparate();
+	testEveryEntryTakesOnlyItsOwnAttempts();
 	testUnratedAttemptsLeaveRatedResultsUnchanged();
 
 	if (failures > 0) {
