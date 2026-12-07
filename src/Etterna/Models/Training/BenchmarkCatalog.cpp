@@ -15,6 +15,10 @@ constexpr int maxLoopColumns = 9;
  * overflow; no loop has rows to spare for more. */
 constexpr size_t maxLengthDigits = 4;
 
+/* Around the length of a long note in the text a chart key is hashed from. */
+constexpr char holdLengthSeparator = ':';
+constexpr char holdLengthTerminator = ';';
+
 auto
 loopColumns(int columns) -> int
 {
@@ -230,6 +234,26 @@ holdLength(const std::vector<std::string>& loopRows,
 	return static_cast<int>(row - headRow);
 }
 
+/* The sections of a family that plays each of its patterns in both halves: the
+ * design in order as half 1, then the same sections in reverse order as half 2.
+ * The halves hold the same notes, so the two scores compare like with like. */
+auto
+inBothHalves(const std::vector<SectionDef>& design) -> std::vector<SectionDef>
+{
+	std::vector<SectionDef> sections;
+	sections.reserve(design.size() * 2);
+	for (auto section : design) {
+		section.half = 1;
+		sections.push_back(section);
+	}
+	for (auto it = design.rbegin(); it != design.rend(); ++it) {
+		auto section = *it;
+		section.half = 2;
+		sections.push_back(section);
+	}
+	return sections;
+}
+
 } // namespace
 
 auto
@@ -268,6 +292,9 @@ findKeyMode(std::string_view id) -> const KeyMode*
 auto
 families() -> const std::vector<FamilyDef>&
 {
+	// A family that holds long notes names this scoring, so its plays are
+	// judged on their releases as well as their presses.
+	constexpr auto timedReleases = RulesetEngine::Family::Wife3Ln;
 	// Sections that make up one half of a chart share a half number; scoring
 	// compares half 1 with half 2.
 	static const std::vector<FamilyDef> table = {
@@ -432,6 +459,582 @@ families() -> const std::vector<FamilyDef>&
 			{ "Even keys first", 2, "[246][1357]", 16 } },
 		  std::string(sevenKeyModeId),
 		  "" },
+
+		// Long note pillars. Every family below holds long notes, so it is
+		// scored with timed releases, and plays each of its patterns once in
+		// each half (inBothHalves). A loop fills its section a whole number of
+		// times, so no long note is cut at the end of a section, and one rest
+		// bar between sections keeps the last release of one half more than
+		// twice the reach of a judgment (halvesSeparable()) from the next
+		// half's first press, even at the top tempo. A right hand family is its
+		// left hand family with every key k replaced by the mode's width + 1 -
+		// k; the section names name fingers and stay. Release on Time: one
+		// finger holds and lets go on the beat.
+		{ "release",
+		  "left",
+		  "Left Release",
+		  1,
+		  1,
+		  inBothHalves({ { "Middle finger", 1, "{1:4}........", 8 },
+						 { "Index finger", 1, "{2:4}........", 8 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		{ "release",
+		  "right",
+		  "Right Release",
+		  1,
+		  1,
+		  inBothHalves({ { "Middle finger", 1, "{4:4}........", 8 },
+						 { "Index finger", 1, "{3:4}........", 8 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		// Long Chords: two fingers go down and come up as one.
+		{ "longchord",
+		  "left",
+		  "Left Long Chord",
+		  1,
+		  1,
+		  inBothHalves({ { "Middle and index", 1, "{1:4}{2:4}........", 16 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		{ "longchord",
+		  "right",
+		  "Right Long Chord",
+		  1,
+		  1,
+		  inBothHalves({ { "Middle and index", 1, "{4:4}{3:4}........", 16 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		// Staggered Release: down together, up one after the other.
+		{ "staggeredrelease",
+		  "left",
+		  "Left Staggered Release",
+		  1,
+		  1,
+		  inBothHalves(
+			{ { "Index, then middle", 1, "{1:6}{2:3}........", 8 },
+			  { "Middle, then index", 1, "{1:3}{2:6}........", 8 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		{ "staggeredrelease",
+		  "right",
+		  "Right Staggered Release",
+		  1,
+		  1,
+		  inBothHalves(
+			{ { "Index, then middle", 1, "{4:6}{3:3}........", 8 },
+			  { "Middle, then index", 1, "{4:3}{3:6}........", 8 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		// Staggered Press: down one after the other, up together.
+		{ "staggeredpress",
+		  "left",
+		  "Left Staggered Press",
+		  1,
+		  1,
+		  inBothHalves({ { "Middle and index", 1, "{1:6}...{2:3}.....", 8 },
+						 { "Index and middle", 1, "{2:6}...{1:3}.....", 8 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		{ "staggeredpress",
+		  "right",
+		  "Right Staggered Press",
+		  1,
+		  1,
+		  inBothHalves({ { "Middle and index", 1, "{4:6}...{3:3}.....", 8 },
+						 { "Index and middle", 1, "{3:6}...{4:3}.....", 8 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+		// Staggered Ends: both hands hold, one hand lets go first.
+		{ "staggeredends",
+		  "both",
+		  "Staggered Ends",
+		  1,
+		  1,
+		  inBothHalves({ { "Right hand lets go first",
+						   1,
+						   "{1:8}{2:8}{3:4}{4:4}............",
+						   9 },
+						 { "Left hand lets go first",
+						   1,
+						   "{1:4}{2:4}{3:8}{4:8}............",
+						   9 } }),
+		  std::string(fourKeyModeId),
+		  "",
+		  timedReleases },
+
+		// Seven-key long note pillars. A hand has a family per owner of the
+		// center key: with the other hand owning it the hand plays its three
+		// keys, with the center key its own it plays four digits and the center
+		// key is the thumb. The families of both hands name the owner too,
+		// because the hand that owns the center key plays key 4 in the pattern.
+		// Release on Time, three fingers.
+		{ "release7k",
+		  "left",
+		  "Left Release 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger", 1, "{1:4}........", 6 },
+						 { "Middle finger", 1, "{2:4}........", 6 },
+						 { "Index finger", 1, "{3:4}........", 6 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Release on Time, four digits.
+		{ "release7k",
+		  "left",
+		  "Left Release 7K Center",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger", 1, "{1:4}........", 4 },
+						 { "Middle finger", 1, "{2:4}........", 4 },
+						 { "Index finger", 1, "{3:4}........", 4 },
+						 { "Thumb", 1, "{4:4}........", 4 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "release7k",
+		  "right",
+		  "Right Release 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger", 1, "{7:4}........", 6 },
+						 { "Middle finger", 1, "{6:4}........", 6 },
+						 { "Index finger", 1, "{5:4}........", 6 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "release7k",
+		  "right",
+		  "Right Release 7K Center",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger", 1, "{7:4}........", 4 },
+						 { "Middle finger", 1, "{6:4}........", 4 },
+						 { "Index finger", 1, "{5:4}........", 4 },
+						 { "Thumb", 1, "{4:4}........", 4 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Long Chords, three fingers.
+		{ "longchord7k",
+		  "left",
+		  "Left Long Chord 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring and middle", 1, "{1:4}{2:4}........", 4 },
+						 { "Middle and index", 1, "{2:4}{3:4}........", 4 },
+						 { "Ring and index", 1, "{1:4}{3:4}........", 4 },
+						 { "All three", 1, "{1:4}{2:4}{3:4}........", 4 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Long Chords, four digits.
+		{ "longchord7k",
+		  "left",
+		  "Left Long Chord 7K Center",
+		  1,
+		  1,
+		  inBothHalves(
+			{ { "Ring and middle, then index and thumb",
+				1,
+				"{1:4}{2:4}........"
+				"{3:4}{4:4}........",
+				2 },
+			  { "Ring and index, then middle and thumb",
+				1,
+				"{1:4}{3:4}........"
+				"{2:4}{4:4}........",
+				2 },
+			  { "Ring and thumb, then middle and index",
+				1,
+				"{1:4}{4:4}........"
+				"{2:4}{3:4}........",
+				2 },
+			  { "Ring, middle and thumb", 1, "{1:4}{2:4}{4:4}........", 2 },
+			  { "Ring, index and thumb", 1, "{1:4}{3:4}{4:4}........", 2 },
+			  { "Middle, index and thumb", 1, "{2:4}{3:4}{4:4}........", 2 },
+			  { "Ring, middle and index", 1, "{1:4}{2:4}{3:4}........", 2 },
+			  { "All four", 1, "{1:4}{2:4}{3:4}{4:4}........", 2 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "longchord7k",
+		  "right",
+		  "Right Long Chord 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring and middle", 1, "{7:4}{6:4}........", 4 },
+						 { "Middle and index", 1, "{6:4}{5:4}........", 4 },
+						 { "Ring and index", 1, "{7:4}{5:4}........", 4 },
+						 { "All three", 1, "{7:4}{6:4}{5:4}........", 4 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "longchord7k",
+		  "right",
+		  "Right Long Chord 7K Center",
+		  1,
+		  1,
+		  inBothHalves(
+			{ { "Ring and middle, then index and thumb",
+				1,
+				"{7:4}{6:4}........"
+				"{5:4}{4:4}........",
+				2 },
+			  { "Ring and index, then middle and thumb",
+				1,
+				"{7:4}{5:4}........"
+				"{6:4}{4:4}........",
+				2 },
+			  { "Ring and thumb, then middle and index",
+				1,
+				"{7:4}{4:4}........"
+				"{6:4}{5:4}........",
+				2 },
+			  { "Ring, middle and thumb", 1, "{7:4}{6:4}{4:4}........", 2 },
+			  { "Ring, index and thumb", 1, "{7:4}{5:4}{4:4}........", 2 },
+			  { "Middle, index and thumb", 1, "{6:4}{5:4}{4:4}........", 2 },
+			  { "Ring, middle and index", 1, "{7:4}{6:4}{5:4}........", 2 },
+			  { "All four", 1, "{7:4}{6:4}{5:4}{4:4}........", 2 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Staggered Release, three fingers: two orders of the other two fingers
+		// for each finger that lets go first.
+		{ "staggeredrelease7k",
+		  "left",
+		  "Left Staggered Release 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger lets go first",
+						   1,
+						   "{1:2}{2:4}{3:6}........"
+						   "{1:2}{2:6}{3:4}........",
+						   6 },
+						 { "Middle finger lets go first",
+						   1,
+						   "{1:4}{2:2}{3:6}........"
+						   "{1:6}{2:2}{3:4}........",
+						   6 },
+						 { "Index finger lets go first",
+						   1,
+						   "{1:4}{2:6}{3:2}........"
+						   "{1:6}{2:4}{3:2}........",
+						   6 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Staggered Release, four digits: all six orders of the three digits
+		// that let go after the first. Six groups of ten rows and four rest
+		// rows fill four bars exactly once.
+		{ "staggeredrelease7k",
+		  "left",
+		  "Left Staggered Release 7K Center",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger lets go first",
+						   1,
+						   "{1:2}{2:4}{3:6}{4:8}.........."
+						   "{1:2}{2:4}{3:8}{4:6}.........."
+						   "{1:2}{2:6}{3:4}{4:8}.........."
+						   "{1:2}{2:8}{3:4}{4:6}.........."
+						   "{1:2}{2:6}{3:8}{4:4}.........."
+						   "{1:2}{2:8}{3:6}{4:4}.........."
+						   "....",
+						   4 },
+						 { "Middle finger lets go first",
+						   1,
+						   "{1:4}{2:2}{3:6}{4:8}.........."
+						   "{1:4}{2:2}{3:8}{4:6}.........."
+						   "{1:6}{2:2}{3:4}{4:8}.........."
+						   "{1:8}{2:2}{3:4}{4:6}.........."
+						   "{1:6}{2:2}{3:8}{4:4}.........."
+						   "{1:8}{2:2}{3:6}{4:4}.........."
+						   "....",
+						   4 },
+						 { "Index finger lets go first",
+						   1,
+						   "{1:4}{2:6}{3:2}{4:8}.........."
+						   "{1:4}{2:8}{3:2}{4:6}.........."
+						   "{1:6}{2:4}{3:2}{4:8}.........."
+						   "{1:8}{2:4}{3:2}{4:6}.........."
+						   "{1:6}{2:8}{3:2}{4:4}.........."
+						   "{1:8}{2:6}{3:2}{4:4}.........."
+						   "....",
+						   4 },
+						 { "Thumb lets go first",
+						   1,
+						   "{1:4}{2:6}{3:8}{4:2}.........."
+						   "{1:4}{2:8}{3:6}{4:2}.........."
+						   "{1:6}{2:4}{3:8}{4:2}.........."
+						   "{1:8}{2:4}{3:6}{4:2}.........."
+						   "{1:6}{2:8}{3:4}{4:2}.........."
+						   "{1:8}{2:6}{3:4}{4:2}.........."
+						   "....",
+						   4 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "staggeredrelease7k",
+		  "right",
+		  "Right Staggered Release 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger lets go first",
+						   1,
+						   "{7:2}{6:4}{5:6}........"
+						   "{7:2}{6:6}{5:4}........",
+						   6 },
+						 { "Middle finger lets go first",
+						   1,
+						   "{7:4}{6:2}{5:6}........"
+						   "{7:6}{6:2}{5:4}........",
+						   6 },
+						 { "Index finger lets go first",
+						   1,
+						   "{7:4}{6:6}{5:2}........"
+						   "{7:6}{6:4}{5:2}........",
+						   6 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "staggeredrelease7k",
+		  "right",
+		  "Right Staggered Release 7K Center",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger lets go first",
+						   1,
+						   "{7:2}{6:4}{5:6}{4:8}.........."
+						   "{7:2}{6:4}{5:8}{4:6}.........."
+						   "{7:2}{6:6}{5:4}{4:8}.........."
+						   "{7:2}{6:8}{5:4}{4:6}.........."
+						   "{7:2}{6:6}{5:8}{4:4}.........."
+						   "{7:2}{6:8}{5:6}{4:4}.........."
+						   "....",
+						   4 },
+						 { "Middle finger lets go first",
+						   1,
+						   "{7:4}{6:2}{5:6}{4:8}.........."
+						   "{7:4}{6:2}{5:8}{4:6}.........."
+						   "{7:6}{6:2}{5:4}{4:8}.........."
+						   "{7:8}{6:2}{5:4}{4:6}.........."
+						   "{7:6}{6:2}{5:8}{4:4}.........."
+						   "{7:8}{6:2}{5:6}{4:4}.........."
+						   "....",
+						   4 },
+						 { "Index finger lets go first",
+						   1,
+						   "{7:4}{6:6}{5:2}{4:8}.........."
+						   "{7:4}{6:8}{5:2}{4:6}.........."
+						   "{7:6}{6:4}{5:2}{4:8}.........."
+						   "{7:8}{6:4}{5:2}{4:6}.........."
+						   "{7:6}{6:8}{5:2}{4:4}.........."
+						   "{7:8}{6:6}{5:2}{4:4}.........."
+						   "....",
+						   4 },
+						 { "Thumb lets go first",
+						   1,
+						   "{7:4}{6:6}{5:8}{4:2}.........."
+						   "{7:4}{6:8}{5:6}{4:2}.........."
+						   "{7:6}{6:4}{5:8}{4:2}.........."
+						   "{7:8}{6:4}{5:6}{4:2}.........."
+						   "{7:6}{6:8}{5:4}{4:2}.........."
+						   "{7:8}{6:6}{5:4}{4:2}.........."
+						   "....",
+						   4 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Staggered Press, three fingers: two orders of the other two fingers
+		// for each finger that goes down first.
+		{ "staggeredpress7k",
+		  "left",
+		  "Left Staggered Press 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger goes down first",
+						   1,
+						   "{1:6}..{2:4}..{3:2}...."
+						   "{1:6}..{3:4}..{2:2}....",
+						   6 },
+						 { "Middle finger goes down first",
+						   1,
+						   "{2:6}..{1:4}..{3:2}...."
+						   "{2:6}..{3:4}..{1:2}....",
+						   6 },
+						 { "Index finger goes down first",
+						   1,
+						   "{3:6}..{1:4}..{2:2}...."
+						   "{3:6}..{2:4}..{1:2}....",
+						   6 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Staggered Press, four digits: all six orders of the three digits that
+		// go down after the first, in four bars like Staggered Release.
+		{ "staggeredpress7k",
+		  "left",
+		  "Left Staggered Press 7K Center",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger goes down first",
+						   1,
+						   "{1:8}..{2:6}..{3:4}..{4:2}...."
+						   "{1:8}..{2:6}..{4:4}..{3:2}...."
+						   "{1:8}..{3:6}..{2:4}..{4:2}...."
+						   "{1:8}..{3:6}..{4:4}..{2:2}...."
+						   "{1:8}..{4:6}..{2:4}..{3:2}...."
+						   "{1:8}..{4:6}..{3:4}..{2:2}...."
+						   "....",
+						   4 },
+						 { "Middle finger goes down first",
+						   1,
+						   "{2:8}..{1:6}..{3:4}..{4:2}...."
+						   "{2:8}..{1:6}..{4:4}..{3:2}...."
+						   "{2:8}..{3:6}..{1:4}..{4:2}...."
+						   "{2:8}..{3:6}..{4:4}..{1:2}...."
+						   "{2:8}..{4:6}..{1:4}..{3:2}...."
+						   "{2:8}..{4:6}..{3:4}..{1:2}...."
+						   "....",
+						   4 },
+						 { "Index finger goes down first",
+						   1,
+						   "{3:8}..{1:6}..{2:4}..{4:2}...."
+						   "{3:8}..{1:6}..{4:4}..{2:2}...."
+						   "{3:8}..{2:6}..{1:4}..{4:2}...."
+						   "{3:8}..{2:6}..{4:4}..{1:2}...."
+						   "{3:8}..{4:6}..{1:4}..{2:2}...."
+						   "{3:8}..{4:6}..{2:4}..{1:2}...."
+						   "....",
+						   4 },
+						 { "Thumb goes down first",
+						   1,
+						   "{4:8}..{1:6}..{2:4}..{3:2}...."
+						   "{4:8}..{1:6}..{3:4}..{2:2}...."
+						   "{4:8}..{2:6}..{1:4}..{3:2}...."
+						   "{4:8}..{2:6}..{3:4}..{1:2}...."
+						   "{4:8}..{3:6}..{1:4}..{2:2}...."
+						   "{4:8}..{3:6}..{2:4}..{1:2}...."
+						   "....",
+						   4 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "staggeredpress7k",
+		  "right",
+		  "Right Staggered Press 7K",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger goes down first",
+						   1,
+						   "{7:6}..{6:4}..{5:2}...."
+						   "{7:6}..{5:4}..{6:2}....",
+						   6 },
+						 { "Middle finger goes down first",
+						   1,
+						   "{6:6}..{7:4}..{5:2}...."
+						   "{6:6}..{5:4}..{7:2}....",
+						   6 },
+						 { "Index finger goes down first",
+						   1,
+						   "{5:6}..{7:4}..{6:2}...."
+						   "{5:6}..{6:4}..{7:2}....",
+						   6 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "staggeredpress7k",
+		  "right",
+		  "Right Staggered Press 7K Center",
+		  1,
+		  1,
+		  inBothHalves({ { "Ring finger goes down first",
+						   1,
+						   "{7:8}..{6:6}..{5:4}..{4:2}...."
+						   "{7:8}..{6:6}..{4:4}..{5:2}...."
+						   "{7:8}..{5:6}..{6:4}..{4:2}...."
+						   "{7:8}..{5:6}..{4:4}..{6:2}...."
+						   "{7:8}..{4:6}..{6:4}..{5:2}...."
+						   "{7:8}..{4:6}..{5:4}..{6:2}...."
+						   "....",
+						   4 },
+						 { "Middle finger goes down first",
+						   1,
+						   "{6:8}..{7:6}..{5:4}..{4:2}...."
+						   "{6:8}..{7:6}..{4:4}..{5:2}...."
+						   "{6:8}..{5:6}..{7:4}..{4:2}...."
+						   "{6:8}..{5:6}..{4:4}..{7:2}...."
+						   "{6:8}..{4:6}..{7:4}..{5:2}...."
+						   "{6:8}..{4:6}..{5:4}..{7:2}...."
+						   "....",
+						   4 },
+						 { "Index finger goes down first",
+						   1,
+						   "{5:8}..{7:6}..{6:4}..{4:2}...."
+						   "{5:8}..{7:6}..{4:4}..{6:2}...."
+						   "{5:8}..{6:6}..{7:4}..{4:2}...."
+						   "{5:8}..{6:6}..{4:4}..{7:2}...."
+						   "{5:8}..{4:6}..{7:4}..{6:2}...."
+						   "{5:8}..{4:6}..{6:4}..{7:2}...."
+						   "....",
+						   4 },
+						 { "Thumb goes down first",
+						   1,
+						   "{4:8}..{7:6}..{6:4}..{5:2}...."
+						   "{4:8}..{7:6}..{5:4}..{6:2}...."
+						   "{4:8}..{6:6}..{7:4}..{5:2}...."
+						   "{4:8}..{6:6}..{5:4}..{7:2}...."
+						   "{4:8}..{5:6}..{7:4}..{6:2}...."
+						   "{4:8}..{5:6}..{6:4}..{7:2}...."
+						   "....",
+						   4 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
+		// Staggered Ends: both hands hold and one lets go first. The owner of
+		// the center key plays key 4, so the pattern depends on the owner.
+		{ "staggeredends7k",
+		  "both",
+		  "Staggered Ends 7K Center Left",
+		  1,
+		  1,
+		  inBothHalves({ { "Right hand lets go first",
+						   1,
+						   "{1:8}{2:8}{3:8}{4:8}{5:4}{6:4}{7:4}............",
+						   9 },
+						 { "Left hand lets go first",
+						   1,
+						   "{1:4}{2:4}{3:4}{4:4}{5:8}{6:8}{7:8}............",
+						   9 } }),
+		  std::string(sevenKeyModeId),
+		  "left",
+		  timedReleases },
+		{ "staggeredends7k",
+		  "both",
+		  "Staggered Ends 7K Center Right",
+		  1,
+		  1,
+		  inBothHalves({ { "Right hand lets go first",
+						   1,
+						   "{1:8}{2:8}{3:8}{4:4}{5:4}{6:4}{7:4}............",
+						   9 },
+						 { "Left hand lets go first",
+						   1,
+						   "{1:4}{2:4}{3:4}{4:8}{5:8}{6:8}{7:8}............",
+						   9 } }),
+		  std::string(sevenKeyModeId),
+		  "right",
+		  timedReleases },
 	};
 	return table;
 }
@@ -550,6 +1153,35 @@ buildLayout(const FamilyDef& family) -> Layout
 }
 
 auto
+computeChartKeyFromRows(const std::vector<KeyRow>& rows,
+						const Sha1HexFn& sha1Hex) -> std::string
+{
+	if (!sha1Hex) {
+		return {};
+	}
+	std::string preimage;
+	for (const auto& row : rows) {
+		const auto hasNote = std::any_of(row.cells.begin(),
+										 row.cells.end(),
+										 [](char c) { return c != emptyCell; });
+		if (!hasNote) {
+			continue;
+		}
+		preimage += row.cells;
+		preimage += std::to_string(row.tempo);
+		// The fences keep a length from being read as cells or a tempo, and a
+		// row without long notes adds nothing to the text of the engine's own
+		// key.
+		for (const auto length : row.holdLengths) {
+			preimage += holdLengthSeparator;
+			preimage += std::to_string(length);
+			preimage += holdLengthTerminator;
+		}
+	}
+	return "X" + sha1Hex(preimage);
+}
+
+auto
 computeChartKey(const std::vector<std::string>& rows,
 				int bpm,
 				const Sha1HexFn& sha1Hex) -> std::string
@@ -560,25 +1192,35 @@ computeChartKey(const std::vector<std::string>& rows,
 	// The engine reads the tempo back as a float bps * 60, which can fall just
 	// below a whole tempo; its offset absorbs that, so a whole bpm gives the
 	// same integer.
-	const auto bpmText =
-	  std::to_string(static_cast<int>(static_cast<float>(bpm) + 0.374643F));
+	const auto tempo = static_cast<int>(static_cast<float>(bpm) + 0.374643F);
 
-	std::string preimage;
-	std::string stored;
-	for (const auto& row : rows) {
+	std::vector<KeyRow> keyRows;
+	keyRows.reserve(rows.size());
+	for (size_t r = 0; r < rows.size(); ++r) {
+		KeyRow keyRow;
 		// The engine reads a hold tail into the hold's head, so the column of a
 		// tail holds no note of its own and the row may hold none at all.
-		stored = row;
-		std::replace(stored.begin(), stored.end(), holdTailCell, emptyCell);
-		const auto hasNote = std::any_of(
-		  stored.begin(), stored.end(), [](char c) { return c != emptyCell; });
-		if (!hasNote) {
-			continue;
+		keyRow.cells = rows[r];
+		std::replace(
+		  keyRow.cells.begin(), keyRow.cells.end(), holdTailCell, emptyCell);
+		keyRow.tempo = tempo;
+		for (size_t col = 0; col < rows[r].size(); ++col) {
+			if (rows[r][col] != holdHeadCell) {
+				continue;
+			}
+			// The tail is the next tail cell in the column; a head with none
+			// has length 0.
+			auto end = r + 1;
+			while (end < rows.size() && rows[end][col] != holdTailCell) {
+				++end;
+			}
+			keyRow.holdLengths.push_back(
+			  end < rows.size() ? static_cast<int>(end - r) * noteRowsPerLine
+								: 0);
 		}
-		preimage += stored;
-		preimage += bpmText;
+		keyRows.push_back(std::move(keyRow));
 	}
-	return "X" + sha1Hex(preimage);
+	return computeChartKeyFromRows(keyRows, sha1Hex);
 }
 
 auto
