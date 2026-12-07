@@ -1924,6 +1924,12 @@ ScreenGameplay::HandleScreenMessage(const ScreenMessage& SM)
 
 		m_sNextScreen = GetPrevScreen();
 
+		// A private song's timing is not the player's to save; only a change of
+		// the global offset is offered.
+		if (!GAMESTATE->IsPlaylistCourse() &&
+			!AdjustSync::CanSaveSyncChanges()) {
+			AdjustSync::RevertSongSyncChanges();
+		}
 		if (!GAMESTATE->IsPlaylistCourse() && AdjustSync::IsSyncDataChanged()) {
 			ScreenSaveSync::PromptSaveSync(SM_GoToPrevScreen);
 		} else {
@@ -1936,6 +1942,13 @@ ScreenGameplay::HandleScreenMessage(const ScreenMessage& SM)
 		// SM_NotesEnded handles all saving for that case (always saves at end of song)
 		if (!GAMESTATE->IsPlaylistCourse())
 			this->StageFinished(false);
+
+		// A private song's timing is not the player's to save; only a change of
+		// the global offset is offered.
+		if (!GAMESTATE->IsPlaylistCourse() &&
+			!AdjustSync::CanSaveSyncChanges()) {
+			AdjustSync::RevertSongSyncChanges();
+		}
 
 		const auto syncing =
 		  !GAMESTATE->IsPlaylistCourse() && AdjustSync::IsSyncDataChanged();
