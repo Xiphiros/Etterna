@@ -600,6 +600,7 @@ buildChart(const FamilyDef& family,
 	chart.bpm = bpm;
 	chart.keyMode = family.keyMode;
 	chart.centerKeyHand = family.centerKeyHand;
+	chart.scoring = family.scoring;
 	if (layout) {
 		chart.chartKey = computeChartKey(layout->rows, bpm, sha1Hex);
 		chart.totalNotes = static_cast<int>(layout->notes.size());
