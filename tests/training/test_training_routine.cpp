@@ -2668,6 +2668,113 @@ testBothHandsStepClosedByOneHand()
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Versions of a family: the catalog with a second version of the left trill.
+
+// The shipped families and, after them, a second version of the left trill
+// with notes of its own. The first version keeps its charts and keys.
+auto
+versionedCatalog() -> const Benchmark::CatalogIndex&
+{
+	static const Benchmark::CatalogIndex index = [] {
+		auto table = Benchmark::families();
+		const Benchmark::FamilyDef* first =
+		  Benchmark::findFamily(table, pillarTrill, handLeft, "");
+		if (first != nullptr) {
+			Benchmark::FamilyDef second = *first;
+			second.version = 2;
+			second.titleStem = "Left Trill Two";
+			for (Benchmark::SectionDef& section : second.sections) {
+				section.loop = section.half == 1 ? "1221" : "2112";
+			}
+			table.push_back(second);
+		}
+		return Benchmark::indexCatalog(
+		  Benchmark::buildCatalog(table, [](const std::string& s) {
+			  return sha1_for_tests::sha1Hex(s);
+		  }));
+	}();
+	return index;
+}
+
+void
+testSecondVersionOfAFamily()
+{
+	const Benchmark::CatalogIndex& versioned = versionedCatalog();
+	const std::string firstKey = keyOf(pillarTrill, handLeft, 60);
+	const Benchmark::Chart* first = Benchmark::findChart(versioned, firstKey);
+	const Benchmark::Chart* second =
+	  Benchmark::findChartByCenterKey(versioned, pillarTrill, handLeft, 60, "");
+	check(first != nullptr && !first->current && first->version == 1,
+		  "the key of the first version finds a chart that is not current");
+	check(second != nullptr && second->current && second->version == 2,
+		  "the second version is the current one");
+	if (first == nullptr || second == nullptr) {
+		return;
+	}
+	check(first->chartKey != second->chartKey, "the versions have two keys");
+	checkEqual(versioned.byKey.size(),
+			   versioned.charts.size(),
+			   "every chart of both versions has a key of its own");
+
+	// A fresh player is offered the current version of the left trill; the
+	// other steps are the steps of the shipped catalog.
+	const std::vector<RoutineStep> fresh =
+	  buildDailySteps(freshResult(), versioned, today);
+	const std::vector<RoutineStep> shipped =
+	  buildDailySteps(freshResult(), catalog(), today);
+	if (fresh.size() != 15 || shipped.size() != 15) {
+		check(false, "versions: expected 15 steps");
+		return;
+	}
+	checkEqual(fresh[0].chartKey, second->chartKey, "fresh step offers v2");
+	checkEqual(fresh[0].title,
+			   std::string("Left Trill Two 060 BPM"),
+			   "fresh step title");
+	for (std::size_t i = 1; i < fresh.size(); ++i) {
+		checkEqual(fresh[i].chartKey,
+				   shipped[i].chartKey,
+				   "versions: step " + std::to_string(i) + " chart key");
+	}
+
+	// A very clean play of the first version's chart counts for the left trill
+	// as it does without a second version: the attempt is routed by pillar and
+	// hand, the hand moves up, and the step shows the chart that was played.
+	EvaluationResult r = evaluateAll({ attempt(
+	  pillarTrill, handLeft, 60, "2026-03-15 09:00:00", "V1", 99.0, false) });
+	check(verdictOf(r, pillarTrill, "V1", handLeft) == VerdictKind::Advanced,
+		  "a play of the first version advances the hand");
+	checkEqual(summaryOf(r, pillarTrill).left.workingBpm,
+			   65,
+			   "a play of the first version moves the working tempo");
+	const std::vector<RoutineStep> played =
+	  buildDailySteps(r, versioned, today);
+	checkStep(
+	  played, 0, pillarTrill, handLeft, 60, 65, true, true, "first version");
+	checkEqual(stateIds(played), firstStepDoneStates(), "first version states");
+	checkEqual(stateIds(played),
+			   stateIds(buildDailySteps(r, catalog(), today)),
+			   "the states do not depend on a second version");
+
+	// The next day the step offers the current version at the new tempo.
+	const std::vector<RoutineStep> next =
+	  buildDailySteps(r, versioned, "2026-03-16");
+	const Benchmark::Chart* nextChart =
+	  Benchmark::findChartByCenterKey(versioned, pillarTrill, handLeft, 65, "");
+	check(nextChart != nullptr && nextChart->version == 2,
+		  "the chart at the new tempo is of the second version");
+	if (next.size() == 15 && nextChart != nullptr) {
+		checkEqual(next[0].bpm, 65, "next day tempo");
+		checkEqual(next[0].chartKey,
+				   nextChart->chartKey,
+				   "next day step offers the second version");
+		check(!next[0].passedToday && !next[0].playedToday,
+			  "next day step is open");
+	} else {
+		check(false, "versions: next day steps");
+	}
+}
+
 } // namespace
 
 int
@@ -2708,6 +2815,7 @@ main()
 	testIgnoredPlaysSettleNothing();
 	testEveryStepSettled();
 	testBothHandsStepClosedByOneHand();
+	testSecondVersionOfAFamily();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
