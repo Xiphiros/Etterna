@@ -68,16 +68,28 @@ replayFromScore(HighScore& score) -> std::optional<Replay>;
 auto
 replayFromSavedFile(const HighScore& score) -> std::optional<Replay>;
 
+/** True when the chart holds a long note: a note of its layout with a length.
+ * Such a chart is identified by a key that also counts the lengths, and a play
+ * of it is judged on its releases. A chart without a layout holds none. */
+auto
+chartHoldsLongNotes(const Benchmark::Chart& chart) -> bool;
+
 /** True when the saved modifier text of a play holds a modifier that changes
  * which notes the player hits: any turn (mirror included, which swaps the
  * hands), invert, and any transform that inserts, removes or moves taps or
  * turns taps into holds. Such a play is not a play of the chart as written.
  * The text is read as the engine reads the modifiers of a saved score; speed,
- * appearance and similar modifiers do not count. Transforms that only remove
- * or retype holds, rolls, mines, lifts or fakes do not count: the benchmark
- * charts hold only taps, so they change nothing there. */
+ * appearance and similar modifiers do not count.
+ *
+ * holdsLongNotes says whether the chart of the play holds long notes
+ * (chartHoldsLongNotes()). On a chart of taps, the transforms that only remove
+ * or retype holds, rolls, mines, lifts or fakes do not count: they change
+ * nothing there. On a chart with long notes, No Holds (every long note becomes
+ * a tap) and Hold Rolls (every long note becomes a roll, which scores without a
+ * release of its own) count too; No Rolls and No Mines do not, because the
+ * chart holds no rolls and no mines, and Lifts and Fakes likewise. */
 auto
-modifiersChangeNotes(const std::string& modifiers) -> bool;
+modifiersChangeNotes(const std::string& modifiers, bool holdsLongNotes) -> bool;
 
 } // namespace Training
 
@@ -90,7 +102,11 @@ modifiersChangeNotes(const std::string& modifiers) -> bool;
  * and the result is published. A finalized play is measured on its own and
  * refreshes the result at once. Every number goes through the saved-text
  * conversions of Training, so the state right after a play equals the state the
- * same scores give after a restart.
+ * same scores give after a restart. The two offsets of a replay are the
+ * exception: they are the replay's floats as the engine's own re-judgment
+ * takes them; the replay file keeps them as six-decimal text, so after a
+ * restart they can differ in their last digits, as they do for the engine's
+ * re-judgment.
  *
  * Everything here runs on the main thread: replays are reference-counted in an
  * unlocked map and the score maps change on the main thread. */
