@@ -11,6 +11,7 @@
 // tests/training/benchmark_keys_long.tsv. Run from the repository root.
 
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
+#include "Etterna/Models/Training/TrainingAttemptEvaluator.h"
 #include "sha1_for_tests.h"
 
 #include <algorithm>
@@ -183,6 +184,22 @@ noteRowsText(const std::string& sm, int& lineCount) -> std::string
 	return text;
 }
 
+/* The offset line of a chart file. The evaluator places the notes of a play
+ * judged with timed releases against the beat-0 offset it assumes
+ * (Training::chartBeatZeroOffsetSeconds), so the offset every file is written
+ * with has to be that constant; the line is built from it here, so a change of
+ * either one alone fails the checks that use it. */
+auto
+offsetLine() -> std::string
+{
+	char digits[64];
+	std::snprintf(digits,
+				  sizeof(digits),
+				  "%.6f",
+				  Training::chartBeatZeroOffsetSeconds);
+	return std::string("#OFFSET:") + digits + ";\n";
+}
+
 void
 testHeader()
 {
@@ -194,12 +211,12 @@ testHeader()
 	const std::vector<std::string> rows = { "0000", "1000", "0100" };
 	const auto text =
 	  Benchmark::writeChartFile("Left Trill 065 BPM", 65, rows, options);
-	const std::string want = "#TITLE:Left Trill 065 BPM;\n"
-							 "#SUBTITLE:;\n"
-							 "#ARTIST:Artist;\n"
-							 "#CREDIT:Credit;\n"
-							 "#MUSIC:click.ogg;\n"
-							 "#OFFSET:0.000000;\n"
+	const std::string want = std::string("#TITLE:Left Trill 065 BPM;\n"
+										 "#SUBTITLE:;\n"
+										 "#ARTIST:Artist;\n"
+										 "#CREDIT:Credit;\n"
+										 "#MUSIC:click.ogg;\n") +
+							 offsetLine() +
 							 "#SAMPLESTART:0.000;\n"
 							 "#SAMPLELENGTH:10.000;\n"
 							 "#SELECTABLE:YES;\n"
@@ -534,6 +551,8 @@ main()
 		check(sm.find("#BPMS:0.000=" + std::to_string(chart.bpm) + ".000;\n") !=
 				std::string::npos,
 			  "tempo tag of " + chart.title);
+		check(sm.find(offsetLine()) != std::string::npos,
+			  "offset tag of " + chart.title);
 
 		int lineCount = 0;
 		const auto notes = noteRowsText(sm, lineCount);
