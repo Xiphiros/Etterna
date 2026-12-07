@@ -2815,6 +2815,341 @@ testSixtyFourRowLoopLayout()
 	  layout.notes.size(), size_t(8 * 24), "sixty-four row note count");
 }
 
+// ---------------------------------------------------------------------------
+// Versions of a family. The shipped table holds only first versions, so the
+// mechanism is checked on a small table of its own.
+
+using FamilyTable = std::vector<Benchmark::FamilyDef>;
+
+auto
+versionedFamily(const std::string& pillarId,
+				const std::string& hand,
+				const std::string& stem,
+				const std::string& keyMode,
+				const std::string& owner,
+				const std::string& firstLoop,
+				const std::string& secondLoop,
+				int version) -> Benchmark::FamilyDef
+{
+	Benchmark::FamilyDef family;
+	family.pillarId = pillarId;
+	family.hand = hand;
+	family.titleStem = stem;
+	family.leadInBars = 1;
+	family.restBars = 1;
+	family.sections = { { "First", 1, firstLoop, 2 },
+						{ "Second", 2, secondLoop, 2 } };
+	family.keyMode = keyMode;
+	family.centerKeyHand = owner;
+	family.version = version;
+	return family;
+}
+
+// Indexes 0 and 2 are versions 1 and 2 of one four-key family, with another
+// family between them; 3 and 5 are versions 1 and 2 of the seven-key family
+// whose center key belongs to the right hand, 4 and 6 of the one whose center
+// key belongs to the left hand. Index 1 has one version.
+auto
+versionedTable() -> FamilyTable
+{
+	return {
+		versionedFamily(
+		  "trill", "left", "Test Left Trill", "4k", "", "1212", "2121", 1),
+		versionedFamily(
+		  "triples", "left", "Test Left Triples", "4k", "", "112", "221", 1),
+		versionedFamily(
+		  "trill", "left", "Test Left Trill Two", "4k", "", "1221", "2112", 2),
+		versionedFamily("bracketx7k",
+						"left",
+						"Test Bracket 7K Center Right",
+						"7k",
+						"right",
+						"1.2.3.",
+						"3.2.1.",
+						1),
+		versionedFamily("bracketx7k",
+						"left",
+						"Test Bracket 7K Center Left",
+						"7k",
+						"left",
+						"1.3.2.",
+						"2.3.1.",
+						1),
+		versionedFamily("bracketx7k",
+						"left",
+						"Test Bracket Two 7K Center Right",
+						"7k",
+						"right",
+						"1.3.2.",
+						"3.1.2.",
+						2),
+		versionedFamily("bracketx7k",
+						"left",
+						"Test Bracket Two 7K Center Left",
+						"7k",
+						"left",
+						"2.3.1.",
+						"1.2.3.",
+						2),
+	};
+}
+
+void
+testVersionNumbering(const FamilyTable& table)
+{
+	using Benchmark::VersionError;
+	check(Benchmark::checkVersions(table) == VersionError::none,
+		  "the versions of the test table are numbered 1 to n");
+	check(Benchmark::checkVersions(FamilyTable()) == VersionError::none,
+		  "an empty table has no version fault");
+
+	const bool current[] = { false, true, true, false, false, true, true };
+	for (size_t f = 0; f < table.size(); ++f) {
+		checkEqual(Benchmark::isCurrentVersion(table, table[f]),
+				   current[f],
+				   "current version of family " + std::to_string(f));
+	}
+
+	auto repeated = table;
+	repeated[2].version = 1;
+	check(Benchmark::checkVersions(repeated) == VersionError::repeatedVersion,
+		  "a repeated version number is a fault");
+	auto laterRepeat = table;
+	laterRepeat[6].version = 1;
+	check(Benchmark::checkVersions(laterRepeat) ==
+			VersionError::repeatedVersion,
+		  "a repeated number in a later family is a fault");
+	auto gap = table;
+	gap[2].version = 3;
+	check(Benchmark::checkVersions(gap) == VersionError::missingVersion,
+		  "a gap in the numbers is a fault");
+	auto startsAtTwo = table;
+	startsAtTwo.erase(startsAtTwo.begin());
+	check(Benchmark::checkVersions(startsAtTwo) == VersionError::missingVersion,
+		  "a family without version 1 is a fault");
+	auto belowOne = table;
+	belowOne[1].version = 0;
+	check(Benchmark::checkVersions(belowOne) == VersionError::missingVersion,
+		  "a version below 1 is a fault");
+
+	// Families that differ in the center-key hand are not versions of one
+	// another.
+	check(!Benchmark::isSameFamily(table[3], table[4]),
+		  "the two owners of the center key are two families");
+	check(Benchmark::isSameFamily(table[3], table[5]),
+		  "the versions of one family are the same family");
+	check(!Benchmark::isSameFamily(table[0], table[1]),
+		  "two pillars are two families");
+
+	// A second version for one owner of the center key leaves the other
+	// owner's only version current.
+	const FamilyTable oneOwner = { table[3], table[4], table[5] };
+	check(Benchmark::checkVersions(oneOwner) == VersionError::none,
+		  "one owner in two versions, the other in one");
+	check(!Benchmark::isCurrentVersion(oneOwner, oneOwner[0]),
+		  "the owner with a second version has its first not current");
+	check(Benchmark::isCurrentVersion(oneOwner, oneOwner[1]),
+		  "the other owner's only version stays current");
+	const auto oneOwnerIndex = Benchmark::indexCatalog(
+	  Benchmark::buildCatalog(oneOwner, sha1_for_tests::sha1Hex));
+	const auto* leftOwner = Benchmark::findChartByCenterKey(
+	  oneOwnerIndex, "bracketx7k", "left", 85, "left");
+	check(leftOwner != nullptr && leftOwner->version == 1,
+		  "the other owner is offered its only version");
+}
+
+void
+testVersionedLookups(const FamilyTable& table,
+					 const std::vector<Benchmark::Chart>& charts,
+					 const Benchmark::CatalogIndex& index)
+{
+	struct Want
+	{
+		const char* pillarId;
+		const char* hand;
+		const char* owner;
+		size_t family;
+	};
+	const Want wants[] = {
+		{ "trill", "left", "", 2 },
+		{ "triples", "left", "", 1 },
+		{ "bracketx7k", "left", "right", 5 },
+		{ "bracketx7k", "left", "left", 6 },
+	};
+	for (const auto& want : wants) {
+		const auto where = std::string(want.pillarId) + " " + want.hand +
+						   " owner [" + want.owner + "]";
+		check(
+		  Benchmark::findFamily(table, want.pillarId, want.hand, want.owner) ==
+			&table[want.family],
+		  "findFamily gives the current version of " + where);
+		for (const auto bpm : { 40, 85, 300 }) {
+			const auto* chart = Benchmark::findChartByCenterKey(
+			  index, want.pillarId, want.hand, bpm, want.owner);
+			const auto at = where + " at " + std::to_string(bpm);
+			check(chart != nullptr, "a chart for " + at);
+			if (chart == nullptr) {
+				continue;
+			}
+			checkEqual(chart->version,
+					   table[want.family].version,
+					   "version of the chart for " + at);
+			check(chart->current, "the chart for " + at + " is current");
+			checkEqual(chart->title,
+					   Benchmark::chartTitle(table[want.family], bpm),
+					   "title of the chart for " + at);
+		}
+	}
+	check(Benchmark::findFamily(table, "bracketx7k", "left", "") == nullptr,
+		  "no family for an empty owner when the family names one");
+	check(Benchmark::findChartByCenterKey(
+			index, "bracketx7k", "left", 85, "") == nullptr,
+		  "no chart for an empty owner when the family names one");
+
+	// A chart of an earlier version is found by its key only, and says so.
+	const size_t earlier[] = { 0, 3, 4 };
+	const size_t later[] = { 2, 5, 6 };
+	for (size_t i = 0; i < 3; ++i) {
+		const auto& before = charts[earlier[i] * tempoCount + 9];
+		const auto& after = charts[later[i] * tempoCount + 9];
+		const auto where = before.title + " and " + after.title;
+		checkEqual(before.bpm, 85, "tempo of the chart of " + where);
+		checkEqual(after.bpm, 85, "tempo of the later chart of " + where);
+		const auto* found = Benchmark::findChart(index, before.chartKey);
+		check(found == &index.charts[earlier[i] * tempoCount + 9],
+			  "the key of the earlier version finds its chart: " + where);
+		if (found == nullptr) {
+			continue;
+		}
+		checkEqual(found->version, 1, "version found by key: " + where);
+		check(!found->current, "the chart found by key is not current");
+		check(found->pillarId == after.pillarId && found->hand == after.hand &&
+				found->bpm == after.bpm &&
+				found->centerKeyHand == after.centerKeyHand,
+			  "both versions count for one pillar, hand and tempo: " + where);
+		check(before.chartKey != after.chartKey,
+			  "the versions have different keys: " + where);
+		check(before.title != after.title,
+			  "the versions have different titles: " + where);
+		check(Benchmark::chartFolderName(before) !=
+				Benchmark::chartFolderName(after),
+			  "the versions have different folders: " + where);
+	}
+	const auto* current =
+	  Benchmark::findChart(index, charts[2 * tempoCount + 9].chartKey);
+	check(current != nullptr && current->current && current->version == 2,
+		  "the key of the current version finds a current chart");
+}
+
+void
+testVersionedCatalog()
+{
+	const auto table = versionedTable();
+	testVersionNumbering(table);
+
+	const auto charts = Benchmark::buildCatalog(table, sha1_for_tests::sha1Hex);
+	checkEqual(charts.size(), table.size() * tempoCount, "versioned catalog");
+	if (charts.size() != table.size() * tempoCount) {
+		return;
+	}
+	const auto index = Benchmark::indexCatalog(charts);
+	checkEqual(
+	  index.byKey.size(), charts.size(), "versioned keys are distinct");
+
+	std::set<std::string> titles;
+	std::set<std::string> folders;
+	for (size_t i = 0; i < charts.size(); ++i) {
+		const auto& chart = charts[i];
+		const auto& family = table[i / tempoCount];
+		check(titles.insert(chart.title).second,
+			  "duplicate versioned title " + chart.title);
+		check(folders.insert(Benchmark::chartFolderName(chart)).second,
+			  "duplicate versioned folder " +
+				Benchmark::chartFolderName(chart));
+		checkEqual(chart.version, family.version, "version of " + chart.title);
+		checkEqual(chart.current,
+				   Benchmark::isCurrentVersion(table, family),
+				   "current mark of " + chart.title);
+	}
+
+	testVersionedLookups(table, charts, index);
+
+	// A chart is built from the family of its own version.
+	for (size_t f = 0; f < table.size(); ++f) {
+		check(Benchmark::familyOfChart(table, charts[f * tempoCount + 9]) ==
+				&table[f],
+			  "the chart of family " + std::to_string(f) + " is built from it");
+	}
+	auto missing = charts[0];
+	missing.version = 3;
+	check(Benchmark::familyOfChart(table, missing) == nullptr,
+		  "a version the table does not hold has no family");
+	check(Benchmark::familyOfChart(table, Benchmark::Chart{}) == nullptr,
+		  "a default chart has no family");
+
+	checkEqual(Benchmark::chartFolderName(charts[0]),
+			   "trill-left-040",
+			   "version 1 keeps its folder name");
+	checkEqual(Benchmark::chartFolderName(charts[2 * tempoCount + 9]),
+			   "trill-left-v2-085",
+			   "version 2 of a four-key family has its own folder name");
+	checkEqual(Benchmark::chartFolderName(charts[3 * tempoCount + 9]),
+			   "7k-bracketx7k-left-center-right-085",
+			   "version 1 of a seven-key family keeps its folder name");
+	checkEqual(Benchmark::chartFolderName(charts[5 * tempoCount + 9]),
+			   "7k-bracketx7k-left-center-right-v2-085",
+			   "version 2 of a seven-key family has its own folder name");
+	checkEqual(Benchmark::chartFolderName(charts[6 * tempoCount + 9]),
+			   "7k-bracketx7k-left-center-left-v2-085",
+			   "version 2 for the other owner has its own folder name");
+
+	checkEqual(Benchmark::chartFolderName("trill", "left", 65, 1),
+			   "trill-left-065",
+			   "an explicit version 1 adds nothing to the folder name");
+	checkEqual(Benchmark::chartFolderName("trill", "left", 65, 0),
+			   "trill-left-065",
+			   "a version below 1 adds nothing to the folder name");
+	checkEqual(Benchmark::chartFolderName("trill", "left", 65, 12),
+			   "trill-left-v12-065",
+			   "a version of two digits");
+	checkEqual(
+	  Benchmark::chartFolderName("7k", "twohandbracket7k", "both", "", 300, 3),
+	  "7k-twohandbracket7k-both-v3-300",
+	  "version 3 of a seven-key family without an owner");
+
+	// A chart built on its own is current unless it is told otherwise.
+	const auto layout = std::make_shared<const Benchmark::Layout>(
+	  Benchmark::buildLayout(table[0]));
+	const auto alone =
+	  Benchmark::buildChart(table[0], layout, 120, sha1_for_tests::sha1Hex);
+	check(alone.current && alone.version == 1,
+		  "a chart built on its own is a current first version");
+	const auto marked = Benchmark::buildChart(
+	  table[2], layout, 120, sha1_for_tests::sha1Hex, false);
+	check(!marked.current && marked.version == 2,
+		  "a chart built as not current carries its family's version");
+	check(Benchmark::Chart{}.current && Benchmark::Chart{}.version == 1,
+		  "a default chart is a current first version");
+}
+
+void
+testShippedFamiliesAreFirstVersions(
+  const std::vector<Benchmark::Chart>& catalog)
+{
+	const auto& table = Benchmark::families();
+	check(Benchmark::checkVersions(table) == Benchmark::VersionError::none,
+		  "the shipped families are numbered 1 to n");
+	for (const auto& family : table) {
+		checkEqual(family.version, 1, "version of " + family.titleStem);
+		check(Benchmark::isCurrentVersion(table, family),
+			  family.titleStem + " is current");
+	}
+	for (const auto& chart : catalog) {
+		check(chart.version == 1 && chart.current,
+			  chart.title + " is a current first version");
+	}
+}
+
 } // namespace
 
 int
@@ -2881,6 +3216,8 @@ main()
 	testSamePressesDifferByLength(catalogIndex);
 	testStaggeredPressLayout();
 	testSixtyFourRowLoopLayout();
+	testShippedFamiliesAreFirstVersions(catalog);
+	testVersionedCatalog();
 
 	std::map<std::pair<std::string, std::string>, int> perFamily;
 	std::set<std::string> keys;
