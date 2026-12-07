@@ -6444,6 +6444,30 @@ buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>
 	return buildCatalog(families(), sha1Hex);
 }
 
+namespace {
+
+// The text findCurrentChart() probes with. A separator that no id or hand
+// holds keeps two different tuples from sharing a text.
+auto
+offerKey(std::string_view keyMode,
+		 std::string_view pillarId,
+		 std::string_view hand,
+		 std::string_view centerKeyHand,
+		 int bpm) -> std::string
+{
+	std::string key;
+	key.reserve(keyMode.size() + pillarId.size() + hand.size() +
+				centerKeyHand.size() + 8);
+	key.append(keyMode).push_back('/');
+	key.append(pillarId).push_back('/');
+	key.append(hand).push_back('/');
+	key.append(centerKeyHand).push_back('/');
+	key += std::to_string(bpm);
+	return key;
+}
+
+} // namespace
+
 auto
 indexCatalog(std::vector<Chart> charts) -> CatalogIndex
 {
@@ -6451,9 +6475,18 @@ indexCatalog(std::vector<Chart> charts) -> CatalogIndex
 	index.charts = std::move(charts);
 	index.byKey.reserve(index.charts.size());
 	for (std::size_t i = 0; i < index.charts.size(); ++i) {
+		const Chart& chart = index.charts[i];
 		// A chart built without a hash function has no key to be found by.
-		if (!index.charts[i].chartKey.empty()) {
-			index.byKey.emplace(index.charts[i].chartKey, i);
+		if (!chart.chartKey.empty()) {
+			index.byKey.emplace(chart.chartKey, i);
+		}
+		if (chart.current) {
+			index.byOffer.emplace(offerKey(chart.keyMode,
+										   chart.pillarId,
+										   chart.hand,
+										   chart.centerKeyHand,
+										   chart.bpm),
+								  i);
 		}
 	}
 	return index;
@@ -6486,6 +6519,22 @@ findChartByCenterKey(const CatalogIndex& index,
 		}
 	}
 	return nullptr;
+}
+
+auto
+findCurrentChart(const CatalogIndex& index,
+				 std::string_view keyMode,
+				 std::string_view pillarId,
+				 std::string_view hand,
+				 std::string_view centerKeyHand,
+				 int bpm) -> const Chart*
+{
+	const auto found =
+	  index.byOffer.find(offerKey(keyMode, pillarId, hand, centerKeyHand, bpm));
+	if (found == index.byOffer.end() || found->second >= index.charts.size()) {
+		return nullptr;
+	}
+	return &index.charts[found->second];
 }
 
 namespace {
