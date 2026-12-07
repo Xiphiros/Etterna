@@ -1,8 +1,12 @@
 #include "TrainingAttemptEvaluator.h"
 
+#include "TrainingScoring.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
 #include <utility>
@@ -266,7 +270,307 @@ withinOneOf(double value, double tolerance) -> bool
 	return std::isfinite(value) && std::fabs(value - 1.0) <= tolerance;
 }
 
+// Plays scored with timed releases.
+
+// 192 note rows make a measure of four beats.
+constexpr double noteRowsPerBeat = 192.0 / 4.0;
+
+// The time of a note row on the clock the replay was recorded on, in seconds
+// of the song. A row sits at its place in the constant-tempo chart, counted
+// from its first beat with no offset, plus the shift between that clock and the
+// chart's. The ruleset engine takes these times before the play's rate and
+// scales the offsets between a note and an event itself.
+struct NoteClock
+{
+	int bpm = 0;
+	double shift = 0.0;
+
+	auto at(int row) const -> double
+	{
+		// Rounded before the shift is added, as the engine adds the shift to a
+		// time it has already computed.
+		const volatile double fromBeatZero =
+		  (static_cast<double>(row) / noteRowsPerBeat) *
+		  (60.0 / static_cast<double>(bpm));
+		return fromBeatZero + shift;
+	}
+};
+
+// The shift of the notes onto the replay's clock, as the engine moves the notes
+// of a saved play before it judges them again: the chart's beat-0 offset less
+// the song offset the play was recorded with, less the global offset scaled by
+// the rate. A song offset that is not known is the chart's own and a global
+// offset that is not known is 0; a rate that is not a positive number is 1.
+auto
+noteShift(const Replay& replay, double rate) -> double
+{
+	const auto safeRate = std::isfinite(rate) && rate > 0.0 ? rate : 1.0;
+	const auto songOffset = std::isfinite(replay.songOffsetSeconds)
+							  ? replay.songOffsetSeconds
+							  : chartBeatZeroOffsetSeconds;
+	const auto globalOffset = std::isfinite(replay.globalOffsetSeconds)
+								? replay.globalOffsetSeconds
+								: 0.0;
+	// The product is rounded before it is subtracted: a fused multiply-add
+	// would change the last bit of every note time.
+	const volatile double scaledGlobal = safeRate * globalOffset;
+	return (chartBeatZeroOffsetSeconds - songOffset) - scaledGlobal;
+}
+
+auto
+scoresTimedReleases(const Benchmark::Chart& chart) -> bool
+{
+	return chart.scoring == RulesetEngine::Family::Wife3Ln;
+}
+
+// The longest time on the song clock between a note and an event that is judged
+// against it: a release is judged up to 1.5 hit windows after its tail and a
+// press up to one hit window before its head, scaled by the rate. The product
+// is rounded here, not fused into a comparison.
+auto
+judgmentReachSeconds(double rate) -> double
+{
+	const auto safeRate = std::isfinite(rate) && rate > 0.0 ? rate : 1.0;
+	const volatile double reach =
+	  RulesetEngine::kWife3LnReleaseFactor * replayHitWindowSeconds * safeRate;
+	return reach;
+}
+
+// Which half owns each stretch of a hand's play. The notes are walked in
+// order of their rows; where the half changes, the cut lies half way between
+// the end of everything before it (the latest tail or head) and the head that
+// starts the new half. cuts is ascending and halves has one more entry than
+// cuts.
+//
+// The cut gives each event to the half of the notes it is judged against, which
+// holds only when the rest between the halves is wider than the reach of a
+// judgment on both sides: an event lands up to reachSeconds from its note, so a
+// cut closer than that to either side could hand the event to the other half,
+// where the key it belongs to is not held or the note it hits is not there.
+// separated is false when any change of half is that close, which includes a
+// long note that spans the change; the halves of such a play cannot be judged
+// apart.
+struct HalfSplit
+{
+	std::vector<double> cuts;
+	std::vector<int> halves;
+	bool separated = true;
+};
+
+auto
+splitByHalf(std::vector<Benchmark::NotePos> notes,
+			const NoteClock& clock,
+			double reachSeconds) -> HalfSplit
+{
+	std::sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) {
+		if (a.noteRow != b.noteRow) {
+			return a.noteRow < b.noteRow;
+		}
+		return a.col < b.col;
+	});
+	HalfSplit split;
+	double latestEnd = 0.0;
+	for (std::size_t i = 0; i < notes.size(); ++i) {
+		const auto& note = notes[i];
+		const auto half = note.half == 2 ? 2 : 1;
+		const auto head = clock.at(note.noteRow);
+		if (i == 0) {
+			split.halves.push_back(half);
+			latestEnd = head;
+		} else if (half != split.halves.back()) {
+			// The earlier end can lie past this head when a long note spans the
+			// change; the rest is then empty and the cut stays at the head.
+			const auto gapStart = std::min(latestEnd, head);
+			const auto cut = (gapStart + head) / 2.0;
+			if (!(cut - gapStart > reachSeconds && head - cut > reachSeconds)) {
+				split.separated = false;
+			}
+			split.cuts.push_back(cut);
+			split.halves.push_back(half);
+		}
+		const auto end =
+		  clock.at(note.noteRow + std::max(0, note.durationNoteRows));
+		latestEnd = std::max(latestEnd, end);
+	}
+	return split;
+}
+
+auto
+halfAt(const HalfSplit& split, double seconds) -> int
+{
+	if (split.halves.empty()) {
+		return 1;
+	}
+	const auto index = static_cast<std::size_t>(
+	  std::upper_bound(split.cuts.begin(), split.cuts.end(), seconds) -
+	  split.cuts.begin());
+	return split.halves[index];
+}
+
+// What the ruleset engine scored one half with: points and the most the half
+// could score.
+struct HalfPoints
+{
+	double points = 0.0;
+	double maxPoints = 0.0;
+};
+
+// Judges one half's notes against its events under the scoring family of the
+// chart. Every note is judged by the end of the run: a tap by one judgment, a
+// long note by two (head and release), each worth at most kWifeMaxPoints, so
+// the maximum is that weight times the number of judgments the engine counted.
+// The engine reports an accuracy percent and no points, so the points are
+// rebuilt from the two. Both products go through a volatile so they are rounded
+// before they are summed, as a fused multiply-add would change the last bit of
+// a value that is compared against a threshold.
+auto
+judgeHalf(const std::vector<Benchmark::NotePos>& notes,
+		  const std::vector<RulesetEngine::InputSample>& inputs,
+		  const Benchmark::Chart& chart,
+		  const NoteClock& clock,
+		  double rate) -> HalfPoints
+{
+	if (notes.empty()) {
+		return {};
+	}
+	std::vector<RulesetEngine::ChartNote> chartNotes;
+	chartNotes.reserve(notes.size());
+	for (const auto& note : notes) {
+		RulesetEngine::ChartNote chartNote;
+		chartNote.col = note.col;
+		chartNote.head_sec = clock.at(note.noteRow);
+		chartNote.is_hold = note.durationNoteRows > 0;
+		chartNote.tail_sec = chartNote.is_hold
+							   ? clock.at(note.noteRow + note.durationNoteRows)
+							   : chartNote.head_sec;
+		chartNotes.push_back(chartNote);
+	}
+	const auto spec = trainingPlayScoring(chart.scoring);
+	const auto result =
+	  RulesetEngine::EvaluateReplay(chartNotes, inputs, rate, spec.od, spec);
+	if (!result.valid) {
+		return {};
+	}
+	std::int64_t judgments = 0;
+	for (const auto count : result.counts) {
+		judgments += count;
+	}
+	const volatile double maxPoints =
+	  RulesetEngine::kWifeMaxPoints * static_cast<double>(judgments);
+	const double maxScore = maxPoints;
+	const volatile double points = (result.accuracy / 100.0) * maxScore;
+	return { points, maxScore };
+}
+
+auto
+percentOfPoints(double points, double maxPoints) -> double
+{
+	if (maxPoints <= 0.0) {
+		return 0.0;
+	}
+	return (points / maxPoints) * 100.0;
+}
+
+struct TimedReleasePercents
+{
+	double overall = 0.0;
+	double half1 = 0.0;
+	double half2 = 0.0;
+};
+
+// The percents of one hand's play under timed releases, or nothing when the
+// play cannot be judged: the chart has no usable tempo, its halves cannot be
+// told apart (see HalfSplit), or the replay holds no release event at all, so
+// there is nothing to time a release with. A hand with no events of its own in
+// a replay that holds releases is judged, with every note missed. The overall
+// percent is the points of both halves over their maximum together, so it is
+// the weighted mean of the two half percents; a half with no notes scores 0.
+auto
+timedReleasePercents(const Benchmark::Chart& chart,
+					 const std::vector<Benchmark::NotePos>& handNotes,
+					 const std::vector<int>& active,
+					 const Replay& replay,
+					 double rate) -> std::optional<TimedReleasePercents>
+{
+	if (chart.bpm <= 0) {
+		return std::nullopt;
+	}
+	const NoteClock clock{ chart.bpm, noteShift(replay, rate) };
+	const auto split =
+	  splitByHalf(handNotes, clock, judgmentReachSeconds(rate));
+	if (!split.separated) {
+		return std::nullopt;
+	}
+	std::vector<Benchmark::NotePos> half1Notes;
+	std::vector<Benchmark::NotePos> half2Notes;
+	for (const auto& note : handNotes) {
+		(note.half == 2 ? half2Notes : half1Notes).push_back(note);
+	}
+
+	std::vector<RulesetEngine::InputSample> half1Inputs;
+	std::vector<RulesetEngine::InputSample> half2Inputs;
+	bool hasRelease = false;
+	for (const auto& event : replay.events) {
+		if (!std::isfinite(event.musicSeconds)) {
+			continue;
+		}
+		hasRelease = hasRelease || !event.isPress;
+		if (std::find(active.begin(), active.end(), event.column) ==
+			active.end()) {
+			continue;
+		}
+		const RulesetEngine::InputSample sample{ event.column,
+												 event.musicSeconds,
+												 event.isPress };
+		(halfAt(split, event.musicSeconds) == 2 ? half2Inputs : half1Inputs)
+		  .push_back(sample);
+	}
+	if (!hasRelease) {
+		return std::nullopt;
+	}
+
+	const auto half1 = judgeHalf(half1Notes, half1Inputs, chart, clock, rate);
+	const auto half2 = judgeHalf(half2Notes, half2Inputs, chart, clock, rate);
+	const double points = half1.points + half2.points;
+	const double maxPoints = half1.maxPoints + half2.maxPoints;
+	return TimedReleasePercents{ percentOfPoints(points, maxPoints),
+								 percentOfPoints(half1.points, half1.maxPoints),
+								 percentOfPoints(half2.points,
+												 half2.maxPoints) };
+}
+
+// A play that cannot be judged carries no percent: NaN is the value the rules
+// already ignore, so the play is listed and neither passes nor demotes.
+void
+markNotJudgeable(ScoreAttempt& attempt)
+{
+	const auto none = std::numeric_limits<double>::quiet_NaN();
+	attempt.overallWife = none;
+	attempt.half1.wifePercent = none;
+	attempt.half2.wifePercent = none;
+}
+
 } // namespace
+
+auto
+halvesSeparable(const Benchmark::Chart& chart, double rate) -> bool
+{
+	if (chart.layout == nullptr) {
+		return true;
+	}
+	if (chart.bpm <= 0) {
+		return false;
+	}
+	const NoteClock clock{ chart.bpm, 0.0 };
+	// The halves are the ones a play is judged in: a note whose half the layout
+	// leaves open takes its section's.
+	auto notes = chart.layout->notes;
+	for (auto& note : notes) {
+		note.half = resolveNoteHalf(note, chart.layout->sections);
+	}
+	return splitByHalf(std::move(notes), clock, judgmentReachSeconds(rate))
+	  .separated;
+}
 
 auto
 isCountedPlay(const PlayFacts& facts) -> bool
@@ -365,6 +669,7 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.chartKey = facts.chartKey;
 	attempt.pillarId = chart.pillarId;
 	attempt.centerKeyHand = chart.centerKeyHand;
+	attempt.scoring = chart.scoring;
 	if (const auto* family = familyOf(chart)) {
 		attempt.familyName = family->titleStem;
 	}
@@ -394,9 +699,15 @@ evaluateHandAttempt(const PlayFacts& facts,
 		attempt.columns[c].col = static_cast<int>(c);
 	}
 
+	const auto timedReleases = scoresTimedReleases(chart);
 	if (!attempt.hasReplay) {
 		attempt.completion =
 		  computeCompletion(facts, chart, handNoteCount, 0, false);
+		// The saved accuracy knows nothing about the releases, so without a
+		// replay there is no percent to trust.
+		if (timedReleases) {
+			markNotJudgeable(attempt);
+		}
 		return attempt;
 	}
 
@@ -459,6 +770,19 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.half1.wifePercent = wifePercentFromPoints(half1Points, half1Total);
 	attempt.half2.hits = half2Hits;
 	attempt.half2.wifePercent = wifePercentFromPoints(half2Points, half2Total);
+	// The percents above come from presses alone. Under timed releases the
+	// engine judges the hand again with its releases and replaces the three
+	// percents; every other measure below stays measured from presses.
+	if (timedReleases) {
+		if (const auto percents = timedReleasePercents(
+			  chart, handNotes, active, *replay, facts.rate)) {
+			attempt.overallWife = percents->overall;
+			attempt.half1.wifePercent = percents->half1;
+			attempt.half2.wifePercent = percents->half2;
+		} else {
+			markNotJudgeable(attempt);
+		}
+	}
 	attempt.columns =
 	  finalizeColumns(offsetsMs, columnHits, columnMisses, comboBreaks);
 
