@@ -2,16 +2,19 @@
 // sources: src/Etterna/Models/Training/TrainingModel.cpp
 // sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 //
-// Standalone test of the daily steps: the 15 steps and their order, the
-// routines that select them, the durations, what today's attempts make of a
-// step, and fixed scenarios over eleven of the steps with reference results
-// pinned in this file. Run from the repository root.
+// Standalone test of the daily steps: the 17 four-key steps and the 27
+// seven-key steps with their order, the routines that select them, the
+// durations, what today's attempts make of a step, the chart a step offers
+// across versions of a family, and fixed scenarios over eleven of the
+// four-key steps with reference results pinned in this file. Run from the
+// repository root.
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "Etterna/Models/Training/TrainingRoutine.h"
 #include "Etterna/Models/Training/TrainingModel.h"
 #include "sha1_for_tests.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
@@ -95,33 +98,94 @@ sformat(const char* format, ...) -> std::string
 
 const double qnan = std::numeric_limits<double>::quiet_NaN();
 
-// The catalog of every benchmark chart, built once.
+// The number of steps of the four-key full routine.
+constexpr std::size_t fullStepCount = 17;
+// The number of steps of the seven-key full routine.
+constexpr std::size_t sevenKeyStepCount = 27;
+
+// The catalog of every benchmark chart, built once, with the time each part of
+// the first build took.
+struct BuiltCatalog
+{
+	Benchmark::CatalogIndex index;
+	double buildMs = 0.0;
+	double indexMs = 0.0;
+};
+
+auto
+builtCatalog() -> const BuiltCatalog&
+{
+	static const BuiltCatalog built = [] {
+		using Clock = std::chrono::steady_clock;
+		BuiltCatalog out;
+		const auto start = Clock::now();
+		std::vector<Benchmark::Chart> charts = Benchmark::buildCatalog(
+		  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
+		const auto afterBuild = Clock::now();
+		out.index = Benchmark::indexCatalog(std::move(charts));
+		const auto afterIndex = Clock::now();
+		out.buildMs =
+		  std::chrono::duration<double, std::milli>(afterBuild - start).count();
+		out.indexMs =
+		  std::chrono::duration<double, std::milli>(afterIndex - afterBuild)
+			.count();
+		return out;
+	}();
+	return built;
+}
+
 auto
 catalog() -> const Benchmark::CatalogIndex&
 {
-	static const Benchmark::CatalogIndex index =
-	  Benchmark::indexCatalog(Benchmark::buildCatalog(
-		[](const std::string& s) { return sha1_for_tests::sha1Hex(s); }));
-	return index;
+	return builtCatalog().index;
 }
 
+// True when the catalog's families of a pillar play one chart for both hands.
 auto
 isBothHandsPillar(std::string_view pillar) -> bool
 {
-	return pillar == pillarHandoff || pillar == pillarJumptrill ||
-		   pillar == pillarTwoHandTrill;
+	for (const Benchmark::FamilyDef& family : Benchmark::families()) {
+		if (family.pillarId == pillar) {
+			return family.hand == handBoth;
+		}
+	}
+	return false;
 }
 
-// The chart key of a pillar's chart for a hand at a tempo; a pillar with one
-// chart for both hands has the chart under the hand "both".
+// The chart key of a pillar's chart for a hand at a tempo, of the current
+// version of its family and, for a pillar with a chart per owner of the center
+// key, of the family of that owner; a pillar with one chart for both hands has
+// the chart under the hand "both".
 auto
-keyOf(std::string_view pillar, std::string_view hand, int bpm) -> std::string
+keyOf(std::string_view pillar,
+	  std::string_view hand,
+	  int bpm,
+	  std::string_view owner = {}) -> std::string
+{
+	const std::string_view chartHand =
+	  isBothHandsPillar(pillar) ? handBoth : hand;
+	for (const Benchmark::Chart& chart : catalog().charts) {
+		if (chart.current && chart.pillarId == pillar &&
+			chart.hand == chartHand && chart.bpm == bpm &&
+			chart.centerKeyHand == owner) {
+			return chart.chartKey;
+		}
+	}
+	return std::string();
+}
+
+// The chart key of an earlier or later version of a four-key family.
+auto
+keyOfVersion(std::string_view pillar,
+			 std::string_view hand,
+			 int bpm,
+			 int version) -> std::string
 {
 	const std::string_view chartHand =
 	  isBothHandsPillar(pillar) ? handBoth : hand;
 	for (const Benchmark::Chart& chart : catalog().charts) {
 		if (chart.pillarId == pillar && chart.hand == chartHand &&
-			chart.bpm == bpm) {
+			chart.bpm == bpm && chart.version == version) {
 			return chart.chartKey;
 		}
 	}
@@ -208,7 +272,7 @@ constexpr const char* today = "2026-03-15";
 // ---------------------------------------------------------------------------
 // The steps and the routines.
 
-// The 15 steps spelled out: group, pillar, hand.
+// The four-key steps spelled out: group, pillar, hand.
 struct StepWant
 {
 	const char* group;
@@ -232,6 +296,8 @@ const StepWant fullOrder[] = {
 	{ "twohands", "handoff", "both" },
 	{ "twohands", "jumptrill", "both" },
 	{ "twohands", "twohandtrill", "both" },
+	{ "twohands", "chordroll", "both" },
+	{ "twohands", "chordjack", "both" },
 };
 
 void
@@ -239,8 +305,8 @@ testFreshPlayer()
 {
 	const std::vector<RoutineStep> steps =
 	  buildDailySteps(freshResult(), catalog(), today);
-	checkEqual(steps.size(), static_cast<std::size_t>(15), "step count");
-	if (steps.size() != 15) {
+	checkEqual(steps.size(), fullStepCount, "step count");
+	if (steps.size() != fullStepCount) {
 		return;
 	}
 	for (std::size_t i = 0; i < steps.size(); ++i) {
@@ -266,8 +332,12 @@ testFreshPlayer()
 	}
 	checkEqual(
 	  steps[0].title, std::string("Left Trill 060 BPM"), "first title");
-	checkEqual(
-	  steps[14].title, std::string("Two-Hand Trills 060 BPM"), "last title");
+	checkEqual(steps[14].title,
+			   std::string("Two-Hand Trills V2 060 BPM"),
+			   "the two-hand trill step offers the second version");
+	checkEqual(steps[13].title,
+			   std::string("Jumptrills V2 060 BPM"),
+			   "the jumptrill step offers the second version");
 	checkBits(steps[0].passGoalPercent,
 			  cleanPassWifeMin,
 			  "the pass goal is the clean-pass threshold");
@@ -305,10 +375,10 @@ testRoutineMemberships()
 		const char* indexes;
 	};
 	const Want wants[] = {
-		{ "full", "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14" },
+		{ "full", "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16" },
 		{ "speed", "0,1,2,3,4,5" },
 		{ "control", "6,7,8,9,10,11" },
-		{ "twohands", "12,13,14" },
+		{ "twohands", "12,13,14,15,16" },
 		{ "left", "0,2,4,6,8,10" },
 		{ "right", "1,3,5,7,9,11" },
 	};
@@ -349,8 +419,8 @@ testRoutineMemberships()
 	}
 
 	// The long note pillars have no routine slot: the routines keep their
-	// fifteen steps of the nine rated four-key pillars.
-	checkEqual(full.size(), static_cast<std::size_t>(15), "routine step count");
+	// seventeen steps of the eleven rated four-key pillars.
+	checkEqual(full.size(), fullStepCount, "routine step count");
 	for (const UnratedPillarDef& def : unratedPillarDefs) {
 		for (const RoutineStep& s : full) {
 			check(s.pillarId != def.pillarId,
@@ -408,9 +478,16 @@ testDurations()
 	checkBits(steps[1].durationSec, 266.0, "right trill at 60 BPM");
 	checkBits(steps[3].durationSec, 231.43, "right triples at 70 BPM");
 	checkBits(steps[12].durationSec, 54.8, "handoff at 300 BPM");
-	// Jumptrill and two-hand trill: 65 bars, 262 beats.
-	checkBits(steps[13].durationSec, 262.0, "jumptrill at 60 BPM");
-	checkBits(steps[14].durationSec, 262.0, "two-hand trill at 60 BPM");
+	// The second version of the jumptrill: 1 bar of lead-in, 12 sections of 5
+	// bars and 11 bars of rest, so 72 bars and 290 beats.
+	checkBits(steps[13].durationSec, 290.0, "jumptrill at 60 BPM");
+	// The second version of the two-hand trill: 1 + 16 * 4 + 15 = 80 bars, 322
+	// beats.
+	checkBits(steps[14].durationSec, 322.0, "two-hand trill at 60 BPM");
+	// Chord roll: 1 + 2 * 32 + 1 = 66 bars, 266 beats. Chordjack: 1 + 8 * 8 +
+	// 7 = 72 bars, 290 beats.
+	checkBits(steps[15].durationSec, 266.0, "chord roll at 60 BPM");
+	checkBits(steps[16].durationSec, 290.0, "chordjack at 60 BPM");
 
 	// A chart reports the same length on its own as its routine step does.
 	const Benchmark::CatalogIndex& all = catalog();
@@ -443,15 +520,15 @@ testDurations()
 	}
 
 	// The totals of a fresh player, summed from the hand-computed charts:
-	// 2 * (266 + 270 + 266 + 266 + 138 + 134) + 274 + 262 + 262.
+	// 2 * (266 + 270 + 266 + 266 + 138 + 134) + 274 + 290 + 322 + 266 + 290.
 	const std::vector<RoutineStep> fresh =
 	  buildDailySteps(freshResult(), catalog(), today);
 	const RoutineSummary full = summarizeRoutine("full", fresh);
-	checkBits(full.totalSeconds, 3478.0, "full routine total");
-	checkBits(full.remainingSeconds, 3478.0, "full routine remaining");
+	checkBits(full.totalSeconds, 4122.0, "full routine total");
+	checkBits(full.remainingSeconds, 4122.0, "full routine remaining");
 	const RoutineSummary two = summarizeRoutine("twohands", fresh);
-	checkBits(two.totalSeconds, 798.0, "twohands total");
-	checkEqual(two.stepCount, 3, "twohands step count");
+	checkBits(two.totalSeconds, 1442.0, "twohands total");
+	checkEqual(two.stepCount, 5, "twohands step count");
 	checkEqual(two.doneCount, 0, "twohands done");
 	check(two.firstOpenIndex && *two.firstOpenIndex == 0,
 		  "twohands first open");
@@ -581,9 +658,10 @@ testMixedDay()
 	checkEqual(
 	  stateIds(steps),
 	  std::string("played,done,next,queued,played,queued,queued,queued,"
-				  "queued,queued,queued,queued,done,done,done"),
+				  "queued,queued,queued,queued,done,done,done,queued,"
+				  "queued"),
 	  "mixed day states");
-	if (steps.size() != 15) {
+	if (steps.size() != fullStepCount) {
 		return;
 	}
 	check(steps[0].playedToday && !steps[0].passedToday, "left trill played");
@@ -623,26 +701,29 @@ testMixedDay()
 	checkEqual(stateIds(next),
 			   std::string("next,queued,queued,queued,queued,queued,queued,"
 						   "queued,queued,queued,queued,queued,queued,queued,"
-						   "queued"),
+						   "queued,queued,queued"),
 			   "the next day starts over");
 
 	// The summaries.
 	const RoutineSummary full = summarizeRoutine("full", steps);
-	checkEqual(full.stepCount, 15, "full step count");
+	checkEqual(full.stepCount, 17, "full step count");
 	checkEqual(full.doneCount, 4, "full done");
 	checkEqual(full.settledCount, 6, "full settled");
 	check(full.firstOpenIndex && *full.firstOpenIndex == 2, "full first open");
-	checkBits(full.totalSeconds, 3478.0, "full total");
+	checkBits(full.totalSeconds, 4122.0, "full total");
 	// The settled steps are left trill (266), right trill (266), left double
-	// (266) and the three both-hands steps (274 + 262 + 262).
-	checkBits(full.remainingSeconds, 1882.0, "full remaining");
+	// (266) and the three both-hands steps (274 + 290 + 322).
+	checkBits(full.remainingSeconds, 2438.0, "full remaining");
 
+	// The chord roll and the chordjack are not played: they stay open after the
+	// three steps that are done.
 	const RoutineSummary two = summarizeRoutine("twohands", steps);
 	checkEqual(two.doneCount, 3, "twohands done");
-	check(!two.firstOpenIndex, "twohands has no open step");
-	checkBits(two.remainingSeconds, 0.0, "twohands remaining");
+	check(two.firstOpenIndex && *two.firstOpenIndex == 3,
+		  "twohands first open is the chord roll");
+	checkBits(two.remainingSeconds, 556.0, "twohands remaining");
 	checkEqual(stateIds(stepsOfRoutine("twohands", steps)),
-			   std::string("done,done,done"),
+			   std::string("done,done,done,next,queued"),
 			   "twohands states");
 
 	// The right-hand routine's next step is its own first open step.
@@ -764,8 +845,8 @@ testTempoChangeDuringTheDay()
 	  pillarTrill, handRight, 60, "2026-03-15 09:30:00", "A2", 97.5, false);
 	const EvaluationResult r = evaluateAll({ left, right });
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
-	if (steps.size() != 15) {
-		check(false, "tempo change: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "tempo change: expected the full routine");
 		return;
 	}
 	// Left fast-tracked from 60 to 65 with its pass, so its step is the 60
@@ -825,7 +906,7 @@ testMalformedLocalDate()
 		const std::vector<RoutineStep> steps =
 		  buildDailySteps(r, catalog(), date);
 		checkEqual(steps.size(),
-				   static_cast<std::size_t>(15),
+				   fullStepCount,
 				   std::string("steps for date [") + date + "]");
 		bool anyPlayed = false;
 		for (const RoutineStep& s : steps) {
@@ -853,9 +934,9 @@ testAnchorSteps()
 	checkEqual(stateIds(steps),
 			   std::string("next,queued,queued,queued,queued,queued,queued,"
 						   "queued,queued,queued,played,done,queued,queued,"
-						   "queued"),
+						   "queued,queued,queued"),
 			   "anchor states");
-	if (steps.size() != 15) {
+	if (steps.size() != fullStepCount) {
 		return;
 	}
 	check(steps[10].playedToday && !steps[10].passedToday,
@@ -886,14 +967,15 @@ testAnchorSteps()
 
 // The chart keys, titles and durations of the two anchor steps and the
 // jumptrill step at the starting tempo, as literals from
-// benchmark_keys_added.tsv.
+// benchmark_keys_added.tsv and benchmark_keys_appended.tsv. The jumptrill step
+// offers the second version of its family.
 void
 testLiteralChartsOfLaterPillars()
 {
 	const std::vector<RoutineStep> steps =
 	  buildDailySteps(freshResult(), catalog(), today);
-	if (steps.size() != 15) {
-		check(false, "literal charts: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "literal charts: expected the full routine");
 		return;
 	}
 	struct Want
@@ -913,9 +995,9 @@ testLiteralChartsOfLaterPillars()
 		  "Right Anchors 060 BPM",
 		  134.0 },
 		{ 13,
-		  "X60904aa9bcd2b6f2c65b0b3f129f1d266b220ebf",
-		  "Jumptrills 060 BPM",
-		  262.0 },
+		  "Xaf7790991476dc1cacccf98e0d497961daff7233",
+		  "Jumptrills V2 060 BPM",
+		  290.0 },
 	};
 	for (const Want& w : wants) {
 		const RoutineStep& s = steps[static_cast<std::size_t>(w.step)];
@@ -940,8 +1022,8 @@ testReturnToAnEarlierTempo()
 	list.push_back(attempt(
 	  pillarTrill, handLeft, 65, "2026-03-15 09:00:00", "R1", 99.0, true));
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
-	if (steps.size() != 15) {
-		check(false, "return to a tempo: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "return to a tempo: expected the full routine");
 		return;
 	}
 	checkEqual(steps[0].bpm, 65, "the step is the chart of the latest pass");
@@ -970,8 +1052,8 @@ testReturnToAnEarlierTempo()
 	  pillarTrill, handLeft, 60, "2026-03-15 09:00:00", "R0", 97.5, true));
 	const std::vector<RoutineStep> backSteps =
 	  buildDailySteps(back, catalog(), today);
-	if (backSteps.size() != 15) {
-		check(false, "return to a tempo, reversed: expected 15 steps");
+	if (backSteps.size() != fullStepCount) {
+		check(false, "return to a tempo, reversed: expected the full routine");
 		return;
 	}
 	checkEqual(backSteps[0].bpm, 60, "the later pass is the lower tempo");
@@ -1013,8 +1095,8 @@ testPaddedDateText()
 		}
 		const std::vector<RoutineStep> steps =
 		  buildDailySteps(r, catalog(), today);
-		if (steps.size() != 15) {
-			check(false, what + ": expected 15 steps");
+		if (steps.size() != fullStepCount) {
+			check(false, what + ": expected the full routine");
 			continue;
 		}
 		check(steps[1].playedToday && steps[1].passedToday,
@@ -1043,8 +1125,8 @@ testPlayDayStartHour()
 	// 03:00 of the same calendar date is from the day before.
 	const EvaluationResult r4 = evaluateAll({ afterMidnight, beforeStart }, 4);
 	std::vector<RoutineStep> steps = buildDailySteps(r4, catalog(), today, 4);
-	if (steps.size() != 15) {
-		check(false, "start hour 4: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "start hour 4: expected the full routine");
 		return;
 	}
 	check(steps[1].playedToday && steps[1].passedToday,
@@ -1084,10 +1166,12 @@ testPlayDayStartHour()
 void
 testCatalogWithoutAChart()
 {
-	// Without the jumptrill chart at the starting tempo.
+	// Without the current jumptrill chart at the starting tempo. The chart of
+	// the first version stays: a step never falls back to it.
 	std::vector<Benchmark::Chart> charts = catalog().charts;
 	for (std::size_t i = 0; i < charts.size(); ++i) {
-		if (charts[i].pillarId == pillarJumptrill && charts[i].bpm == 60) {
+		if (charts[i].current && charts[i].pillarId == pillarJumptrill &&
+			charts[i].bpm == 60) {
 			charts.erase(charts.begin() + static_cast<std::ptrdiff_t>(i));
 			break;
 		}
@@ -1102,9 +1186,8 @@ testCatalogWithoutAChart()
 	r.attemptsByPillar[std::string(pillarJumptrill)].push_back(a);
 
 	const std::vector<RoutineStep> steps = buildDailySteps(r, partial, today);
-	checkEqual(
-	  steps.size(), static_cast<std::size_t>(15), "steps with a missing chart");
-	if (steps.size() != 15) {
+	checkEqual(steps.size(), fullStepCount, "steps with a missing chart");
+	if (steps.size() != fullStepCount) {
 		return;
 	}
 	const RoutineStep& missing = steps[13];
@@ -1122,31 +1205,30 @@ testCatalogWithoutAChart()
 	for (const RoutineStep& s : steps) {
 		found += s.chartFound ? 1 : 0;
 	}
-	checkEqual(found, 14, "the other steps have charts");
+	checkEqual(found, 16, "the other steps have charts");
 	checkEqual(stateIds(steps),
 			   std::string("next,queued,queued,queued,queued,queued,queued,"
 						   "queued,queued,queued,queued,queued,queued,queued,"
-						   "queued"),
+						   "queued,queued,queued"),
 			   "states with a missing chart");
 
 	// A step without a chart is not done, so it stays open in its routine.
-	// Handoff 274 s and two-hand trill 262 s remain; the missing chart adds
-	// nothing.
+	// Handoff 274 s, two-hand trill 322 s, chord roll 266 s and chordjack 290 s
+	// remain; the missing chart adds nothing.
 	const RoutineSummary two = summarizeRoutine("twohands", steps);
-	checkEqual(two.stepCount, 3, "twohands count with a missing chart");
+	checkEqual(two.stepCount, 5, "twohands count with a missing chart");
 	checkEqual(two.doneCount, 0, "the step without a chart is not done");
-	checkBits(two.totalSeconds, 536.0, "total leaves out the missing chart");
+	checkBits(two.totalSeconds, 1152.0, "total leaves out the missing chart");
 	checkBits(
-	  two.remainingSeconds, 536.0, "remaining leaves out the missing chart");
+	  two.remainingSeconds, 1152.0, "remaining leaves out the missing chart");
 	checkEqual(stateIds(stepsOfRoutine("twohands", steps)),
-			   std::string("next,queued,queued"),
+			   std::string("next,queued,queued,queued,queued"),
 			   "the step without a chart is queued");
 
-	// An empty catalog lists all 15 steps, none with a chart.
+	// An empty catalog lists every step, none with a chart.
 	const std::vector<RoutineStep> bare =
 	  buildDailySteps(r, Benchmark::CatalogIndex(), today);
-	checkEqual(
-	  bare.size(), static_cast<std::size_t>(15), "steps with an empty catalog");
+	checkEqual(bare.size(), fullStepCount, "steps with an empty catalog");
 	for (const RoutineStep& s : bare) {
 		check(!s.chartFound && s.chartKey.empty() && !s.playedToday,
 			  "empty catalog step " + std::to_string(s.fullIndex));
@@ -1177,8 +1259,8 @@ checkGold(const std::vector<RoutineStep>& steps,
 		  double total,
 		  const std::string& what)
 {
-	if (steps.size() != 15) {
-		check(false, what + ": expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, what + ": expected the full routine");
 		return;
 	}
 	int playedCount = 0;
@@ -1596,7 +1678,7 @@ testScenarioStepsAfterAnAdvance()
 	const std::vector<RoutineStep> steps =
 	  buildDailySteps(r, catalog(), "2026-11-27");
 	checkGold(steps, gold, 2, 2, 2686, "advance");
-	if (steps.size() == 15) {
+	if (steps.size() == fullStepCount) {
 		checkEqual(
 		  steps[0].workingBpm, 65, "advance: left trill working tempo");
 		checkEqual(
@@ -1607,7 +1689,7 @@ testScenarioStepsAfterAnAdvance()
 	// nothing is played.
 	const std::vector<RoutineStep> nextDay =
 	  buildDailySteps(r, catalog(), "2026-11-28");
-	if (nextDay.size() == 15) {
+	if (nextDay.size() == fullStepCount) {
 		checkEqual(nextDay[0].bpm, 65, "next day: left trill tempo");
 		checkEqual(nextDay[0].chartKey,
 				   std::string("X53b4fb00d05bf57cb9a52c90401bf55658c609d0"),
@@ -1669,12 +1751,12 @@ startsWith(const std::string& text, const std::string& prefix) -> bool
 	return text.compare(0, prefix.size(), prefix) == 0;
 }
 
-// "done,next" followed by 13 queued steps: a day where only the first step is
+// "done,next" followed by 15 queued steps: a day where only the first step is
 // done.
 auto
 firstStepDoneStates() -> std::string
 {
-	return "done,next," + join(std::vector<std::string>(13, "queued"));
+	return "done,next," + join(std::vector<std::string>(15, "queued"));
 }
 
 // One very clean play (99) passes and moves the hand up at once. The step
@@ -1689,8 +1771,8 @@ testPassThatMovesTheHandUp()
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
 	checkStep(
 	  steps, 0, pillarTrill, handLeft, 60, 65, true, true, "very clean");
-	if (steps.size() != 15) {
-		check(false, "very clean: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "very clean: expected the full routine");
 		return;
 	}
 	checkEqual(steps[0].title, std::string("Left Trill 060 BPM"), "title");
@@ -1706,8 +1788,8 @@ testPassThatMovesTheHandUp()
 
 	const RoutineSummary full = summarizeRoutine("full", steps);
 	checkEqual(full.doneCount, 1, "very clean full done");
-	checkBits(full.totalSeconds, 3478.0, "very clean full total");
-	checkBits(full.remainingSeconds, 3212.0, "very clean full remaining");
+	checkBits(full.totalSeconds, 4122.0, "very clean full total");
+	checkBits(full.remainingSeconds, 3856.0, "very clean full remaining");
 	check(full.firstOpenIndex && *full.firstOpenIndex == 1,
 		  "very clean full first open");
 
@@ -1760,8 +1842,8 @@ testLastNeededPassDayMovesTheHandUp()
 		  "pass day: the second day advances");
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
 	checkStep(steps, 0, pillarTrill, handLeft, 60, 65, true, true, "pass day");
-	if (steps.size() != 15) {
-		check(false, "pass day: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "pass day: expected the full routine");
 		return;
 	}
 	check(steps[0].bestWifeLeftToday.has_value(), "pass day has a best");
@@ -1771,7 +1853,7 @@ testLastNeededPassDayMovesTheHandUp()
 	checkEqual(stateIds(steps), firstStepDoneStates(), "pass day states");
 	const RoutineSummary full = summarizeRoutine("full", steps);
 	checkEqual(full.doneCount, 1, "pass day full done");
-	checkBits(full.remainingSeconds, 3212.0, "pass day full remaining");
+	checkBits(full.remainingSeconds, 3856.0, "pass day full remaining");
 	check(full.firstOpenIndex && *full.firstOpenIndex == 1,
 		  "pass day full first open");
 
@@ -1879,8 +1961,8 @@ testPassFollowedByAMoveDown()
 	const std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
 	// The play at 90.0 fails hard and is not below 90.0: two steps, 70 to 60.
 	checkStep(steps, 0, pillarTrill, handLeft, 70, 60, true, true, "move down");
-	if (steps.size() != 15) {
-		check(false, "move down: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "move down: expected the full routine");
 		return;
 	}
 	check(steps[0].bestWifeLeftToday.has_value(), "move down has a best");
@@ -2065,7 +2147,7 @@ testBothHandsStepIsDoneByItsPass()
 		  buildDailySteps(r, catalog(), today);
 		checkStep(
 		  steps, 12, pillarHandoff, handBoth, 60, 60, true, true, "one");
-		if (steps.size() == 15) {
+		if (steps.size() == fullStepCount) {
 			check(steps[12].bestWifeLeftToday && steps[12].bestWifeRightToday,
 				  "one moves: both bests");
 			if (steps[12].bestWifeLeftToday && steps[12].bestWifeRightToday) {
@@ -2085,14 +2167,14 @@ testBothHandsStepIsDoneByItsPass()
 		  steps, 12, pillarHandoff, handBoth, 60, 65, true, true, "both");
 		checkEqual(stateIds(steps),
 				   "next," + join(std::vector<std::string>(11, "queued")) +
-					 ",done,queued,queued",
+					 ",done,queued,queued,queued,queued",
 				   "both move: states");
 		const RoutineSummary two = summarizeRoutine("twohands", steps);
 		checkEqual(two.doneCount, 1, "both move: twohands done");
 		check(two.firstOpenIndex && *two.firstOpenIndex == 1,
 			  "both move: twohands first open");
 		checkEqual(stateIds(stepsOfRoutine("twohands", steps)),
-				   std::string("done,next,queued"),
+				   std::string("done,next,queued,queued,queued"),
 				   "both move: twohands states");
 		// The day after, the step is the chart of the new unlocked tempo.
 		checkStep(buildDailySteps(r, catalog(), "2026-03-16"),
@@ -2349,8 +2431,8 @@ testRoutinesShowTheFullRoutinesSteps()
 				99.0,
 				false) });
 	const std::vector<RoutineStep> full = buildDailySteps(r, catalog(), today);
-	if (full.size() != 15) {
-		check(false, "routines: expected 15 steps");
+	if (full.size() != fullStepCount) {
+		check(false, "routines: expected the full routine");
 		return;
 	}
 	checkStep(full, 0, pillarTrill, handLeft, 60, 65, true, true, "routines 0");
@@ -2413,7 +2495,7 @@ testRoutinesShowTheFullRoutinesSteps()
 			   std::string("played,next,queued,queued,queued,done"),
 			   "right routine states");
 	checkEqual(stateIds(stepsOfRoutine("twohands", full)),
-			   std::string("done,next,queued"),
+			   std::string("done,next,queued,queued,queued"),
 			   "twohands routine states");
 }
 
@@ -2458,14 +2540,14 @@ testMissedStep()
 		  "missed: the failure demotes");
 	std::vector<RoutineStep> steps = buildDailySteps(r, catalog(), today);
 	checkStep(steps, 0, pillarTrill, handLeft, 70, 60, true, false, "missed");
-	if (steps.size() != 15) {
-		check(false, "missed: expected 15 steps");
+	if (steps.size() != fullStepCount) {
+		check(false, "missed: expected the full routine");
 		return;
 	}
 	check(steps[0].missedToday && !steps[0].passedToday, "missed flags");
 	check(!steps[1].missedToday, "an untouched step is not missed");
 	checkEqual(stateIds(steps),
-			   "missed,next," + join(std::vector<std::string>(13, "queued")),
+			   "missed,next," + join(std::vector<std::string>(15, "queued")),
 			   "missed states");
 	const auto found = catalog().byKey.find(steps[0].chartKey);
 	check(found != catalog().byKey.end(),
@@ -2496,7 +2578,7 @@ testMissedStep()
 	steps = buildDailySteps(r, catalog(), today);
 	checkStep(steps, 0, pillarTrill, handLeft, 70, 60, true, false, "closed");
 	checkEqual(stateIds(steps),
-			   "missed,next," + join(std::vector<std::string>(13, "queued")),
+			   "missed,next," + join(std::vector<std::string>(15, "queued")),
 			   "closed states");
 
 	// The next play day the step is open on the chart of the working tempo.
@@ -2504,7 +2586,7 @@ testMissedStep()
 	checkStep(
 	  steps, 0, pillarTrill, handLeft, 60, 60, false, false, "next day");
 	checkEqual(stateIds(steps),
-			   "next," + join(std::vector<std::string>(14, "queued")),
+			   "next," + join(std::vector<std::string>(16, "queued")),
 			   "missed next day states");
 }
 
@@ -2584,12 +2666,12 @@ testEveryStepSettled()
 	checkEqual(stateIds(steps), join(states), "settled states");
 
 	const RoutineSummary full = summarizeRoutine("full", steps);
-	checkEqual(full.stepCount, 15, "settled: step count");
+	checkEqual(full.stepCount, 17, "settled: step count");
 	checkEqual(full.doneCount, passes, "settled: done counts passes only");
-	checkEqual(full.settledCount, 15, "settled: settled count");
+	checkEqual(full.settledCount, 17, "settled: settled count");
 	check(!full.firstOpenIndex.has_value(), "settled: no open step");
 	checkBits(full.remainingSeconds, 0.0, "settled: nothing remaining");
-	checkBits(full.totalSeconds, 3478.0, "settled: total");
+	checkBits(full.totalSeconds, 4122.0, "settled: total");
 
 	const RoutineSummary two = summarizeRoutine("twohands", steps);
 	checkEqual(two.settledCount, two.stepCount, "settled: twohands");
@@ -2627,12 +2709,12 @@ testBothHandsStepClosedByOneHand()
 				  true,
 				  false,
 				  "one closed");
-		check(steps.size() == 15 && steps[12].missedToday &&
+		check(steps.size() == fullStepCount && steps[12].missedToday &&
 				!steps[12].passedToday,
 			  "both hands: the step is missed");
 		checkEqual(stateIds(steps),
 				   "next," + join(std::vector<std::string>(11, "queued")) +
-					 ",missed,queued,queued",
+					 ",missed,queued,queued,queued,queued",
 				   "both hands: missed states");
 
 		// A later clean play of both hands: the left hand is closed, so the
@@ -2646,7 +2728,7 @@ testBothHandsStepClosedByOneHand()
 				VerdictKind::ClosedForDay,
 			  "both hands: the later left attempt is closed");
 		steps = buildDailySteps(r, catalog(), today);
-		check(steps.size() == 15 && steps[12].missedToday &&
+		check(steps.size() == fullStepCount && steps[12].missedToday &&
 				!steps[12].passedToday,
 			  "both hands: the step stays missed");
 	}
@@ -2658,12 +2740,12 @@ testBothHandsStepClosedByOneHand()
 			attempt(pillarHandoff, handRight, 60, first, "B3", 96.0, false) });
 		const std::vector<RoutineStep> steps =
 		  buildDailySteps(r, catalog(), today);
-		check(steps.size() == 15 && !steps[12].missedToday &&
+		check(steps.size() == fullStepCount && !steps[12].missedToday &&
 				steps[12].countedPlayToday && !steps[12].passedToday,
 			  "both hands: a counted play that is not a pass");
 		checkEqual(stateIds(steps),
 				   "next," + join(std::vector<std::string>(11, "queued")) +
-					 ",played,queued,queued",
+					 ",played,queued,queued,queued,queued",
 				   "both hands: played states");
 	}
 }
@@ -2723,8 +2805,8 @@ testSecondVersionOfAFamily()
 	  buildDailySteps(freshResult(), versioned, today);
 	const std::vector<RoutineStep> shipped =
 	  buildDailySteps(freshResult(), catalog(), today);
-	if (fresh.size() != 15 || shipped.size() != 15) {
-		check(false, "versions: expected 15 steps");
+	if (fresh.size() != fullStepCount || shipped.size() != fullStepCount) {
+		check(false, "versions: expected the full routine");
 		return;
 	}
 	checkEqual(fresh[0].chartKey, second->chartKey, "fresh step offers v2");
@@ -2763,7 +2845,7 @@ testSecondVersionOfAFamily()
 	  Benchmark::findChartByCenterKey(versioned, pillarTrill, handLeft, 65, "");
 	check(nextChart != nullptr && nextChart->version == 2,
 		  "the chart at the new tempo is of the second version");
-	if (next.size() == 15 && nextChart != nullptr) {
+	if (next.size() == fullStepCount && nextChart != nullptr) {
 		checkEqual(next[0].bpm, 65, "next day tempo");
 		checkEqual(next[0].chartKey,
 				   nextChart->chartKey,
@@ -2775,11 +2857,645 @@ testSecondVersionOfAFamily()
 	}
 }
 
+// ---------------------------------------------------------------------------
+// The chart lookup and the time to build the catalog.
+
+void
+testCatalogBuildTimes()
+{
+	const BuiltCatalog& built = builtCatalog();
+	std::printf("[INFO] catalog build: %zu charts in %.1f ms, index: %.1f ms\n",
+				built.index.charts.size(),
+				built.buildMs,
+				built.indexMs);
+	checkEqual(built.index.byKey.size(),
+			   built.index.charts.size(),
+			   "every chart has a key of its own");
+}
+
+// The lookup finds exactly what a scan of the charts finds: the first current
+// chart of the key mode, pillar, hand, owner and tempo.
+void
+testCurrentChartLookup()
+{
+	const Benchmark::CatalogIndex& all = catalog();
+	std::size_t current = 0;
+	for (std::size_t i = 0; i < all.charts.size(); ++i) {
+		const Benchmark::Chart& c = all.charts[i];
+		const Benchmark::Chart* found = Benchmark::findCurrentChart(
+		  all, c.keyMode, c.pillarId, c.hand, c.centerKeyHand, c.bpm);
+		if (c.current) {
+			++current;
+			check(found == &c,
+				  "a current chart is found by its own values: " + c.title);
+		} else {
+			check(found != nullptr && found != &c && found->current &&
+					found->version > c.version,
+				  "a chart of an earlier version is not offered: " + c.title);
+		}
+	}
+	check(current > 0 && current < all.charts.size(),
+		  "the catalog has current and earlier charts");
+
+	// The owner is matched exactly, and the key mode is part of the match.
+	check(Benchmark::findCurrentChart(
+			all, "7k", pillarBracket7k, handLeft, "left", 60) != nullptr,
+		  "a seven-key chart is found by its owner");
+	check(Benchmark::findCurrentChart(
+			all, "7k", pillarBracket7k, handLeft, "", 60) == nullptr,
+		  "an empty owner finds no chart that names one");
+	check(Benchmark::findCurrentChart(
+			all, "7k", pillarTwoHandBracket7k, handBoth, "left", 60) == nullptr,
+		  "an owner finds no chart that names none");
+	check(Benchmark::findCurrentChart(
+			all, "4k", pillarBracket7k, handLeft, "left", 60) == nullptr,
+		  "the key mode is part of the match");
+	check(Benchmark::findCurrentChart(
+			all, "4k", pillarTrill, handLeft, "", 61) == nullptr,
+		  "a tempo off the ladder finds nothing");
+	check(Benchmark::findCurrentChart(
+			Benchmark::CatalogIndex(), "4k", pillarTrill, handLeft, "", 60) ==
+			nullptr,
+		  "an empty catalog finds nothing");
+}
+
+// ---------------------------------------------------------------------------
+// Four keys: the chordroll and chordjack steps, and the routine sizes.
+
+void
+testFourKeyRoutineSizes()
+{
+	const std::vector<RoutineStep> full =
+	  buildDailySteps(freshResult(), catalog(), today);
+	if (full.size() != fullStepCount) {
+		check(false, "sizes: expected the full routine");
+		return;
+	}
+	struct Want
+	{
+		const char* id;
+		int count;
+	};
+	const Want wants[] = { { "full", 17 }, { "speed", 6 }, { "control", 6 },
+						   { "twohands", 5 }, { "left", 6 }, { "right", 6 } };
+	for (const Want& w : wants) {
+		checkEqual(static_cast<int>(stepsOfRoutine(w.id, full).size()),
+				   w.count,
+				   std::string("size of routine ") + w.id);
+		checkEqual(summarizeRoutine(w.id, full).stepCount,
+				   w.count,
+				   std::string("summary size of routine ") + w.id);
+	}
+	checkEqual(summarizeRoutines(full).size(),
+			   routineIds().size(),
+			   "a summary for every routine");
+
+	// chordroll and chordjack come last, in two hands, with one chart for both
+	// hands each, after the fifteen steps of the other pillars.
+	for (std::size_t i = 0; i < 15; ++i) {
+		checkEqual(full[i].fullIndex, static_cast<int>(i), "index is kept");
+	}
+	const std::string_view added[] = { pillarChordRoll, pillarChordJack };
+	for (std::size_t i = 0; i < 2; ++i) {
+		const RoutineStep& s = full[15 + i];
+		checkEqual(s.pillarId, std::string(added[i]), "added pillar");
+		checkEqual(s.group, std::string("twohands"), "added pillar group");
+		checkEqual(s.hand, std::string("both"), "added pillar hand");
+		checkEqual(s.chartKey,
+				   keyOf(added[i], handBoth, 60),
+				   "added pillar chart");
+		check(s.chartFound && s.durationSec > 0.0, "added pillar has a chart");
+	}
+
+	// An explicit "4k" is the default.
+	const std::vector<RoutineStep> explicitFour =
+	  buildDailySteps(freshResult(), catalog(), today, 0, "4k", "right");
+	checkEqual(explicitFour.size(), full.size(), "explicit four keys");
+	for (std::size_t i = 0; i < explicitFour.size() && i < full.size(); ++i) {
+		checkEqual(explicitFour[i].chartKey,
+				   full[i].chartKey,
+				   "four keys ignore the center-key setting");
+	}
+}
+
+// A step of the two-hand trill and of the jumptrill offers the second version.
+// A counted play of the first version's chart today is still the step's play,
+// and the next day the step offers the second version again.
+void
+testStepAcrossVersions()
+{
+	struct Case
+	{
+		std::string_view pillar;
+		std::size_t index;
+		bool miss;
+	};
+	const Case cases[] = { { pillarTwoHandTrill, 14, false },
+						   { pillarJumptrill, 13, true } };
+	for (const Case& c : cases) {
+		const std::string name(c.pillar);
+		const std::string v1 = keyOfVersion(c.pillar, handBoth, 60, 1);
+		const std::string v2 = keyOfVersion(c.pillar, handBoth, 60, 2);
+		check(!v1.empty() && !v2.empty() && v1 != v2, name + ": two versions");
+
+		const std::vector<RoutineStep> fresh =
+		  buildDailySteps(freshResult(), catalog(), today);
+		if (fresh.size() != fullStepCount) {
+			check(false, name + ": expected the full routine");
+			return;
+		}
+		checkEqual(fresh[c.index].chartKey, v2, name + ": a fresh step is v2");
+
+		// A play of the first version's chart, as a saved play of it would be.
+		const double leftWife = c.miss ? 94.0 : 99.0;
+		const double rightWife = c.miss ? 97.5 : 99.0;
+		ScoreAttempt left = attempt(
+		  c.pillar, handLeft, 60, "2026-03-15 09:00:00", "V1", leftWife, false);
+		ScoreAttempt right = attempt(c.pillar,
+									 handRight,
+									 60,
+									 "2026-03-15 09:00:00",
+									 "V1",
+									 rightWife,
+									 false);
+		left.chartKey = v1;
+		right.chartKey = v1;
+		const EvaluationResult r = evaluateAll({ left, right });
+		const std::vector<RoutineStep> played =
+		  buildDailySteps(r, catalog(), today);
+		if (played.size() != fullStepCount) {
+			check(false, name + ": expected the full routine today");
+			return;
+		}
+		const RoutineStep& step = played[c.index];
+		checkEqual(step.chartKey, v1, name + ": today's play shows its chart");
+		checkEqual(step.bpm, 60, name + ": today's play shows its tempo");
+		check(step.playedToday, name + ": the play of v1 is played today");
+		checkEqual(step.passedToday, !c.miss, name + ": passed");
+		checkEqual(step.missedToday, c.miss, name + ": missed");
+		checkEqual(std::string(stepStateId(step.state)),
+				   std::string(c.miss ? "missed" : "done"),
+				   name + ": the state follows the play");
+		check(step.bestWifeLeftToday && step.bestWifeRightToday,
+			  name + ": the bests come from the played chart");
+
+		// The next day the step offers the second version at the hand's tempo.
+		const std::vector<RoutineStep> next =
+		  buildDailySteps(r, catalog(), "2026-03-16");
+		if (next.size() != fullStepCount) {
+			check(false, name + ": expected the full routine tomorrow");
+			return;
+		}
+		const int nextBpm = next[c.index].workingBpm;
+		checkEqual(
+		  next[c.index].bpm, nextBpm, name + ": the tempo is the hand's");
+		checkEqual(next[c.index].chartKey,
+				   keyOfVersion(c.pillar, handBoth, nextBpm, 2),
+				   name + ": tomorrow's step offers v2");
+		check(!next[c.index].playedToday && !next[c.index].passedToday,
+			  name + ": tomorrow's step is open");
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Seven keys.
+
+struct SevenStepWant
+{
+	const char* group;
+	const char* pillar;
+	const char* hand;
+};
+
+const SevenStepWant sevenOrder[] = {
+	{ "trills", "trill7k", "left" },
+	{ "trills", "trill7k", "right" },
+	{ "trills", "twohandtrill7k", "both" },
+	{ "trills", "splitjumptrill7k", "both" },
+	{ "anchors", "rotatinganchor7k", "left" },
+	{ "anchors", "rotatinganchor7k", "right" },
+	{ "anchors", "thumbanchor7k", "both" },
+	{ "brackets", "bracket7k", "left" },
+	{ "brackets", "bracket7k", "right" },
+	{ "brackets", "twohandbracket7k", "both" },
+	{ "brackets", "bracketother7k", "left" },
+	{ "brackets", "bracketother7k", "right" },
+	{ "chordjacks", "jackstays7k", "left" },
+	{ "chordjacks", "jackstays7k", "right" },
+	{ "chordjacks", "jackpairs7k", "left" },
+	{ "chordjacks", "jackpairs7k", "right" },
+	{ "chordjacks", "chordladder7k", "both" },
+	{ "chordjacks", "threekeyslide7k", "both" },
+	{ "chordjacks", "thumbblocks7k", "both" },
+	{ "chordjacks", "pairsalone7k", "both" },
+	{ "rolls", "roll7k", "both" },
+	{ "rolls", "rolleveryother7k", "both" },
+	{ "rolls", "fullstair7k", "both" },
+	{ "rolls", "chordroll7k", "both" },
+	{ "handstrade", "jumphands7k", "both" },
+	{ "handstrade", "jumpouter7k", "both" },
+	{ "handstrade", "jumpstream7k", "both" },
+};
+
+// The owner of the center key a pillar's step reads: empty when the pillar has
+// an entry that names none, else the setting.
+auto
+ownerOfEntry(std::string_view pillar, std::string_view setting) -> std::string
+{
+	for (const LayoutPillarDef& def : layoutPillarDefs) {
+		if (def.pillarId == pillar && def.centerKeyHand.empty()) {
+			return std::string();
+		}
+	}
+	return std::string(setting);
+}
+
+auto
+sevenKeySteps(const EvaluationResult& r,
+			  std::string_view setting,
+			  std::string_view day = today) -> std::vector<RoutineStep>
+{
+	return buildDailySteps(r, catalog(), day, 0, "7k", setting);
+}
+
+// A seven-key attempt of a pillar for an owner of the center key, as the
+// model's own tests build one: no finger measures and seven column entries.
+auto
+layoutAttempt(std::string_view pillar,
+			  std::string_view owner,
+			  std::string_view hand,
+			  int bpm,
+			  const std::string& dateTime,
+			  const std::string& scoreKey,
+			  double wife) -> ScoreAttempt
+{
+	ScoreAttempt a =
+	  attempt(pillar, hand, bpm, dateTime, scoreKey, wife, false);
+	a.chartKey = keyOf(pillar, hand, bpm, owner);
+	a.centerKeyHand = std::string(owner);
+	a.hasFingerMeasures = false;
+	a.columns = std::vector<ColumnMetric>(7);
+	return a;
+}
+
+void
+testSevenKeyOrderAndRoutines()
+{
+	for (const char* setting : { "left", "right" }) {
+		const std::string what = std::string("7k under ") + setting;
+		const std::vector<RoutineStep> steps =
+		  sevenKeySteps(freshResult(), setting);
+		checkEqual(steps.size(), sevenKeyStepCount, what + ": step count");
+		if (steps.size() != sevenKeyStepCount ||
+			std::size(sevenOrder) != sevenKeyStepCount) {
+			continue;
+		}
+		for (std::size_t i = 0; i < steps.size(); ++i) {
+			const RoutineStep& s = steps[i];
+			const std::string at = what + ": step " + std::to_string(i);
+			checkEqual(s.fullIndex, static_cast<int>(i), at + " index");
+			checkEqual(
+			  s.group, std::string(sevenOrder[i].group), at + " group");
+			checkEqual(
+			  s.pillarId, std::string(sevenOrder[i].pillar), at + " pillar");
+			checkEqual(s.hand, std::string(sevenOrder[i].hand), at + " hand");
+			checkEqual(s.bpm, 60, at + " tempo");
+			check(s.chartFound && s.durationSec > 0.0, at + " has a chart");
+			checkEqual(std::string(stepStateId(s.state)),
+					   std::string(i == 0 ? "next" : "queued"),
+					   at + " state");
+		}
+
+		std::vector<std::string> ids;
+		for (std::string_view id : routineIds("7k")) {
+			ids.emplace_back(id);
+		}
+		checkEqual(join(ids),
+				   std::string("full,trills,anchors,brackets,chordjacks,rolls,"
+							   "handstrade"),
+				   what + ": routine ids");
+		const struct
+		{
+			const char* id;
+			std::size_t count;
+		} sizes[] = { { "full", 27 },	   { "trills", 4 }, { "anchors", 3 },
+					  { "brackets", 5 },   { "chordjacks", 8 },
+					  { "rolls", 4 },	   { "handstrade", 3 } };
+		std::size_t grouped = 0;
+		for (const auto& want : sizes) {
+			const std::vector<RoutineStep> routine =
+			  stepsOfRoutine(want.id, steps, "7k");
+			checkEqual(routine.size(),
+					   want.count,
+					   what + ": size of routine " + want.id);
+			checkEqual(summarizeRoutine(want.id, steps, "7k").stepCount,
+					   static_cast<int>(want.count),
+					   what + ": summary size of routine " + want.id);
+			if (std::string(want.id) != "full") {
+				grouped += routine.size();
+				for (const RoutineStep& s : routine) {
+					checkEqual(s.group,
+							   std::string(want.id),
+							   what + ": a group routine holds its group");
+				}
+			}
+		}
+		checkEqual(
+		  grouped, steps.size(), what + ": the groups cover every step");
+		checkEqual(summarizeRoutines(steps, "7k").size(),
+				   routineIds("7k").size(),
+				   what + ": a summary for every routine");
+		check(stepsOfRoutine("left", steps, "7k").empty() &&
+				stepsOfRoutine("right", steps, "7k").empty() &&
+				stepsOfRoutine("speed", steps, "7k").empty(),
+			  what + ": no hand routines in seven keys");
+		const std::vector<RoutineStep> fourKeys =
+		  buildDailySteps(freshResult(), catalog(), today);
+		check(stepsOfRoutine("trills", fourKeys).empty(),
+			  "a seven-key routine id is unknown in four keys");
+	}
+}
+
+// Every seven-key slot agrees with the catalog: the hands of the pillar's
+// families, the owner of each step's chart, and a chart at the working tempo.
+void
+testSevenKeySlotsAgreeWithTheCatalog()
+{
+	for (const char* setting : { "left", "right" }) {
+		const std::string what = std::string("slots under ") + setting;
+		const std::vector<RoutineStep> steps =
+		  sevenKeySteps(freshResult(), setting);
+		for (const RoutineStep& s : steps) {
+			const std::string at = what + ": " + s.pillarId + " " + s.hand;
+			const std::string owner = ownerOfEntry(s.pillarId, setting);
+			const std::string chartHand =
+			  s.hand == handBoth ? std::string(handBoth) : s.hand;
+			const Benchmark::FamilyDef* family =
+			  Benchmark::findFamily(s.pillarId, chartHand, owner);
+			check(family != nullptr, at + ": the catalog has the family");
+			if (family == nullptr) {
+				continue;
+			}
+			checkEqual(family->keyMode, std::string("7k"), at + " key mode");
+			checkEqual(family->centerKeyHand, owner, at + " family owner");
+			// The pillar has a family for this hand and none for the other
+			// kind of step.
+			for (const Benchmark::FamilyDef& other : Benchmark::families()) {
+				if (other.pillarId == s.pillarId) {
+					check((other.hand == handBoth) == (s.hand == handBoth),
+						  at + ": every family of the pillar has this kind of "
+							   "hand");
+				}
+			}
+			check(s.chartFound, at + ": a chart at the working tempo");
+			const Benchmark::Chart* chart =
+			  Benchmark::findChart(catalog(), s.chartKey);
+			check(chart != nullptr, at + ": the chart is in the catalog");
+			if (chart == nullptr) {
+				continue;
+			}
+			check(chart->current && chart->keyMode == "7k" &&
+					chart->pillarId == s.pillarId && chart->hand == chartHand &&
+					chart->bpm == s.bpm,
+				  at + ": the chart is the current one of the step");
+			checkEqual(chart->centerKeyHand,
+					   owner,
+					   at + ": the chart is of the owner's family");
+			checkEqual(s.title,
+					   Benchmark::chartTitle(*family, s.bpm),
+					   at + ": the title is the owner's family's");
+		}
+	}
+
+	// A pillar with an entry that names no owner has the same chart under both
+	// settings; a pillar with an entry per owner has a chart of each owner.
+	const std::vector<RoutineStep> left = sevenKeySteps(freshResult(), "left");
+	const std::vector<RoutineStep> right =
+	  sevenKeySteps(freshResult(), "right");
+	if (left.size() != right.size()) {
+		check(false, "both settings have the same steps");
+		return;
+	}
+	int shared = 0;
+	int perOwner = 0;
+	for (std::size_t i = 0; i < left.size(); ++i) {
+		const bool noOwner = ownerOfEntry(left[i].pillarId, "left").empty();
+		if (noOwner) {
+			++shared;
+			checkEqual(left[i].chartKey,
+					   right[i].chartKey,
+					   "the same chart under both settings: " +
+						 left[i].pillarId);
+		} else {
+			++perOwner;
+			const Benchmark::Chart* a =
+			  Benchmark::findChart(catalog(), left[i].chartKey);
+			const Benchmark::Chart* b =
+			  Benchmark::findChart(catalog(), right[i].chartKey);
+			check(a != nullptr && b != nullptr && a->centerKeyHand == "left" &&
+					b->centerKeyHand == "right",
+				  "a chart of each owner: " + left[i].pillarId);
+		}
+	}
+	check(shared > 0 && perOwner > 0,
+		  "both kinds of pillar are in the routine");
+}
+
+// A step reads the entry of the player's setting: an attempt under one owner
+// changes the steps under that setting only, while an attempt of a pillar with
+// an entry that names no owner changes both.
+void
+testSevenKeyProgressFollowsTheSetting()
+{
+	const std::string day = "2026-03-15";
+	// A very clean play of the left trill advances its hand under owner left; a
+	// play that is not a pass is a counted play of the right trill.
+	const EvaluationResult r = evaluateAll(
+	  { layoutAttempt(
+		  pillarTrill7k, "left", handLeft, 60, day + " 09:00:00", "L1", 99.0),
+		layoutAttempt(
+		  pillarTrill7k, "left", handRight, 60, day + " 09:05:00", "L2", 96.0),
+		// A play of a pillar with no owner in its entry, both hands.
+		layoutAttempt(
+		  pillarRoll7k, "", handLeft, 60, day + " 09:10:00", "R1", 99.0),
+		layoutAttempt(
+		  pillarRoll7k, "", handRight, 60, day + " 09:10:00", "R1", 99.0) });
+
+	const std::vector<RoutineStep> underLeft = sevenKeySteps(r, "left");
+	const std::vector<RoutineStep> underRight = sevenKeySteps(r, "right");
+	if (underLeft.size() != sevenKeyStepCount ||
+		underRight.size() != sevenKeyStepCount) {
+		check(false, "progress: expected the seven-key routine");
+		return;
+	}
+	// The left trill step is index 0, the right trill step index 1, the roll
+	// step index 20.
+	check(underLeft[0].passedToday && underLeft[0].playedToday,
+		  "under the left setting the left trill is done");
+	checkEqual(underLeft[0].workingBpm, 65, "the left hand moved up");
+	checkEqual(underLeft[0].chartKey,
+			   keyOf(pillarTrill7k, handLeft, 60, "left"),
+			   "the step shows the chart that was played");
+	check(underLeft[1].playedToday && underLeft[1].countedPlayToday &&
+			!underLeft[1].passedToday,
+		  "under the left setting the right trill is played");
+	check(!underRight[0].playedToday && !underRight[0].passedToday &&
+			!underRight[1].playedToday,
+		  "under the right setting the trill steps are untouched");
+	checkEqual(underRight[0].workingBpm, 60, "the right setting's tempo");
+	checkEqual(underRight[0].chartKey,
+			   keyOf(pillarTrill7k, handLeft, 60, "right"),
+			   "the right setting offers the right owner's chart");
+	check(underLeft[20].passedToday && underRight[20].passedToday,
+		  "a pillar with no owner in its entry is done under both settings");
+	checkEqual(underLeft[20].chartKey,
+			   underRight[20].chartKey,
+			   "the roll chart is the same under both settings");
+
+	// The states follow the four-key rules inside each routine.
+	check(startsWith(stateIds(underLeft), "done,played,next,queued,queued"),
+		  "states under the left setting");
+	check(startsWith(stateIds(underRight), "next,queued,queued,queued"),
+		  "states under the right setting");
+	checkEqual(stateIds(stepsOfRoutine("trills", underLeft, "7k")),
+			   std::string("done,played,next,queued"),
+			   "the trills routine under the left setting");
+	checkEqual(stateIds(stepsOfRoutine("rolls", underLeft, "7k")),
+			   std::string("done,next,queued,queued"),
+			   "the rolls routine under the left setting");
+	checkEqual(stateIds(stepsOfRoutine("rolls", underRight, "7k")),
+			   std::string("done,next,queued,queued"),
+			   "the rolls routine under the right setting");
+	checkEqual(summarizeRoutine("full", underLeft, "7k").doneCount,
+			   2,
+			   "done count under the left setting");
+	checkEqual(summarizeRoutine("full", underRight, "7k").doneCount,
+			   1,
+			   "done count under the right setting");
+
+	// The next play day nothing is played, and the left trill offers the chart
+	// of its new tempo.
+	const std::vector<RoutineStep> nextDay =
+	  sevenKeySteps(r, "left", "2026-03-16");
+	if (nextDay.size() == sevenKeyStepCount) {
+		check(!nextDay[0].playedToday && !nextDay[0].passedToday,
+			  "the next day starts over in seven keys");
+		checkEqual(nextDay[0].bpm, 65, "the next day's tempo");
+		checkEqual(nextDay[0].chartKey,
+				   keyOf(pillarTrill7k, handLeft, 65, "left"),
+				   "the next day's chart");
+	}
+
+	// A pillar with one chart for both hands and an entry per owner keeps its
+	// progress with its own setting as well.
+	const EvaluationResult p = evaluateAll(
+	  { layoutAttempt(pillarPairsAlone7k,
+					  "left",
+					  handLeft,
+					  60,
+					  day + " 09:00:00",
+					  "P1",
+					  99.0),
+		layoutAttempt(pillarPairsAlone7k,
+					  "left",
+					  handRight,
+					  60,
+					  day + " 09:00:00",
+					  "P1",
+					  99.0) });
+	check(sevenKeySteps(p, "left")[19].passedToday &&
+			!sevenKeySteps(p, "right")[19].playedToday,
+		  "a both-hands entry per owner is read under its setting only");
+
+	// A seven-key attempt never changes the four-key steps.
+	const std::vector<RoutineStep> four = buildDailySteps(r, catalog(), today);
+	checkEqual(stateIds(four),
+			   "next," + join(std::vector<std::string>(16, "queued")),
+			   "four-key states ignore seven-key plays");
+}
+
+// A miss closes the hand in seven keys as in four.
+void
+testSevenKeyMiss()
+{
+	const EvaluationResult r = evaluateAll(
+	  { layoutAttempt(pillarTrill7k,
+					  "right",
+					  handLeft,
+					  60,
+					  "2026-03-15 09:00:00",
+					  "M1",
+					  94.0) });
+	const std::vector<RoutineStep> underRight = sevenKeySteps(r, "right");
+	const std::vector<RoutineStep> underLeft = sevenKeySteps(r, "left");
+	if (underRight.size() != sevenKeyStepCount ||
+		underLeft.size() != sevenKeyStepCount) {
+		check(false, "miss: expected the seven-key routine");
+		return;
+	}
+	check(underRight[0].missedToday && !underRight[0].passedToday,
+		  "a miss under owner right is a miss under the right setting");
+	check(!underLeft[0].missedToday && !underLeft[0].playedToday,
+		  "and no play under the left setting");
+	check(startsWith(stateIds(underRight), "missed,next,queued"),
+		  "missed states");
+}
+
+void
+testSevenKeyBuildTime()
+{
+	using Clock = std::chrono::steady_clock;
+	const EvaluationResult r = freshResult();
+	const auto start = Clock::now();
+	const std::vector<RoutineStep> steps = sevenKeySteps(r, "left");
+	const auto stop = Clock::now();
+	const double us =
+	  std::chrono::duration<double, std::micro>(stop - start).count();
+	std::printf("[INFO] building the %zu seven-key steps took %.0f us\n",
+				steps.size(),
+				us);
+}
+
+// ---------------------------------------------------------------------------
+// A key mode with no routines.
+
+void
+testUnknownKeyMode()
+{
+	const std::vector<RoutineStep> full =
+	  buildDailySteps(freshResult(), catalog(), today);
+	for (const char* mode : { "", "9k", "4K", "7k ", "full" }) {
+		const std::string what = std::string("key mode [") + mode + "]";
+		check(buildDailySteps(freshResult(), catalog(), today, 0, mode).empty(),
+			  what + ": no steps");
+		check(routineIds(mode).empty(), what + ": no routine ids");
+		check(stepsOfRoutine("full", full, mode).empty(),
+			  what + ": no routine");
+		check(summarizeRoutines(full, mode).empty(), what + ": no summaries");
+		const RoutineSummary none = summarizeRoutine("full", full, mode);
+		check(none.stepCount == 0 && !none.firstOpenIndex,
+			  what + ": an empty summary");
+	}
+	// A center-key setting that is neither hand reads as the default.
+	const std::vector<RoutineStep> junk =
+	  buildDailySteps(freshResult(), catalog(), today, 0, "7k", "middle");
+	const std::vector<RoutineStep> left = sevenKeySteps(freshResult(), "left");
+	checkEqual(junk.size(), left.size(), "a junk setting reads as the default");
+	for (std::size_t i = 0; i < junk.size() && i < left.size(); ++i) {
+		checkEqual(junk[i].chartKey,
+				   left[i].chartKey,
+				   "a junk setting reads as the default: step " +
+					 std::to_string(i));
+	}
+}
+
 } // namespace
 
 int
 main()
 {
+	testCatalogBuildTimes();
+	testCurrentChartLookup();
 	testFreshPlayer();
 	testRoutineMemberships();
 	testDurations();
@@ -2816,6 +3532,14 @@ main()
 	testEveryStepSettled();
 	testBothHandsStepClosedByOneHand();
 	testSecondVersionOfAFamily();
+	testFourKeyRoutineSizes();
+	testStepAcrossVersions();
+	testSevenKeyOrderAndRoutines();
+	testSevenKeySlotsAgreeWithTheCatalog();
+	testSevenKeyProgressFollowsTheSetting();
+	testSevenKeyMiss();
+	testSevenKeyBuildTime();
+	testUnknownKeyMode();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
