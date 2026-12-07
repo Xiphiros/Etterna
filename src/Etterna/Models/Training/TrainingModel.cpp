@@ -750,6 +750,60 @@ pillarsForRating(const std::vector<PillarSummary>& pillars)
 	return pillars;
 }
 
+using AttemptBuckets = std::map<std::string, std::vector<ScoreAttempt>>;
+
+// An empty bucket for every entry, so an entry without attempts has a list.
+template<std::size_t N>
+void
+openBuckets(const std::array<LayoutPillarDef, N>& defs, AttemptBuckets& buckets)
+{
+	for (const LayoutPillarDef& def : defs) {
+		buckets[layoutPillarId(def.pillarId, def.centerKeyHand)];
+	}
+}
+
+// Moves the attempt into the bucket of the entry its pillar id and center-key
+// hand name. Returns false, leaving the attempt alone, when no entry does.
+template<std::size_t N>
+auto
+routeToEntry(ScoreAttempt& a,
+			 const std::array<LayoutPillarDef, N>& defs,
+			 AttemptBuckets& buckets) -> bool
+{
+	for (const LayoutPillarDef& def : defs) {
+		if (a.pillarId == def.pillarId &&
+			a.centerKeyHand == def.centerKeyHand) {
+			buckets[layoutPillarId(def.pillarId, def.centerKeyHand)].push_back(
+			  std::move(a));
+			return true;
+		}
+	}
+	return false;
+}
+
+// Replays the attempts of every entry as one pillar and appends the summaries,
+// in the order of defs, to summaries and the annotated attempts to annotated.
+template<std::size_t N>
+void
+evaluateEntries(const std::array<LayoutPillarDef, N>& defs,
+				AttemptBuckets& buckets,
+				int dayStartHour,
+				std::vector<PillarSummary>& summaries,
+				AttemptBuckets& annotated)
+{
+	summaries.reserve(defs.size());
+	for (const LayoutPillarDef& def : defs) {
+		const std::string id = layoutPillarId(def.pillarId, def.centerKeyHand);
+		std::vector<ScoreAttempt> list = std::move(buckets[id]);
+		sortAttemptsChronologically(list);
+		auto [summary, annotatedList] =
+		  evaluatePillar(id, std::move(list), dayStartHour);
+		summary.centerKeyHand = std::string(def.centerKeyHand);
+		summaries.push_back(std::move(summary));
+		annotated[id] = std::move(annotatedList);
+	}
+}
+
 } // namespace
 
 auto
@@ -875,23 +929,18 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 	for (std::string_view id : pillarIds) {
 		byPillar[std::string(id)];
 	}
-	std::map<std::string, std::vector<ScoreAttempt>> byLayout;
-	for (const LayoutPillarDef& def : layoutPillarDefs) {
-		byLayout[layoutPillarId(def.pillarId, def.centerKeyHand)];
-	}
+	AttemptBuckets byLayout;
+	openBuckets(layoutPillarDefs, byLayout);
+	AttemptBuckets byUnrated;
+	openBuckets(unratedPillarDefs, byUnrated);
 	for (ScoreAttempt& a : attempts) {
 		const auto it = byPillar.find(a.pillarId);
 		if (it != byPillar.end()) {
 			it->second.push_back(std::move(a));
 			continue;
 		}
-		for (const LayoutPillarDef& def : layoutPillarDefs) {
-			if (a.pillarId == def.pillarId &&
-				a.centerKeyHand == def.centerKeyHand) {
-				byLayout[layoutPillarId(def.pillarId, def.centerKeyHand)]
-				  .push_back(std::move(a));
-				break;
-			}
+		if (!routeToEntry(a, layoutPillarDefs, byLayout)) {
+			routeToEntry(a, unratedPillarDefs, byUnrated);
 		}
 	}
 
@@ -907,16 +956,24 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 	}
 	result.rating = computeRatingSummary(pillarsForRating(result.pillars));
 
-	result.layoutPillars.reserve(layoutPillarDefs.size());
-	for (const LayoutPillarDef& def : layoutPillarDefs) {
-		const std::string id = layoutPillarId(def.pillarId, def.centerKeyHand);
-		std::vector<ScoreAttempt> list = std::move(byLayout[id]);
-		sortAttemptsChronologically(list);
-		auto [summary, annotated] =
-		  evaluatePillar(id, std::move(list), dayStartHour);
-		summary.centerKeyHand = std::string(def.centerKeyHand);
-		result.layoutPillars.push_back(std::move(summary));
-		result.attemptsByLayout[id] = std::move(annotated);
+	evaluateEntries(layoutPillarDefs,
+					byLayout,
+					dayStartHour,
+					result.layoutPillars,
+					result.attemptsByLayout);
+
+	evaluateEntries(unratedPillarDefs,
+					byUnrated,
+					dayStartHour,
+					result.unratedPillars,
+					result.attemptsByUnrated);
+	// evaluatePillar() fills the tempo-to-rating fields; an unrated entry has
+	// no rating, so they are set back to their defaults and no reader takes
+	// them for one.
+	for (PillarSummary& summary : result.unratedPillars) {
+		summary.workingRating = 0.0;
+		summary.peakRating = 0.0;
+		summary.rankIndex = 0;
 	}
 	return result;
 }
