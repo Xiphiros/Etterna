@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct HighScore;
@@ -110,15 +111,19 @@ class TrainingManager
 		return m_uStepsDuringGameplay;
 	}
 
-	/** The steps of the full routine for the current play day, built from the
-	 * published result (the starting state before one exists). A play day
-	 * starts at the hour the progress is evaluated with, which takes the
-	 * current profile's setting (Profile::m_iDayStartHour) at the next day
-	 * check outside gameplay. The list is rebuilt on the first call after the
-	 * progress revision, the hour or the play day differs from the cached
-	 * one; any other call returns the cache. The reference is valid until the
+	/** The steps of the full routine of a key mode for the current play day,
+	 * built from the published result (the starting state before one exists).
+	 * Seven keys read the layout entries of the center-key hand the progress
+	 * measures with. A play day starts at the hour the progress is evaluated
+	 * with, which takes the current profile's setting
+	 * (Profile::m_iDayStartHour) at the next day check outside gameplay. Each
+	 * key mode keeps its own list, rebuilt on the first call after the progress
+	 * revision, the hour, the play day or (in seven keys) the center-key hand
+	 * differs from the cached one; any other call returns the cache. A key mode
+	 * with no routines gives an empty list. The reference is valid until the
 	 * next call. */
-	auto GetDailySteps() -> const std::vector<Training::RoutineStep>&;
+	auto GetDailySteps(std::string_view keyMode = Benchmark::fourKeyModeId)
+	  -> const std::vector<Training::RoutineStep>&;
 
 	// Lua
 	void PushSelf(lua_State* L);
@@ -166,13 +171,25 @@ class TrainingManager
 	std::uint32_t m_uProgressSteps = 0;
 	std::uint32_t m_uStepsDuringGameplay = 0;
 
-	std::vector<Training::RoutineStep> m_DailySteps;
-	bool m_bDailyStepsBuilt = false;
-	std::uint32_t m_uDailyStepsRevision = 0;
-	/** The play day of the cached steps, "YYYY-MM-DD". */
-	std::string m_sDailyStepsDate;
-	/** The day start hour the cached steps were built with. */
-	int m_iDailyStepsDayStartHour = Training::defaultDayStartHour;
+	/** The cached full routine of one key mode, and what it was built from. */
+	struct DailyStepsCache
+	{
+		std::vector<Training::RoutineStep> steps;
+		bool built = false;
+		std::uint32_t revision = 0;
+		/** The play day of the steps, "YYYY-MM-DD". */
+		std::string date;
+		/** The day start hour the steps were built with. */
+		int dayStartHour = Training::defaultDayStartHour;
+		/** The center-key hand the steps were built with; read in seven keys
+		 * only. */
+		std::string centerKeyHand;
+	};
+	/** Returns the cache of the steps, rebuilding it when it is stale. */
+	auto GetDailyStepsCache(DailyStepsCache& cache, std::string_view keyMode)
+	  -> const std::vector<Training::RoutineStep>&;
+	DailyStepsCache m_DailySteps4k;
+	DailyStepsCache m_DailySteps7k;
 	/** Time since the last check of the play day. */
 	float m_fSecondsSinceDayCheck = 0.F;
 	/** The play day seen at the last check; empty before the first one. */
