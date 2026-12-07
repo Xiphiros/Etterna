@@ -31,7 +31,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TrainingManager* TRAININGMAN = nullptr;
@@ -208,6 +210,71 @@ ChartFolderHasFiles(const std::string& folder) -> bool
 	FILEMAN->FlushDirCache(Benchmark::kPrivateChartRoot);
 	return FILEMAN->GetFileSizeInBytes(folder + kChartFileName) > 0 &&
 		   FILEMAN->GetFileSizeInBytes(folder + kMusicFileName) > 0;
+}
+
+/** SHA-1 of the bytes as lowercase hex: the hashing of
+ * Steps::GenerateChartKey, which every key of the catalog is built with. */
+auto
+Sha1Hex(const std::string& bytes) -> std::string
+{
+	return BinaryToHex(CryptManager::GetSHA1ForString(bytes));
+}
+
+/** The rows of a loaded steps object as the catalog's key function reads them
+ * (Benchmark::computeChartKeyFromRows): the rows Steps::CalcEtternaMetadata
+ * hands to Steps::GenerateChartKey, each with the type number of every track,
+ * the whole-number tempo computed as GenerateChartKey computes it, and the
+ * length of every hold head in track order. Returns std::nullopt when the
+ * steps cannot be a catalog chart: a roll has the type number of a hold, so
+ * its length would read as a hold's.
+ *
+ * A loaded song keeps no note data in memory; it is read here and released
+ * again. */
+auto
+ReadKeyRows(Steps& steps) -> std::optional<std::vector<Benchmark::KeyRow>>
+{
+	NoteData noteData;
+	steps.GetNoteData(noteData);
+	steps.Compress();
+	auto* timing = steps.GetTimingData();
+	if (timing == nullptr) {
+		return std::nullopt;
+	}
+	// The call that fills the row list GenerateChartKey walks.
+	noteData.SerializeNoteData2(timing, false);
+	const auto& rowNumbers = noteData.GetNonEmptyRowVector();
+
+	std::vector<Benchmark::KeyRow> rows;
+	rows.reserve(rowNumbers.size());
+	for (const auto row : rowNumbers) {
+		Benchmark::KeyRow keyRow;
+		for (auto track = 0; track < noteData.GetNumTracks(); ++track) {
+			const auto& note = noteData.GetTapNote(track, row);
+			keyRow.cells.append(std::to_string(note.type));
+			if (note.type != TapNoteType_HoldHead) {
+				continue;
+			}
+			if (note.subType != TapNoteSubType_Hold) {
+				return std::nullopt;
+			}
+			keyRow.holdLengths.push_back(note.iDuration);
+		}
+		const auto bpm = timing->GetBPMAtRow(row);
+		keyRow.tempo = static_cast<int>(bpm + 0.374643F);
+		rows.push_back(std::move(keyRow));
+	}
+	return rows;
+}
+
+/** The catalog's key of a loaded steps object's notes, or an empty string when
+ * they cannot be a catalog chart (see ReadKeyRows). */
+auto
+CatalogKeyOfNotes(Steps& steps) -> std::string
+{
+	const auto rows = ReadKeyRows(steps);
+	return rows.has_value()
+			 ? Benchmark::computeChartKeyFromRows(*rows, Sha1Hex)
+			 : std::string{};
 }
 
 auto
@@ -436,12 +503,11 @@ auto
 TrainingManager::GetCatalog() -> const Benchmark::CatalogIndex&
 {
 	if (!m_bCatalogBuilt) {
-		// Same hashing as Steps::GenerateChartKey, so catalog keys equal the
-		// keys of the loaded charts.
-		const Benchmark::Sha1HexFn sha1Hex = [](const std::string& bytes) {
-			return BinaryToHex(CryptManager::GetSHA1ForString(bytes));
-		};
-		m_Catalog = Benchmark::indexCatalog(Benchmark::buildCatalog(sha1Hex));
+		// Same hashing as Steps::GenerateChartKey. For a chart without long
+		// notes the catalog's key equals the key of the loaded chart; a chart
+		// with long notes also counts their lengths, so LoadChartFolder gives
+		// its steps the catalog's key.
+		m_Catalog = Benchmark::indexCatalog(Benchmark::buildCatalog(Sha1Hex));
 		m_bCatalogBuilt = true;
 	}
 	return m_Catalog;
@@ -467,20 +533,43 @@ TrainingManager::LoadChartFolder(const std::string& folder,
 {
 	const std::string dir = Benchmark::kPrivateChartRoot + folder + "/";
 
+	const auto* chart = FindChart(chartKey);
+	if (chart == nullptr) {
+		LogError("ERR_TRAINING_UNKNOWN_CHART", chartKey);
+		return false;
+	}
+	// The engine's key of a chart ignores how long its long notes are held, so
+	// a folder with the same presses and other lengths would pass for the
+	// catalog's chart. A chart of taps keeps the cheap test: the loaded steps'
+	// own key, with no note data read.
+	const auto holdsLongNotes = Training::chartHoldsLongNotes(*chart);
+
 	auto song = std::make_unique<Song>();
 	if (!song->LoadFromSongDir(dir)) {
 		LogError("ERR_TRAINING_LOAD_FAILED", dir);
 		return false;
 	}
-	bool holdsChart = false;
-	for (const auto* steps : song->GetAllSteps()) {
-		if (steps != nullptr && steps->GetChartKey() == chartKey) {
-			holdsChart = true;
+	Steps* chartSteps = nullptr;
+	for (auto* steps : song->GetAllSteps()) {
+		if (steps == nullptr) {
+			continue;
+		}
+		const auto isChart = holdsLongNotes
+							   ? CatalogKeyOfNotes(*steps) == chartKey
+							   : steps->GetChartKey() == chartKey;
+		if (isChart) {
+			chartSteps = steps;
 		}
 	}
-	if (!holdsChart) {
+	if (chartSteps == nullptr) {
 		LogError("ERR_TRAINING_CHART_MISMATCH", dir);
 		return false;
+	}
+	if (holdsLongNotes) {
+		// SongManager indexes a private song by the key its steps hold when
+		// it is added, and a later CalcEtternaMetadata leaves an assigned key
+		// alone.
+		chartSteps->AssignChartKey(chartKey);
 	}
 	if (!SONGMAN->AddPrivateSong(song.get())) {
 		LogError("ERR_TRAINING_REGISTER_FAILED", dir);
@@ -631,6 +720,12 @@ TrainingManager::StartChart(const std::string& chartKey) -> bool
 	if (!EnsureChartInstalled(chartKey)) {
 		return false;
 	}
+	// The family of the chart decides how its play is scored.
+	const auto* chart = FindChart(chartKey);
+	if (chart == nullptr) {
+		LogError("ERR_TRAINING_UNKNOWN_CHART", chartKey);
+		return false;
+	}
 	// The manager's own copy, never the public lookup: an ordinary pack may
 	// hold the same chart and own the public key.
 	auto* song = SONGMAN->GetPrivateSongByChartkey(chartKey);
@@ -656,7 +751,7 @@ TrainingManager::StartChart(const std::string& chartKey) -> bool
 		GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate,
 		GAMESTATE->m_SongOptions.GetStage().m_fMusicRate,
 	};
-	session->scoring = Training::trainingPlayScoring();
+	session->scoring = Training::trainingPlayScoring(chart->scoring);
 	session->scoringInForce = true;
 	if (!select->StartPrivateChart(song, steps)) {
 		LogError("ERR_TRAINING_START_REFUSED", chartKey);
@@ -812,21 +907,27 @@ PushHand(lua_State* L,
 }
 
 /** One summary table. A layout entry (layoutPillarDefs) holds seven-key hands,
- * which have no finger measures, so the caller passes false for it. */
+ * which have no finger measures, so the caller passes false for it. An unrated
+ * entry (unratedPillarDefs) has no rating, so the caller passes false for
+ * rated and the fields rating, peakRating, rankIndex and rankId are left out,
+ * not pushed as 0. */
 void
 PushPillar(lua_State* L,
 		   const Training::PillarSummary& pillar,
 		   const std::string& playDay,
-		   bool hasFingerMeasures = true)
+		   bool hasFingerMeasures = true,
+		   bool rated = true)
 {
-	lua_createtable(L, 0, 11);
+	lua_createtable(L, 0, rated ? 11 : 7);
 	SetString(L, "id", pillar.id);
 	SetInteger(L, "unlockedBpm", pillar.unlockedWorkingBpm);
 	SetInteger(L, "peakBpm", pillar.peakVerifiedBpm);
-	SetNumber(L, "rating", pillar.workingRating);
-	SetNumber(L, "peakRating", pillar.peakRating);
-	SetInteger(L, "rankIndex", pillar.rankIndex + 1);
-	SetString(L, "rankId", RankIdAt(pillar.rankIndex));
+	if (rated) {
+		SetNumber(L, "rating", pillar.workingRating);
+		SetNumber(L, "peakRating", pillar.peakRating);
+		SetInteger(L, "rankIndex", pillar.rankIndex + 1);
+		SetString(L, "rankId", RankIdAt(pillar.rankIndex));
+	}
 	SetString(L, "gating", Training::gatingId(pillar.gating));
 	SetInteger(L, "attempts", pillar.totalAttempts);
 	PushHand(L, pillar.left, playDay, hasFingerMeasures);
@@ -867,6 +968,8 @@ PushAttempt(lua_State* L, const Training::ScoreAttempt& attempt)
 	SetString(L, "chartKey", attempt.chartKey);
 	SetString(L, "pillarId", attempt.pillarId);
 	SetString(L, "familyName", attempt.familyName);
+	// The ruleset family id the percents below were measured under.
+	SetString(L, "scoring", RulesetEngine::FamilyToString(attempt.scoring));
 	SetString(L, "hand", attempt.hand);
 	SetInteger(L, "bpm", attempt.bpm);
 	SetString(L, "dateTime", attempt.dateTime);
@@ -943,17 +1046,60 @@ PushRatingSummary(lua_State* L,
 	SetBool(L, "ready", ready);
 }
 
-/** The layout entry with this id (Training::layoutPillarId), or null. */
+/** The entry of defs with this id (Training::layoutPillarId), or null. */
+template<std::size_t N>
 auto
-FindLayoutDef(const std::string& entryId) -> const Training::LayoutPillarDef*
+FindEntryDef(const std::array<Training::LayoutPillarDef, N>& defs,
+			 const std::string& entryId) -> const Training::LayoutPillarDef*
 {
-	for (const auto& def : Training::layoutPillarDefs) {
+	for (const auto& def : defs) {
 		if (Training::layoutPillarId(def.pillarId, def.centerKeyHand) ==
 			entryId) {
 			return &def;
 		}
 	}
 	return nullptr;
+}
+
+/** The layout entry with this id, or null. */
+auto
+FindLayoutDef(const std::string& entryId) -> const Training::LayoutPillarDef*
+{
+	return FindEntryDef(Training::layoutPillarDefs, entryId);
+}
+
+/** The unrated entry with this id, or null. */
+auto
+FindUnratedDef(const std::string& entryId) -> const Training::LayoutPillarDef*
+{
+	return FindEntryDef(Training::unratedPillarDefs, entryId);
+}
+
+/** The scoring family of the charts of a pillar, from the catalog's families;
+ * the family of a pillar that has none is the default, Wife3. */
+auto
+ScoringOfPillar(std::string_view pillarId) -> RulesetEngine::Family
+{
+	for (const auto& family : Benchmark::families()) {
+		if (family.pillarId == pillarId) {
+			return family.scoring;
+		}
+	}
+	return RulesetEngine::Family::Wife3;
+}
+
+/** The scoring family whose numbers a rules table answers for, from the
+ * optional family id at the Lua argument index: the Wife3 LN family when the
+ * text names it, Wife3 for any other text and for no argument. */
+auto
+RulesFamilyFromArg(lua_State* L, int index) -> RulesetEngine::Family
+{
+	std::string text;
+	if (Lua_StringArg(L, index, text) &&
+		RulesetEngine::ParseFamily(text) == RulesetEngine::Family::Wife3Ln) {
+		return RulesetEngine::Family::Wife3Ln;
+	}
+	return RulesetEngine::Family::Wife3;
 }
 
 } // namespace
@@ -1008,7 +1154,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		lua_createtable(L, static_cast<int>(charts.size()), 0);
 		int index = 1;
 		for (const auto& chart : charts) {
-			lua_createtable(L, 0, 10);
+			lua_createtable(L, 0, 11);
 			LuaHelpers::Push(L, chart.chartKey);
 			lua_setfield(L, -2, "chartKey");
 			LuaHelpers::Push(L, chart.pillarId);
@@ -1027,13 +1173,19 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			SetString(L, "keyMode", chart.keyMode);
 			SetString(L, "centerKeyHand", chart.centerKeyHand);
 			// The id of the progress entry the chart's plays count in: the
-			// pillar for a four-key chart, the layout entry for any other.
+			// pillar for a four-key chart, the layout entry for any other. For
+			// a chart of a pillar without a rating it is the id of an entry of
+			// GetUnratedPillars, which the same rule gives.
 			SetString(L,
 					  "progressId",
 					  chart.keyMode == Benchmark::fourKeyModeId
 						? chart.pillarId
 						: Training::layoutPillarId(chart.pillarId,
 												   chart.centerKeyHand));
+			// The ruleset family id the chart's plays are judged and measured
+			// under, as the ruleset tables of GAMESTATE spell it.
+			SetString(
+			  L, "scoring", RulesetEngine::FamilyToString(chart.scoring));
 			lua_rawseti(L, -2, index);
 			++index;
 		}
@@ -1045,14 +1197,16 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// Benchmark::parseLoop, one row per sixteenth note. keyMode is the id of an
 	// entry of GetKeyModes, whose width the loop rows have; centerKeyHand is
 	// "left", "right" or "" when the family does not depend on the owner of the
-	// center key.
+	// center key; scoring is the id of the ruleset family the family's plays
+	// are judged and measured under ("wife3", or "wife3_ln" for a family that
+	// holds long notes).
 	static int GetFamilies(T* /* p */, lua_State* L)
 	{
 		const auto& families = Benchmark::families();
 		lua_createtable(L, static_cast<int>(families.size()), 0);
 		int index = 1;
 		for (const auto& family : families) {
-			lua_createtable(L, 0, 8);
+			lua_createtable(L, 0, 9);
 			SetString(L, "pillarId", family.pillarId);
 			SetString(L, "hand", family.hand);
 			SetString(L, "title", family.titleStem);
@@ -1060,6 +1214,8 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			SetInteger(L, "restBars", family.restBars);
 			SetString(L, "keyMode", family.keyMode);
 			SetString(L, "centerKeyHand", family.centerKeyHand);
+			SetString(
+			  L, "scoring", RulesetEngine::FamilyToString(family.scoring));
 			lua_createtable(L, static_cast<int>(family.sections.size()), 0);
 			int sectionIndex = 1;
 			for (const auto& section : family.sections) {
@@ -1121,7 +1277,13 @@ class LunaTrainingManager : public Luna<TrainingManager>
 
 	// The numbers of the progression rules, read from the constants the rules
 	// use, so a script quotes them without copying them. Scores are percents;
-	// every Bpm field is in beats per minute. Fields:
+	// every Bpm field is in beats per minute. The optional argument is a
+	// ruleset family id (the scoring field of a chart, family or attempt): the
+	// five accuracy numbers cleanPassWife, fastTrackWife, hardFailOverallWife,
+	// hardFailHalfWife and veryRoughWife are those of that family
+	// (Training::passThresholdsFor), and scoring is the id the table answers
+	// for. An id that names the Wife3 LN family answers for it; no argument,
+	// and any other text, answers for "wife3". Fields:
 	//   stepBpm, minBpm, maxBpm: the tempo step and the tempo range of counted
 	//     progress.
 	//   lowestBpm: the lowest tempo a chart exists at. Charts below minBpm are
@@ -1149,25 +1311,28 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	//     streak.
 	static int GetProgressionRules(T* /* p */, lua_State* L)
 	{
-		lua_createtable(L, 0, 21);
+		const auto scoring = RulesFamilyFromArg(L, 1);
+		const auto thresholds = Training::passThresholdsFor(scoring);
+		lua_createtable(L, 0, 22);
+		SetString(L, "scoring", RulesetEngine::FamilyToString(scoring));
 		SetInteger(L, "stepBpm", Training::bpmStep);
 		SetInteger(L, "minBpm", Training::minBpm);
 		SetInteger(L, "maxBpm", Training::maxBpm);
 		SetInteger(L, "lowestBpm", Training::lowestChartBpm);
-		SetNumber(L, "cleanPassWife", Training::cleanPassWifeMin);
+		SetNumber(L, "cleanPassWife", thresholds.cleanPass);
 		SetNumber(L, "cleanPassCbShare", Training::maxCleanCbShare);
 		SetNumber(L, "cleanSpreadGapMs", Training::maxCleanSpreadGapMs);
 		SetNumber(L, "cleanSpreadSdMs", Training::cleanSpreadSdCeilingMs);
-		SetNumber(L, "fastTrackWife", Training::fastTrackWifeMin);
+		SetNumber(L, "fastTrackWife", thresholds.fastTrack);
 		SetInteger(L, "passDaysToAdvance", Training::passDaysToAdvance);
-		SetNumber(L, "hardFailOverallWife", Training::demoteOverallWifeMin);
-		SetNumber(L, "hardFailHalfWife", Training::demoteHalfWifeMin);
+		SetNumber(L, "hardFailOverallWife", thresholds.demoteOverall);
+		SetNumber(L, "hardFailHalfWife", thresholds.demoteHalf);
 		SetInteger(L, "hardFailOrderSwaps", Training::demoteOrderSwapsMin);
 		SetNumber(L, "hardFailCbShare", Training::demoteMaxCbShare);
 		SetInteger(L, "softFailStreak", Training::softFailStreakLimit);
 		SetInteger(L, "countedMissesPerDay", Training::countedMissesPerDay);
 		SetNumber(L, "minCompletion", Training::minCompletionRatio);
-		SetNumber(L, "veryRoughWife", Training::demoteVeryRoughWifeMax);
+		SetNumber(L, "veryRoughWife", thresholds.veryRough);
 		SetInteger(
 		  L, "hardFailDownBpm", Training::demoteStepsHard * Training::bpmStep);
 		SetInteger(L,
@@ -1228,6 +1393,54 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
+	// The pillars that have progress and no rating
+	// (Training::unratedPillarDefs, the long note pillars), in the order of
+	// that list: the entries of four keys, or with the argument "7k" those of
+	// seven keys. An entry is a pillar table as GetPillars gives it, without
+	// rating, peakRating, rankIndex and rankId (an unrated pillar has none),
+	// plus pillarId (the catalog pillar), keyMode, centerKeyHand ("" for a
+	// four-key entry), inUse (true for a four-key entry; for a seven-key one,
+	// true when the entry is played under the hand the progress measures with,
+	// as in GetPillars("7k")) and scoring (the ruleset family id of the
+	// pillar's charts). Its id is the progressId of the pillar's charts in
+	// GetCharts and the argument of GetAttempts. GetPillars and
+	// GetRatingSummary never include these pillars. The hands of a seven-key
+	// entry have no latestSpreadGapMs.
+	static int GetUnratedPillars(T* p, lua_State* L)
+	{
+		const auto& progress = p->GetProgress();
+		const auto& result =
+		  progress.HasResult() ? progress.GetResult() : StartingResult();
+		const auto playDay = CurrentPlayDay(progress.GetDayStartHour());
+		std::string keyMode;
+		const auto sevenKey =
+		  Lua_StringArg(L, 1, keyMode) && keyMode == Benchmark::sevenKeyModeId;
+		const auto& entries = result.unratedPillars;
+		lua_createtable(L, 0, 0);
+		int entryIndex = 1;
+		for (std::size_t i = 0;
+			 i < entries.size() && i < Training::unratedPillarDefs.size();
+			 ++i) {
+			const auto& def = Training::unratedPillarDefs[i];
+			if ((def.keyMode == Benchmark::sevenKeyModeId) != sevenKey) {
+				continue;
+			}
+			PushPillar(L, entries[i], playDay, !sevenKey, false);
+			SetString(L, "pillarId", def.pillarId);
+			SetString(L, "keyMode", def.keyMode);
+			SetString(L, "centerKeyHand", def.centerKeyHand);
+			SetBool(L,
+					"inUse",
+					def.centerKeyHand.empty() ||
+					  def.centerKeyHand == progress.GetCenterKeyHand());
+			const auto scoring = ScoringOfPillar(def.pillarId);
+			SetString(L, "scoring", RulesetEngine::FamilyToString(scoring));
+			lua_rawseti(L, -2, entryIndex);
+			++entryIndex;
+		}
+		return 1;
+	}
+
 	// The four-key rating, or with the argument "7k" the seven-key rating: the
 	// same table, built from the layout entries played under the hand the
 	// progress measures with (Training::layoutRatingSummary). The two ratings
@@ -1250,11 +1463,13 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
-	// The attempts of a four-key pillar id or of a layout entry id (an id of
-	// GetPillars("7k")), in evaluation order. An attempt of a layout entry also
-	// has centerKeyHand, keyMode and hasFingerMeasures, and no finger measure
-	// fields (fingerSpreadGapMs, maxFingerCbShare, orderSwaps) when its hand
-	// has no finger measures. Any other id gives an empty list.
+	// The attempts of a four-key pillar id, of a layout entry id (an id of
+	// GetPillars("7k")) or of an unrated entry id (an id of GetUnratedPillars),
+	// in evaluation order. An attempt of a seven-key layout or unrated entry
+	// also has centerKeyHand, keyMode and hasFingerMeasures, and no finger
+	// measure fields (fingerSpreadGapMs, maxFingerCbShare, orderSwaps) when its
+	// hand has no finger measures; an attempt of a four-key unrated entry has
+	// the fields of a four-key pillar's. Any other id gives an empty list.
 	static int GetAttempts(T* p, lua_State* L)
 	{
 		std::string pillarId;
@@ -1272,6 +1487,15 @@ class LunaTrainingManager : public Luna<TrainingManager>
 				if (entry != byLayout.end()) {
 					attempts = &entry->second;
 					layout = def;
+				}
+			} else if (const auto* unrated = FindUnratedDef(pillarId)) {
+				const auto& byUnrated = progress.GetResult().attemptsByUnrated;
+				const auto entry = byUnrated.find(pillarId);
+				if (entry != byUnrated.end()) {
+					attempts = &entry->second;
+					if (unrated->keyMode == Benchmark::sevenKeyModeId) {
+						layout = unrated;
+					}
 				}
 			}
 		}
@@ -1357,12 +1581,21 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	}
 
 	// Always a ruleset table, as GAMESTATE:GetActiveRuleset builds it, with the
-	// boolean field inForce. Outside a play it describes the scoring a start
-	// would use.
+	// boolean field inForce. During a play it describes the scoring in force.
+	// Outside a play it describes the scoring a start would use: that of the
+	// chart with the optional chart key argument, else the Wife3 scoring of a
+	// chart of taps (also for a key the catalog does not know).
 	static int GetActiveScoring(T* p, lua_State* L)
 	{
 		const auto inForce = p->GetScoringInForce();
-		const auto spec = inForce.value_or(Training::trainingPlayScoring());
+		auto spec = inForce.value_or(Training::trainingPlayScoring());
+		std::string chartKey;
+		if (!inForce.has_value() && Lua_StringArg(L, 1, chartKey)) {
+			const auto* chart = Benchmark::findChart(p->GetCatalog(), chartKey);
+			if (chart != nullptr) {
+				spec = Training::trainingPlayScoring(chart->scoring);
+			}
+		}
 		GameState::PushRulesetMetadataToLua(
 		  L, RulesetEngine::DescribeRuleset(spec));
 		SetBool(L, "inForce", inForce.has_value());
@@ -1391,6 +1624,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		ADD_METHOD(GetProgressStatus);
 		ADD_METHOD(GetProgressionRules);
 		ADD_METHOD(GetPillars);
+		ADD_METHOD(GetUnratedPillars);
 		ADD_METHOD(GetRatingSummary);
 		ADD_METHOD(GetAttempts);
 		ADD_METHOD(GetRoutines);
