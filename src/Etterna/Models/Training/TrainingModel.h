@@ -305,8 +305,8 @@ struct EvaluationResult
 	 * pillars are not here: they are in attemptsByLayout or
 	 * attemptsByUnrated, or dropped. */
 	std::map<std::string, std::vector<ScoreAttempt>> attemptsByPillar;
-	/** One summary per entry of layoutPillarDefs, in that order, always three:
-	 * an entry without attempts stands at the lowest tempo. Each is the
+	/** One summary per entry of layoutPillarDefs, in that order, always all of
+	 * them: an entry without attempts stands at the lowest tempo. Each is the
 	 * seven-key attempts of one pillar and center-key hand evaluated as one
 	 * left/right pair, with its centerKeyHand set. These entries are kept
 	 * apart from pillars and never count toward the four-key rating; the
@@ -316,8 +316,8 @@ struct EvaluationResult
 	 * order with qualifiesPass, triggersDemote and verdict filled in. Every
 	 * entry of layoutPillarDefs is present, possibly with an empty list. */
 	std::map<std::string, std::vector<ScoreAttempt>> attemptsByLayout;
-	/** One summary per entry of unratedPillarDefs, in that order, always
-	 * fifteen: an entry without attempts stands at the lowest tempo. Each is
+	/** One summary per entry of unratedPillarDefs, in that order, always all of
+	 * them: an entry without attempts stands at the lowest tempo. Each is
 	 * the attempts of one long note pillar and center-key hand evaluated as one
 	 * left/right pair by the rules of a pillar, with the numbers of each
 	 * attempt's scoring family, and its centerKeyHand set. Only the progress is
@@ -358,8 +358,8 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
   -> EvaluationResult;
 
 /** The seven-key rating of a result: computeRatingSummary() over the entries
- * of result.layoutPillars that are played under the given center-key hand,
- * which are the entry of that hand and the entry of both hands. It reads each
+ * of result.layoutPillars that are played under the given center-key hand:
+ * the entries of that hand and the entries that name no hand. It reads each
  * entry's unlockedWorkingBpm and peakVerifiedBpm, so it uses the same tempo
  * line as the four-key rating and a result without seven-key attempts gives
  * the floor rating. A hand other than "left" or "right" reads as
