@@ -5572,6 +5572,605 @@ testMoveDownStopsAtTheLadderFloorWithSlowCharts()
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Two sets of accuracy numbers, one per scoring family.
+
+// The numbers are written out here, not read from the constants under test.
+void
+testPassThresholdSets()
+{
+	const PassThresholds tap = passThresholdsFor(RulesetEngine::Family::Wife3);
+	checkBits(tap.cleanPass, 97.0, "tap set clean pass");
+	checkBits(tap.fastTrack, 98.5, "tap set fast track");
+	checkBits(tap.demoteOverall, 95.5, "tap set overall demotion");
+	checkBits(tap.demoteHalf, 95.0, "tap set half demotion");
+	checkBits(tap.veryRough, 90.0, "tap set very rough");
+
+	const PassThresholds timed =
+	  passThresholdsFor(RulesetEngine::Family::Wife3Ln);
+	checkBits(timed.cleanPass, 95.0, "timed release set clean pass");
+	checkBits(timed.fastTrack, 96.5, "timed release set fast track");
+	checkBits(timed.demoteOverall, 92.0, "timed release set overall demotion");
+	checkBits(timed.demoteHalf, 91.5, "timed release set half demotion");
+	checkBits(timed.veryRough, 86.5, "timed release set very rough");
+
+	// Only Wife3Ln has the timed release set.
+	for (const auto family : { RulesetEngine::Family::OsuManiaV1,
+							   RulesetEngine::Family::OsuManiaLazer,
+							   RulesetEngine::Family::EtternaSC,
+							   RulesetEngine::Family::Quaver }) {
+		const PassThresholds other = passThresholdsFor(family);
+		check(other.cleanPass == tap.cleanPass &&
+				other.fastTrack == tap.fastTrack &&
+				other.demoteOverall == tap.demoteOverall &&
+				other.demoteHalf == tap.demoteHalf &&
+				other.veryRough == tap.veryRough,
+			  "another family reads the tap set");
+	}
+
+	// A default attempt is scored on presses alone.
+	check(ScoreAttempt().scoring == RulesetEngine::Family::Wife3,
+		  "a default attempt has the Wife3 scoring");
+
+	// The two sets keep the order the rules rely on.
+	for (const PassThresholds& set : { tap, timed }) {
+		check(set.fastTrack >= set.cleanPass &&
+				set.cleanPass >= set.demoteOverall &&
+				set.demoteOverall >= set.demoteHalf &&
+				set.demoteHalf >= set.veryRough,
+			  "the numbers of a set descend");
+	}
+	// The timed release set sits below the tap set at every number.
+	check(timed.cleanPass < tap.cleanPass && timed.fastTrack < tap.fastTrack &&
+			timed.demoteOverall < tap.demoteOverall &&
+			timed.demoteHalf < tap.demoteHalf &&
+			timed.veryRough < tap.veryRough,
+		  "the timed release set is the softer one");
+}
+
+struct SetCase
+{
+	const char* name;
+	RulesetEngine::Family scoring;
+	double overall;
+	double half1;
+	double half2;
+	bool pass;
+	bool demote;
+	VerdictKind kind;
+	// Read for NotPassed.
+	PassCheck passCheck;
+	// Read for Demoted.
+	EpochCause cause;
+	// The left hand's working tempo after the play, from 100 BPM.
+	int leftBpm;
+};
+
+// One play of the left hand at its working tempo of 100 BPM, once for every
+// boundary of each set: the set is the one of the attempt's scoring family at
+// every number.
+void
+testPassThresholdsFollowTheScoringFamily()
+{
+	const RulesetEngine::Family tap = RulesetEngine::Family::Wife3;
+	const RulesetEngine::Family timed = RulesetEngine::Family::Wife3Ln;
+	const VerdictKind progress = VerdictKind::CleanPassProgress;
+	const VerdictKind advanced = VerdictKind::Advanced;
+	const VerdictKind notPassed = VerdictKind::NotPassed;
+	const VerdictKind demoted = VerdictKind::Demoted;
+	const PassCheck floor = PassCheck::BelowWifeFloor;
+	const PassCheck anyCheck = PassCheck::CleanPass;
+	const EpochCause anyCause = EpochCause::FastTrack;
+	const EpochCause overallLow = EpochCause::OverallWifeLow;
+	const EpochCause half1Low = EpochCause::Half1WifeLow;
+	const EpochCause half2Low = EpochCause::Half2WifeLow;
+
+	const std::vector<SetCase> cases = {
+		// 96.0 passes with timed releases and fails as a tap play.
+		{ "96.0 timed",
+		  timed,
+		  96.0,
+		  96.0,
+		  96.0,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "96.0 tap",
+		  tap,
+		  96.0,
+		  96.0,
+		  96.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		// 93.0 neither passes nor demotes with timed releases, and demotes as a
+		// tap play.
+		{ "93.0 timed",
+		  timed,
+		  93.0,
+		  93.0,
+		  93.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "93.0 tap",
+		  tap,
+		  93.0,
+		  93.0,
+		  93.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  90 },
+
+		// The clean pass number.
+		{ "overall 95.0 timed",
+		  timed,
+		  95.0,
+		  96.0,
+		  96.0,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "overall 94.99 timed",
+		  timed,
+		  94.99,
+		  96.0,
+		  96.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "half1 95.0 timed",
+		  timed,
+		  96.0,
+		  95.0,
+		  96.0,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "half1 94.99 timed",
+		  timed,
+		  96.0,
+		  94.99,
+		  96.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "half2 95.0 timed",
+		  timed,
+		  96.0,
+		  96.0,
+		  95.0,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "half2 94.99 timed",
+		  timed,
+		  96.0,
+		  96.0,
+		  94.99,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "overall 97.0 tap",
+		  tap,
+		  97.0,
+		  97.0,
+		  97.0,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "overall 96.99 tap",
+		  tap,
+		  96.99,
+		  97.0,
+		  97.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+
+		// The fast track number: one play advances the hand.
+		{ "all 96.5 timed",
+		  timed,
+		  96.5,
+		  96.5,
+		  96.5,
+		  true,
+		  false,
+		  advanced,
+		  anyCheck,
+		  anyCause,
+		  105 },
+		{ "overall 96.49 timed",
+		  timed,
+		  96.49,
+		  96.5,
+		  96.5,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "half1 96.49 timed",
+		  timed,
+		  96.5,
+		  96.49,
+		  96.5,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "half2 96.49 timed",
+		  timed,
+		  96.5,
+		  96.5,
+		  96.49,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+		{ "all 96.5 tap",
+		  tap,
+		  96.5,
+		  96.5,
+		  96.5,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "all 98.5 tap",
+		  tap,
+		  98.5,
+		  98.5,
+		  98.5,
+		  true,
+		  false,
+		  advanced,
+		  anyCheck,
+		  anyCause,
+		  105 },
+		{ "overall 98.49 tap",
+		  tap,
+		  98.49,
+		  98.5,
+		  98.5,
+		  true,
+		  false,
+		  progress,
+		  anyCheck,
+		  anyCause,
+		  100 },
+
+		// The overall demotion number.
+		{ "overall 92.0 timed",
+		  timed,
+		  92.0,
+		  96.0,
+		  96.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "overall 91.99 timed",
+		  timed,
+		  91.99,
+		  96.0,
+		  96.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  90 },
+		{ "overall 95.5 tap",
+		  tap,
+		  95.5,
+		  97.0,
+		  97.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "overall 95.49 tap",
+		  tap,
+		  95.49,
+		  97.0,
+		  97.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  90 },
+
+		// The half demotion number.
+		{ "half1 91.5 timed",
+		  timed,
+		  96.0,
+		  91.5,
+		  96.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "half1 91.49 timed",
+		  timed,
+		  96.0,
+		  91.49,
+		  96.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  half1Low,
+		  90 },
+		{ "half2 91.5 timed",
+		  timed,
+		  96.0,
+		  96.0,
+		  91.5,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "half2 91.49 timed",
+		  timed,
+		  96.0,
+		  96.0,
+		  91.49,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  half2Low,
+		  90 },
+		{ "half1 95.0 tap",
+		  tap,
+		  97.0,
+		  95.0,
+		  97.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "half1 94.99 tap",
+		  tap,
+		  97.0,
+		  94.99,
+		  97.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  half1Low,
+		  90 },
+		{ "half2 94.99 tap",
+		  tap,
+		  97.0,
+		  97.0,
+		  94.99,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  half2Low,
+		  90 },
+		// A half under the tap number but over the timed one.
+		{ "half2 93.0 timed",
+		  timed,
+		  96.0,
+		  96.0,
+		  93.0,
+		  false,
+		  false,
+		  notPassed,
+		  floor,
+		  anyCause,
+		  100 },
+		{ "half2 93.0 tap",
+		  tap,
+		  96.0,
+		  96.0,
+		  93.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  half2Low,
+		  90 },
+
+		// The very rough number: three steps below it, two above.
+		{ "overall 86.5 timed",
+		  timed,
+		  86.5,
+		  96.0,
+		  96.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  90 },
+		{ "overall 86.49 timed",
+		  timed,
+		  86.49,
+		  96.0,
+		  96.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  85 },
+		{ "overall 89.99 timed",
+		  timed,
+		  89.99,
+		  96.0,
+		  96.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  90 },
+		{ "overall 90.0 tap",
+		  tap,
+		  90.0,
+		  97.0,
+		  97.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  90 },
+		{ "overall 89.99 tap",
+		  tap,
+		  89.99,
+		  97.0,
+		  97.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  85 },
+		{ "overall 86.49 tap",
+		  tap,
+		  86.49,
+		  97.0,
+		  97.0,
+		  false,
+		  true,
+		  demoted,
+		  anyCheck,
+		  overallLow,
+		  85 },
+	};
+
+	const int start = 100;
+	for (const SetCase& c : cases) {
+		Script s;
+		s.climbTo(start);
+		ScoreAttempt& f = s.play(handLeft, start, c.overall, "F");
+		f.half1.wifePercent = c.half1;
+		f.half2.wifePercent = c.half2;
+		f.scoring = c.scoring;
+		const EvaluationResult r = evaluateAll(s.plays);
+		const PillarSummary& p = pillarById(r, pillarDouble);
+		const ScoreAttempt& got = playByKey(r, "F");
+		const std::string what = std::string("set case ") + c.name;
+
+		checkEqual(got.qualifiesPass, c.pass, what + " qualifiesPass");
+		checkEqual(got.triggersDemote, c.demote, what + " triggersDemote");
+		checkEnum(got.verdict.kind, c.kind, what + " verdict kind");
+		if (c.kind == notPassed) {
+			checkEnum(got.verdict.passCheck, c.passCheck, what + " pass check");
+		}
+		if (c.kind == demoted) {
+			checkEnum(got.verdict.cause, c.cause, what + " cause");
+		}
+		checkEqual(p.left.workingBpm, c.leftBpm, what + " left tempo");
+	}
+}
+
+// The set is the attempt's, whatever pillar or hand it was played in.
+void
+testPassThresholdsDoNotDependOnThePillar()
+{
+	for (const std::string_view pillar : pillarIds) {
+		for (const std::string_view hand : { handLeft, handRight }) {
+			for (const RulesetEngine::Family scoring :
+				 { RulesetEngine::Family::Wife3,
+				   RulesetEngine::Family::Wife3Ln }) {
+				ScoreAttempt a = makeAttempt(
+				  pillar, hand, minBpm, "2026-03-01 10:00:00", "P", 96.0);
+				a.scoring = scoring;
+				const EvaluationResult r = evaluateAll({ a });
+				const ScoreAttempt& got = attemptsOf(r, pillar).front();
+				const bool timed = scoring == RulesetEngine::Family::Wife3Ln;
+				const std::string what =
+				  std::string("96.0 on ") + std::string(pillar) + " " +
+				  std::string(hand) + (timed ? " timed" : " tap");
+				checkEqual(got.qualifiesPass, timed, what + " qualifiesPass");
+				checkEqual(got.triggersDemote, false, what + " triggersDemote");
+			}
+		}
+	}
+
+	// A seven-key layout entry reads the set the same way.
+	for (const RulesetEngine::Family scoring :
+		 { RulesetEngine::Family::Wife3, RulesetEngine::Family::Wife3Ln }) {
+		ScoreAttempt a = makeAttempt(
+		  pillarBracket7k, handLeft, minBpm, "2026-03-01 10:00:00", "P7", 93.0);
+		a.centerKeyHand = "left";
+		a.scoring = scoring;
+		const EvaluationResult r = evaluateAll({ a });
+		const auto found =
+		  r.attemptsByLayout.find(layoutPillarId(pillarBracket7k, "left"));
+		check(found != r.attemptsByLayout.end() && !found->second.empty(),
+			  "the seven-key attempt is in its layout entry");
+		if (found != r.attemptsByLayout.end() && !found->second.empty()) {
+			const bool timed = scoring == RulesetEngine::Family::Wife3Ln;
+			checkEqual(found->second.front().triggersDemote,
+					   !timed,
+					   timed ? "93.0 seven-key timed" : "93.0 seven-key tap");
+		}
+	}
+}
+
 } // namespace
 
 int
@@ -5641,6 +6240,9 @@ main()
 	testSlowPlaysChangeNothing();
 	testSlowPlaysAloneStartAtTheLadderFloor();
 	testMoveDownStopsAtTheLadderFloorWithSlowCharts();
+	testPassThresholdSets();
+	testPassThresholdsFollowTheScoringFamily();
+	testPassThresholdsDoNotDependOnThePillar();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
