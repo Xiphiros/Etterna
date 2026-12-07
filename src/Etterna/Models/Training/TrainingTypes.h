@@ -45,10 +45,11 @@ constexpr std::string_view handRight = "right";
 constexpr std::string_view handBoth = "both";
 
 /** Pillar ids in display order, the order of the benchmark catalog's families.
- * These are the four-key pillars; an attempt of any other pillar counts in a
- * layout entry (layoutPillarDefs) or is ignored. The rules treat every pillar
- * alike; a pillar played with one hand per chart and one played with both
- * hands on one chart differ only in how many attempts a play yields. */
+ * These are the rated four-key pillars; an attempt of any other pillar counts
+ * in a layout entry (layoutPillarDefs) or an unrated entry (unratedPillarDefs),
+ * or is ignored. The rules treat every pillar alike; a pillar played with one
+ * hand per chart and one played with both hands on one chart differ only in how
+ * many attempts a play yields. */
 constexpr std::string_view pillarTrill = "trill";
 constexpr std::string_view pillarTriples = "triples";
 constexpr std::string_view pillarDouble = "double";
@@ -90,10 +91,12 @@ constexpr std::array<LayoutPillarDef, 3> layoutPillarDefs = { {
   { "7k", pillarTwoHandBracket7k, "" },
 } };
 
-/** The id of a layout entry: the pillar id alone when centerKeyHand is empty,
- * otherwise the pillar id, "-center-" and the center-key hand. A pillar id
- * never holds a hyphen, so an id with a center-key hand never equals a pillar
- * id, and no entry id is in pillarIds. */
+/** The id of a layout entry or an unrated entry: the pillar id alone when
+ * centerKeyHand is empty, otherwise the pillar id, "-center-" and the
+ * center-key hand. A pillar id never holds a hyphen, so an id with a center-key
+ * hand never equals a pillar id. No layout entry id is in pillarIds, and the id
+ * of an unrated entry without a center-key hand is a pillar id of its own, none
+ * of which is in pillarIds. */
 inline auto
 layoutPillarId(std::string_view pillarId, std::string_view centerKeyHand)
   -> std::string
@@ -105,6 +108,49 @@ layoutPillarId(std::string_view pillarId, std::string_view centerKeyHand)
 	}
 	return id;
 }
+
+/** The pillars of the long note benchmark charts. Their attempts keep the
+ * progress of a rated pillar's (unratedPillarDefs) without a rating. The
+ * seven-key ids end in the key mode's name. */
+constexpr std::string_view pillarRelease = "release";
+constexpr std::string_view pillarLongChord = "longchord";
+constexpr std::string_view pillarStaggeredRelease = "staggeredrelease";
+constexpr std::string_view pillarStaggeredPress = "staggeredpress";
+constexpr std::string_view pillarStaggeredEnds = "staggeredends";
+constexpr std::string_view pillarRelease7k = "release7k";
+constexpr std::string_view pillarLongChord7k = "longchord7k";
+constexpr std::string_view pillarStaggeredRelease7k = "staggeredrelease7k";
+constexpr std::string_view pillarStaggeredPress7k = "staggeredpress7k";
+constexpr std::string_view pillarStaggeredEnds7k = "staggeredends7k";
+
+/** One progress entry that has no rating: the attempts of one long note pillar,
+ * evaluated as one left/right pair under the rules a rated pillar follows, with
+ * the numbers of the attempts' own scoring family (passThresholdsFor()). The
+ * fields mean what they mean in LayoutPillarDef. A four-key pillar has one
+ * entry and an empty centerKeyHand. A seven-key one-hand pillar has one entry
+ * per owner of the center key, as a layout entry has, and staggeredends7k,
+ * whose charts of both hands name the owner too, has one entry per owner as
+ * well. */
+using UnratedPillarDef = LayoutPillarDef;
+
+/** The unrated entries, in the order of EvaluationResult::unratedPillars. */
+constexpr std::array<UnratedPillarDef, 15> unratedPillarDefs = { {
+  { "4k", pillarRelease, "" },
+  { "4k", pillarLongChord, "" },
+  { "4k", pillarStaggeredRelease, "" },
+  { "4k", pillarStaggeredPress, "" },
+  { "4k", pillarStaggeredEnds, "" },
+  { "7k", pillarRelease7k, "left" },
+  { "7k", pillarRelease7k, "right" },
+  { "7k", pillarLongChord7k, "left" },
+  { "7k", pillarLongChord7k, "right" },
+  { "7k", pillarStaggeredRelease7k, "left" },
+  { "7k", pillarStaggeredRelease7k, "right" },
+  { "7k", pillarStaggeredPress7k, "left" },
+  { "7k", pillarStaggeredPress7k, "right" },
+  { "7k", pillarStaggeredEnds7k, "left" },
+  { "7k", pillarStaggeredEnds7k, "right" },
+} };
 
 /** Accuracy of one half of a chart (half 1 or half 2). */
 struct HalfMetric
@@ -272,8 +318,8 @@ struct ScoreAttempt
 	std::string hand;
 	/** The chart family's center-key hand: "left" or "right" for a seven-key
 	 * family played under that setting value, empty for a four-key family and
-	 * for the seven-key family of both hands. With pillarId it picks the
-	 * layout entry of a seven-key attempt. */
+	 * for a seven-key family that does not depend on it. With pillarId it picks
+	 * the layout entry or the unrated entry of a seven-key attempt. */
 	std::string centerKeyHand;
 	/** The ruleset family the percents below were measured under, from the
 	 * chart's family. The rules read it to choose the set of pass and demotion
@@ -378,8 +424,9 @@ enum class GatingKind
 struct PillarSummary
 {
 	std::string id;
-	/** The center-key hand of a layout entry (layoutPillarDefs); empty for a
-	 * four-key pillar and for the entry of both hands. */
+	/** The center-key hand of a layout entry (layoutPillarDefs) or an unrated
+	 * entry (unratedPillarDefs); empty for a four-key pillar and for the layout
+	 * entry of both hands. */
 	std::string centerKeyHand;
 	HandProgress left;
 	HandProgress right;
