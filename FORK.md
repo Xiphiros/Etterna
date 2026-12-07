@@ -9,6 +9,22 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.8.0] - 2026-12-07 (based on Etterna 0.75.1)
+
+### Added
+
+- The training catalog has 175 more chart families, 222 in all with 11,766 charts: two tap pillars in four keys, 19 tap pillars in seven keys, and 59 long note pillars across both key modes.
+- A chart family can have versions: a changed design is added as the next version of its family, the earlier version keeps its charts and chart keys, so the plays saved under them keep counting for the same pillar and hand, and only the newest version is offered to play. The four-key Two-Hand Trills and Jumptrills have a second version with more sections.
+- The four-key pillars `chordroll` and `chordjack` are rated and have routine steps, which makes 17 steps in the full four-key routine.
+- Seven keys has routines: a full routine of 27 steps and one routine for each group of pillars (`trills`, `anchors`, `brackets`, `chordjacks`, `rolls`, `handstrade`). A step uses the chart and the progress that belong to the player's center-key setting.
+- The seven-key tap pillars count in the seven-key rating under the layout the center-key setting selects, and the added long note pillars have progress and no rating.
+- `TRAININGMAN:GetRoutines` and `TRAININGMAN:GetRoutineSteps` take an optional key mode, `"4k"` or `"7k"`, and answer for four keys without it; the chart and family tables of `TRAININGMAN` carry `version` and `current`.
+
+### Changed
+
+- The four-key rating reads 11 pillars and the seven-key rating 21 entries. A rated pillar that was never played counts at the lowest tempo, so both ratings read lower until the added pillars are played.
+- A routine step of a family with two versions offers the newest one; a pass or a miss made that day on the earlier version stays on the step until the next day.
+
 ## [0.7.0] - 2026-12-07 (based on Etterna 0.75.1)
 
 ### Added
