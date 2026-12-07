@@ -113,6 +113,8 @@ isDatedOn(const std::string& dateTime, std::string_view day, int dayStartHour)
 	return playDayOf(dateTime, dayStartHour) == day;
 }
 
+// The chart a step offers to play: of the current version of its family. A
+// chart of an earlier version is reached only through the key of a saved play.
 auto
 findChartFor(const Benchmark::CatalogIndex& catalog,
 			 std::string_view pillar,
@@ -120,7 +122,7 @@ findChartFor(const Benchmark::CatalogIndex& catalog,
 			 int bpm) -> const Benchmark::Chart*
 {
 	for (const Benchmark::Chart& chart : catalog.charts) {
-		if (chart.pillarId == pillar && chart.hand == hand &&
+		if (chart.current && chart.pillarId == pillar && chart.hand == hand &&
 			chart.bpm == bpm) {
 			return &chart;
 		}
