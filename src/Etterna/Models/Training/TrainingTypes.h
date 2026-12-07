@@ -1,6 +1,8 @@
 #ifndef TRAINING_TYPES_H
 #define TRAINING_TYPES_H
 
+#include "Etterna/RulesetEngine/RulesetEngine.h"
+
 #include <array>
 #include <string>
 #include <string_view>
@@ -13,7 +15,9 @@
  * Text a player reads is never stored here. A reason is an enum plus the
  * numbers it quotes, so the screen code chooses the wording and the language.
  *
- * This unit includes only the C++ standard library. */
+ * This unit includes only the C++ standard library and the ruleset header,
+ * which needs nothing beyond the standard library; it supplies the type that
+ * names how an attempt was scored. */
 namespace Training {
 
 /** The tempo ladder of counted progress, in beats per minute. A hand's
@@ -108,7 +112,8 @@ struct HalfMetric
 	int half = 0;
 	int totalNotes = 0;
 	int hits = 0;
-	/** Wife3 percent, 0 to 100. */
+	/** The accuracy percent of the half under the attempt's scoring family, 0 to
+	 * 100. */
 	double wifePercent = 0.0;
 };
 
@@ -270,6 +275,11 @@ struct ScoreAttempt
 	 * for the seven-key family of both hands. With pillarId it picks the
 	 * layout entry of a seven-key attempt. */
 	std::string centerKeyHand;
+	/** The ruleset family the percents below were measured under, from the
+	 * chart's family. The rules read it to choose the set of pass and demotion
+	 * numbers (see PassThresholds in TrainingModel.h). A play that its family
+	 * cannot judge carries NaN percents, which the rules ignore. */
+	RulesetEngine::Family scoring = RulesetEngine::Family::Wife3;
 	int bpm = 0;
 	/** "YYYY-MM-DD HH:MM:SS". Attempts are ordered by this text as stored; the
 	 * play day is playDayOf() of it, which reads the text after white space is
