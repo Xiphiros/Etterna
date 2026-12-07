@@ -5,7 +5,11 @@
 // tests/training/benchmark_keys_added.tsv and, for the seven-key charts,
 // tests/training/benchmark_keys_7k.tsv. The families that hold long notes, and
 // their charts, follow the tap families in the catalog and have their own
-// checks and the key list tests/training/benchmark_keys_long.tsv. Run from the
+// checks and the key list tests/training/benchmark_keys_long.tsv. Those 47
+// families are the first of the table and their 2491 charts the first of the
+// catalog; they stay exactly as they are. The families appended after them are
+// checked against tests/training/benchmark_keys_appended.tsv, written by a
+// model of the catalog that does not share the engine's code. Run from the
 // repository root.
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
@@ -26,15 +30,23 @@ namespace {
 
 int failures = 0;
 
-// The catalog holds the families that are scored on presses alone first, and
-// the families that hold long notes after them; every family has a chart at
-// each of the 53 tempos.
+// The table starts with the 47 families of the first catalog: the 20 that are
+// scored on presses alone, then the 27 that hold long notes. The families
+// appended after them are 175; every family has a chart at each of the 53
+// tempos.
 constexpr size_t tempoCount = 53;
 constexpr size_t tapFamilyCount = 20;
 constexpr size_t tapChartCount = tapFamilyCount * tempoCount;
 constexpr size_t longNoteFamilyCount = 27;
 constexpr size_t longNoteChartCount = longNoteFamilyCount * tempoCount;
-constexpr size_t allChartCount = tapChartCount + longNoteChartCount;
+constexpr size_t builtFamilyCount = tapFamilyCount + longNoteFamilyCount;
+constexpr size_t builtChartCount = tapChartCount + longNoteChartCount;
+constexpr size_t appendedFamilyCount = 175;
+constexpr size_t appendedChartCount = appendedFamilyCount * tempoCount;
+constexpr size_t allFamilyCount = builtFamilyCount + appendedFamilyCount;
+constexpr size_t allChartCount = builtChartCount + appendedChartCount;
+static_assert(allFamilyCount == 222 && allChartCount == 11766,
+			  "the catalog holds 222 families and 11766 charts");
 
 void
 check(bool ok, const std::string& what)
@@ -338,22 +350,35 @@ testLayoutOfSyntheticFamily()
 }
 
 // A family names the ruleset family its plays are scored with and its charts
-// carry it. The first twenty families score on presses alone and the families
-// after them, which hold long notes, score with timed releases.
+// carry it. Of the first 47 families the first twenty score on presses alone
+// and the 27 after them, which hold long notes, score with timed releases. Of
+// the families after those, the ones that hold a long note score with timed
+// releases and the others on presses alone.
 void
 testScoringFamily()
 {
 	const auto& families = Benchmark::families();
 	for (size_t f = 0; f < families.size(); ++f) {
-		const auto want = f < tapFamilyCount ? RulesetEngine::Family::Wife3
-											 : RulesetEngine::Family::Wife3Ln;
+		auto holdsLongNote = f >= tapFamilyCount;
+		if (f >= builtFamilyCount) {
+			holdsLongNote = false;
+			for (const auto& section : families[f].sections) {
+				holdsLongNote =
+				  holdsLongNote || section.loop.find('{') != std::string::npos;
+			}
+		}
+		const auto want = holdsLongNote ? RulesetEngine::Family::Wife3Ln
+										: RulesetEngine::Family::Wife3;
 		check(families[f].scoring == want,
 			  "family " + families[f].titleStem + " has its scoring family");
 	}
 	const auto charts = Benchmark::buildCatalog(Benchmark::Sha1HexFn());
 	for (size_t i = 0; i < charts.size(); ++i) {
-		const auto want = i < tapChartCount ? RulesetEngine::Family::Wife3
-											: RulesetEngine::Family::Wife3Ln;
+		auto want = families[i / tempoCount].scoring;
+		if (i < builtChartCount) {
+			want = i < tapChartCount ? RulesetEngine::Family::Wife3
+									 : RulesetEngine::Family::Wife3Ln;
+		}
 		check(charts[i].scoring == want,
 			  "chart " + charts[i].title + " has its scoring family");
 	}
@@ -486,13 +511,15 @@ testIndexAndFolders(const std::vector<Benchmark::Chart>& catalog,
 											  chart.pillarId,
 											  chart.hand,
 											  chart.centerKeyHand,
-											  chart.bpm),
+											  chart.bpm,
+											  chart.version),
 				   "folder name depends on its parts");
 		if (chart.keyMode == "4k") {
-			checkEqual(
-			  folder,
-			  Benchmark::chartFolderName(chart.pillarId, chart.hand, chart.bpm),
-			  "four-key folder depends on pillar, hand and tempo");
+			checkEqual(folder,
+					   Benchmark::chartFolderName(
+						 chart.pillarId, chart.hand, chart.bpm, chart.version),
+					   "four-key folder depends on pillar, hand, tempo and "
+					   "version");
 		} else {
 			check(folder.rfind(chart.keyMode + "-", 0) == 0,
 				  "folder starts with the key mode: " + folder);
@@ -669,10 +696,12 @@ testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
 	const auto expectedFamilies = expectedAddedFamilies();
 	for (const auto& expected : expectedFamilies) {
 		const auto label = expected.titleStem;
+		// The first version of the family: two of these pillars have a second
+		// version after the long note families.
 		const Benchmark::FamilyDef* family = nullptr;
 		for (const auto& candidate : Benchmark::families()) {
 			if (candidate.pillarId == expected.pillarId &&
-				candidate.hand == expected.hand) {
+				candidate.hand == expected.hand && candidate.version == 1) {
 				family = &candidate;
 			}
 		}
@@ -779,7 +808,7 @@ testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
 		int count = 0;
 		for (const auto& chart : catalog) {
 			if (chart.pillarId == expected.pillarId &&
-				chart.hand == expected.hand) {
+				chart.hand == expected.hand && chart.version == 1) {
 				++count;
 				checkEqual(
 				  chart.totalNotes, expected.notes, "chart notes of " + label);
@@ -799,12 +828,14 @@ testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
 		}
 		if (chart.pillarId == "twohandtrill" && chart.bpm == 300) {
 			checkEqual(Benchmark::chartFolderName(chart),
-					   "twohandtrill-both-300",
+					   chart.version == 1 ? "twohandtrill-both-300"
+										  : "twohandtrill-both-v2-300",
 					   "folder of the two-hand trills at 300");
 		}
 		if (chart.pillarId == "jumptrill" && chart.bpm == 60) {
 			checkEqual(Benchmark::chartFolderName(chart),
-					   "jumptrill-both-060",
+					   chart.version == 1 ? "jumptrill-both-060"
+										  : "jumptrill-both-v2-060",
 					   "folder of the jumptrills at 60");
 		}
 	}
@@ -1133,11 +1164,13 @@ testSevenKeyFixture(const Benchmark::CatalogIndex& index)
 	}
 	checkEqual(seen.size(), size_t(265), "seven-key fixture rows");
 
-	// Every seven-key chart scored on presses alone has its row, and none
-	// shares a key with a four-key chart. The seven-key charts that hold long
-	// notes have their rows in their own list.
+	// Every seven-key chart of the first catalog scored on presses alone has
+	// its row, and none shares a key with a four-key chart. The seven-key
+	// charts that hold long notes have their rows in their own list, and the
+	// charts appended later in theirs.
 	size_t sevenKeyCharts = 0;
-	for (const auto& chart : index.charts) {
+	for (size_t i = 0; i < tapChartCount && i < index.charts.size(); ++i) {
+		const auto& chart = index.charts[i];
 		if (chart.keyMode == "4k" ||
 			chart.scoring != RulesetEngine::Family::Wife3) {
 			continue;
@@ -1164,12 +1197,10 @@ testTempoLadder(const std::vector<Benchmark::Chart>& catalog)
 	std::map<std::string, std::vector<int>> tempos;
 	for (const auto& chart : catalog) {
 		tempos[chart.keyMode + "/" + chart.pillarId + "/" + chart.hand + "/" +
-			   chart.centerKeyHand]
+			   chart.centerKeyHand + "/v" + std::to_string(chart.version)]
 		  .push_back(chart.bpm);
 	}
-	checkEqual(tempos.size(),
-			   tapFamilyCount + longNoteFamilyCount,
-			   "families with charts");
+	checkEqual(tempos.size(), allFamilyCount, "families with charts");
 	for (const auto& entry : tempos) {
 		std::vector<int> want;
 		for (int bpm = 40; bpm <= 300; bpm += 5) {
@@ -2175,10 +2206,14 @@ testLongNoteFamilies(const Benchmark::CatalogIndex& index)
 	checkEqual(expectedFamilies.size(),
 			   longNoteFamilyCount,
 			   "long note families in the table of expectations");
-	checkEqual(families.size(),
-			   tapFamilyCount + expectedFamilies.size(),
+	// These are the 27 families that follow the first 20 in the table; the
+	// families appended after them are checked in testAppendedFamilies.
+	checkEqual(tapFamilyCount + expectedFamilies.size(),
+			   builtFamilyCount,
 			   "the long note families follow the tap families");
-	if (families.size() != tapFamilyCount + expectedFamilies.size()) {
+	check(families.size() >= builtFamilyCount,
+		  "the table keeps its first families");
+	if (families.size() < builtFamilyCount) {
 		return;
 	}
 
@@ -2410,7 +2445,8 @@ testLongNoteMirrors()
 		return notes;
 	};
 
-	int mirrored = 0;
+	int mirroredBuilt = 0;
+	int mirroredAppended = 0;
 	const auto& families = Benchmark::families();
 	for (size_t f = tapFamilyCount; f < families.size(); ++f) {
 		const auto& right = families[f];
@@ -2425,7 +2461,7 @@ testLongNoteMirrors()
 		if (left == nullptr || mode == nullptr) {
 			continue;
 		}
-		++mirrored;
+		++(f < builtFamilyCount ? mirroredBuilt : mirroredAppended);
 		checkEqual(left->keyMode, right.keyMode, "mirror key mode of " + label);
 		checkEqual(left->sections.size(),
 				   right.sections.size(),
@@ -2462,7 +2498,11 @@ testLongNoteMirrors()
 			  "notes mirror in " + label);
 	}
 	// Four four-key pillars and four seven-key pillars with two layouts each.
-	checkEqual(mirrored, 4 + 8, "mirrored families");
+	checkEqual(mirroredBuilt, 4 + 8, "mirrored families of the first catalog");
+	// 14 four-key long note pillars, and seven-key pillars with two layouts
+	// each: 36 long note ones and 10 tap ones, whose right-hand families are
+	// told apart by the owner of the center key.
+	checkEqual(mirroredAppended, 14 + 36 + 10, "mirrored appended families");
 }
 
 // The key list of the long note charts: pillar, hand, key mode, owner of the
@@ -2513,9 +2553,13 @@ testLongNoteFixture(const Benchmark::CatalogIndex& index)
 	}
 	checkEqual(seen.size(), longNoteChartCount, "long note key list rows");
 
-	// Every long note chart has its row.
+	// Every long note chart of the first catalog has its row; the long note
+	// charts appended later have theirs in their own list.
 	size_t charts = 0;
-	for (const auto& chart : index.charts) {
+	for (size_t i = tapChartCount;
+		 i < builtChartCount && i < index.charts.size();
+		 ++i) {
+		const auto& chart = index.charts[i];
 		if (chart.scoring != RulesetEngine::Family::Wife3Ln) {
 			continue;
 		}
@@ -2816,8 +2860,8 @@ testSixtyFourRowLoopLayout()
 }
 
 // ---------------------------------------------------------------------------
-// Versions of a family. The shipped table holds only first versions, so the
-// mechanism is checked on a small table of its own.
+// Versions of a family. The mechanism is checked on a small table of its own;
+// the second versions of the shipped table are checked after it.
 
 using FamilyTable = std::vector<Benchmark::FamilyDef>;
 
@@ -3132,21 +3176,484 @@ testVersionedCatalog()
 		  "a default chart is a current first version");
 }
 
+// The tempo as the three digits titles and folder names write.
+auto
+paddedTempo(int bpm) -> std::string
+{
+	char padded[16];
+	std::snprintf(padded, sizeof padded, "%03d", bpm);
+	return padded;
+}
+
+auto
+chartTitleAt(const std::string& stem, int bpm) -> std::string
+{
+	return stem + " " + paddedTempo(bpm) + " BPM";
+}
+
+// Two families of the shipped table have a second version, written with all
+// their sections: Two-Hand Trills and Jumptrills. Every other family is a first
+// version and current. The charts of the first versions stay in the catalog
+// and are found by their keys; the lookups that choose a chart to play give
+// the second version.
 void
-testShippedFamiliesAreFirstVersions(
-  const std::vector<Benchmark::Chart>& catalog)
+testShippedVersions(const std::vector<Benchmark::Chart>& catalog,
+					const Benchmark::CatalogIndex& index,
+					const std::map<Key, FixtureRow>& firstKeys)
 {
 	const auto& table = Benchmark::families();
 	check(Benchmark::checkVersions(table) == Benchmark::VersionError::none,
 		  "the shipped families are numbered 1 to n");
-	for (const auto& family : table) {
-		checkEqual(family.version, 1, "version of " + family.titleStem);
-		check(Benchmark::isCurrentVersion(table, family),
-			  family.titleStem + " is current");
+
+	struct Versioned
+	{
+		const char* pillarId;
+		const char* firstStem;
+		const char* secondStem;
+	};
+	const Versioned versioned[] = {
+		{ "twohandtrill", "Two-Hand Trills", "Two-Hand Trills V2" },
+		{ "jumptrill", "Jumptrills", "Jumptrills V2" },
+	};
+	const auto versionedPillar =
+	  [&](const std::string& pillarId) -> const Versioned* {
+		for (const auto& v : versioned) {
+			if (pillarId == v.pillarId) {
+				return &v;
+			}
+		}
+		return nullptr;
+	};
+
+	size_t secondVersions = 0;
+	for (size_t f = 0; f < table.size(); ++f) {
+		const auto& family = table[f];
+		const auto* v = versionedPillar(family.pillarId);
+		if (v == nullptr) {
+			checkEqual(family.version, 1, "version of " + family.titleStem);
+			check(Benchmark::isCurrentVersion(table, family),
+				  family.titleStem + " is current");
+			continue;
+		}
+		checkEqual(family.hand, "both", "hand of " + family.titleStem);
+		checkEqual(family.keyMode, "4k", "key mode of " + family.titleStem);
+		checkEqual(family.centerKeyHand,
+				   "",
+				   "center-key hand of " + family.titleStem);
+		if (family.version == 1) {
+			checkEqual(family.titleStem,
+					   v->firstStem,
+					   "title of the first version of " + family.titleStem);
+			check(f < builtFamilyCount,
+				  "the first version stays among the first families");
+			check(!Benchmark::isCurrentVersion(table, family),
+				  family.titleStem + " is not current");
+		} else {
+			++secondVersions;
+			checkEqual(family.version, 2, "version of " + family.titleStem);
+			checkEqual(family.titleStem,
+					   v->secondStem,
+					   "title of the second version of " +
+						 std::string(v->firstStem));
+			check(f >= builtFamilyCount,
+				  "the second version is appended after the first families");
+			check(Benchmark::isCurrentVersion(table, family),
+				  family.titleStem + " is current");
+			// A second version holds every section of its own, in both halves.
+			check(!family.sections.empty() &&
+					family.sections.front().half == 1 &&
+					family.sections.back().half == 2,
+				  family.titleStem + " has sections in both halves");
+		}
 	}
+	checkEqual(secondVersions, size_t(2), "families with a second version");
+
 	for (const auto& chart : catalog) {
-		check(chart.version == 1 && chart.current,
-			  chart.title + " is a current first version");
+		const auto* v = versionedPillar(chart.pillarId);
+		if (v == nullptr) {
+			check(chart.version == 1 && chart.current,
+				  chart.title + " is a current first version");
+		} else {
+			check((chart.version == 1 && !chart.current) ||
+					(chart.version == 2 && chart.current),
+				  chart.title + " is the current second version or an "
+								"earlier first one");
+		}
+	}
+
+	for (const auto& v : versioned) {
+		const auto where = std::string(v.pillarId);
+		const auto* family = Benchmark::findFamily(v.pillarId, "both", "");
+		check(family != nullptr && family->version == 2 &&
+				family->titleStem == v.secondStem,
+			  "findFamily gives the second version of " + where);
+		for (int bpm = 40; bpm <= 300; bpm += 5) {
+			const auto at = where + " at " + std::to_string(bpm);
+			// The lookup that chooses a chart to play.
+			const auto* playable = Benchmark::findChartByCenterKey(
+			  index, v.pillarId, "both", bpm, "");
+			check(playable != nullptr, "a chart to play for " + at);
+			if (playable == nullptr) {
+				continue;
+			}
+			checkEqual(playable->version, 2, "version to play for " + at);
+			check(playable->current, "the chart to play is current: " + at);
+			checkEqual(playable->title,
+					   chartTitleAt(v.secondStem, bpm),
+					   "title to play for " + at);
+
+			// A chart of the first version is found by its saved key, marked
+			// not current, and counts for the same pillar and hand.
+			const auto saved = firstKeys.find(Key(v.pillarId, "both", bpm));
+			check(saved != firstKeys.end(), "a saved key for " + at);
+			if (saved == firstKeys.end()) {
+				continue;
+			}
+			const auto* first =
+			  Benchmark::findChart(index, saved->second.chartKey);
+			check(first != nullptr, "the saved key finds a chart for " + at);
+			if (first == nullptr) {
+				continue;
+			}
+			checkEqual(first->version, 1, "version of the saved chart: " + at);
+			check(!first->current, "the saved chart is not current: " + at);
+			checkEqual(first->title,
+					   chartTitleAt(v.firstStem, bpm),
+					   "title of the saved chart: " + at);
+			check(first->pillarId == playable->pillarId &&
+					first->hand == playable->hand &&
+					first->bpm == playable->bpm,
+				  "both versions count for one pillar, hand and tempo: " + at);
+			check(first->chartKey != playable->chartKey,
+				  "the versions have different keys: " + at);
+			checkEqual(Benchmark::chartFolderName(*first),
+					   std::string(v.pillarId) + "-both-" + paddedTempo(bpm),
+					   "folder of the first version: " + at);
+			checkEqual(Benchmark::chartFolderName(*playable),
+					   std::string(v.pillarId) + "-both-v2-" + paddedTempo(bpm),
+					   "folder of the second version: " + at);
+		}
+	}
+}
+
+// The families and charts of the first catalog stay as they are: the same 47
+// families in the same places, with the same names, and each family's 53 charts
+// in ascending tempo order. Their keys are pinned by the key lists. The table
+// is written out here, apart from the catalog, so a family that is edited,
+// moved or removed fails this check.
+void
+testFirstCatalogStaysInPlace(const std::vector<Benchmark::Chart>& catalog)
+{
+	struct Built
+	{
+		const char* pillarId;
+		const char* hand;
+		const char* titleStem;
+		const char* keyMode;
+		const char* centerKeyHand;
+	};
+	const Built built[] = {
+		{ "trill", "left", "Left Trill", "4k", "" },
+		{ "trill", "right", "Right Trill", "4k", "" },
+		{ "triples", "left", "Left Triples", "4k", "" },
+		{ "triples", "right", "Right Triples", "4k", "" },
+		{ "double", "left", "Left Double", "4k", "" },
+		{ "double", "right", "Right Double", "4k", "" },
+		{ "paradiddle", "left", "Left Paradiddle", "4k", "" },
+		{ "paradiddle", "right", "Right Paradiddle", "4k", "" },
+		{ "bracket", "left", "Left Bracket", "4k", "" },
+		{ "bracket", "right", "Right Bracket", "4k", "" },
+		{ "handoff", "both", "Handoff Rolls", "4k", "" },
+		{ "anchor", "left", "Left Anchors", "4k", "" },
+		{ "anchor", "right", "Right Anchors", "4k", "" },
+		{ "jumptrill", "both", "Jumptrills", "4k", "" },
+		{ "twohandtrill", "both", "Two-Hand Trills", "4k", "" },
+		{ "bracket7k", "left", "Left Bracket 7K", "7k", "right" },
+		{ "bracket7k", "left", "Left Bracket 7K Center", "7k", "left" },
+		{ "bracket7k", "right", "Right Bracket 7K", "7k", "left" },
+		{ "bracket7k", "right", "Right Bracket 7K Center", "7k", "right" },
+		{ "twohandbracket7k", "both", "Two-Hand Bracket 7K", "7k", "" },
+		{ "release", "left", "Left Release", "4k", "" },
+		{ "release", "right", "Right Release", "4k", "" },
+		{ "longchord", "left", "Left Long Chord", "4k", "" },
+		{ "longchord", "right", "Right Long Chord", "4k", "" },
+		{ "staggeredrelease", "left", "Left Staggered Release", "4k", "" },
+		{ "staggeredrelease", "right", "Right Staggered Release", "4k", "" },
+		{ "staggeredpress", "left", "Left Staggered Press", "4k", "" },
+		{ "staggeredpress", "right", "Right Staggered Press", "4k", "" },
+		{ "staggeredends", "both", "Staggered Ends", "4k", "" },
+		{ "release7k", "left", "Left Release 7K", "7k", "right" },
+		{ "release7k", "left", "Left Release 7K Center", "7k", "left" },
+		{ "release7k", "right", "Right Release 7K", "7k", "left" },
+		{ "release7k", "right", "Right Release 7K Center", "7k", "right" },
+		{ "longchord7k", "left", "Left Long Chord 7K", "7k", "right" },
+		{ "longchord7k", "left", "Left Long Chord 7K Center", "7k", "left" },
+		{ "longchord7k", "right", "Right Long Chord 7K", "7k", "left" },
+		{ "longchord7k", "right", "Right Long Chord 7K Center", "7k", "right" },
+		{ "staggeredrelease7k",
+		  "left",
+		  "Left Staggered Release 7K",
+		  "7k",
+		  "right" },
+		{ "staggeredrelease7k",
+		  "left",
+		  "Left Staggered Release 7K Center",
+		  "7k",
+		  "left" },
+		{ "staggeredrelease7k",
+		  "right",
+		  "Right Staggered Release 7K",
+		  "7k",
+		  "left" },
+		{ "staggeredrelease7k",
+		  "right",
+		  "Right Staggered Release 7K Center",
+		  "7k",
+		  "right" },
+		{ "staggeredpress7k",
+		  "left",
+		  "Left Staggered Press 7K",
+		  "7k",
+		  "right" },
+		{ "staggeredpress7k",
+		  "left",
+		  "Left Staggered Press 7K Center",
+		  "7k",
+		  "left" },
+		{ "staggeredpress7k",
+		  "right",
+		  "Right Staggered Press 7K",
+		  "7k",
+		  "left" },
+		{ "staggeredpress7k",
+		  "right",
+		  "Right Staggered Press 7K Center",
+		  "7k",
+		  "right" },
+		{ "staggeredends7k",
+		  "both",
+		  "Staggered Ends 7K Center Left",
+		  "7k",
+		  "left" },
+		{ "staggeredends7k",
+		  "both",
+		  "Staggered Ends 7K Center Right",
+		  "7k",
+		  "right" },
+	};
+	checkEqual(sizeof built / sizeof built[0],
+			   builtFamilyCount,
+			   "families written out for the first catalog");
+
+	const auto& families = Benchmark::families();
+	const bool keepsFirstEntries = families.size() >= builtFamilyCount &&
+								   catalog.size() >= builtChartCount;
+	check(keepsFirstEntries,
+		  "the table and the catalog keep their first entries");
+	if (!keepsFirstEntries) {
+		return;
+	}
+	for (size_t f = 0; f < builtFamilyCount; ++f) {
+		const auto& want = built[f];
+		const auto& family = families[f];
+		const auto where = std::string(want.titleStem);
+		checkEqual(family.pillarId, want.pillarId, "pillar of " + where);
+		checkEqual(family.hand, want.hand, "hand of " + where);
+		checkEqual(family.titleStem, want.titleStem, "title stem of " + where);
+		checkEqual(family.keyMode, want.keyMode, "key mode of " + where);
+		checkEqual(
+		  family.centerKeyHand, want.centerKeyHand, "owner of " + where);
+		checkEqual(family.version, 1, "version of " + where);
+
+		for (size_t t = 0; t < tempoCount; ++t) {
+			const auto& chart = catalog[f * tempoCount + t];
+			const int bpm = 40 + 5 * static_cast<int>(t);
+			const auto at = where + " at " + std::to_string(bpm);
+			checkEqual(chart.bpm, bpm, "tempo of the chart of " + at);
+			checkEqual(chart.title,
+					   chartTitleAt(want.titleStem, bpm),
+					   "title of the chart of " + at);
+			std::string folder = std::string(want.pillarId) + "-" + want.hand +
+								 "-" + paddedTempo(bpm);
+			if (std::string(want.keyMode) == "7k") {
+				folder = "7k-" + std::string(want.pillarId) + "-" + want.hand;
+				if (*want.centerKeyHand != '\0') {
+					folder += std::string("-center-") + want.centerKeyHand;
+				}
+				folder += "-" + paddedTempo(bpm);
+			}
+			checkEqual(Benchmark::chartFolderName(chart),
+					   folder,
+					   "folder of the chart of " + at);
+			checkEqual(chart.keyMode, want.keyMode, "key mode of " + at);
+			checkEqual(chart.centerKeyHand,
+					   want.centerKeyHand,
+					   "owner of the chart of " + at);
+			check(chart.version == 1 &&
+					(std::string(want.pillarId) == "twohandtrill" ||
+					 std::string(want.pillarId) == "jumptrill"
+					   ? !chart.current
+					   : chart.current),
+				  "version marks of the chart of " + at);
+		}
+	}
+}
+
+// The families appended after the first 47: their order in four blocks, their
+// pillar ids, and every chart against the key list written by the model that
+// does not share the engine's code. The list names, for each chart, its pillar,
+// hand, key mode, owner of the center key, tempo, key, notes hash, note lines,
+// title and version, in catalog order; the notes hash is checked against the
+// written chart files by the chart writer test.
+struct AppendedRow
+{
+	std::string pillarId;
+	std::string hand;
+	std::string keyMode;
+	std::string centerKeyHand;
+	int bpm = 0;
+	std::string chartKey;
+	std::string notesSha1;
+	int noteLines = 0;
+	std::string title;
+	int version = 0;
+};
+
+auto
+loadAppendedRows(const std::string& path) -> std::vector<AppendedRow>
+{
+	std::vector<AppendedRow> rows;
+	std::ifstream in(path);
+	check(in.is_open(), "the appended key list opens");
+	std::string line;
+	while (std::getline(in, line)) {
+		if (line.empty() || line[0] == '#') {
+			continue;
+		}
+		// Every tab separates a field: the owner is empty for a four-key row.
+		std::vector<std::string> fields;
+		size_t from = 0;
+		while (true) {
+			const auto tab = line.find('\t', from);
+			fields.push_back(line.substr(from, tab - from));
+			if (tab == std::string::npos) {
+				break;
+			}
+			from = tab + 1;
+		}
+		if (fields.size() != 10) {
+			check(false, "appended key list row has 10 fields: " + line);
+			continue;
+		}
+		AppendedRow row;
+		row.pillarId = fields[0];
+		row.hand = fields[1];
+		row.keyMode = fields[2];
+		row.centerKeyHand = fields[3];
+		row.bpm = std::stoi(fields[4]);
+		row.chartKey = fields[5];
+		row.notesSha1 = fields[6];
+		row.noteLines = std::stoi(fields[7]);
+		row.title = fields[8];
+		row.version = std::stoi(fields[9]);
+		rows.push_back(row);
+	}
+	return rows;
+}
+
+void
+testAppendedFamilies(const std::vector<Benchmark::Chart>& catalog,
+					 const Benchmark::CatalogIndex& index)
+{
+	const auto& families = Benchmark::families();
+	checkEqual(families.size(), allFamilyCount, "family count");
+	checkEqual(catalog.size(), allChartCount, "chart count");
+	if (families.size() != allFamilyCount || catalog.size() != allChartCount) {
+		return;
+	}
+
+	// Four blocks: tap families of four keys, of seven keys, then long note
+	// families of four keys, of seven keys.
+	const size_t blockEnds[] = { builtFamilyCount + 4,
+								 builtFamilyCount + 4 + 38,
+								 builtFamilyCount + 4 + 38 + 37,
+								 allFamilyCount };
+	for (size_t f = builtFamilyCount; f < allFamilyCount; ++f) {
+		const size_t block = f < blockEnds[0]	? 0
+							 : f < blockEnds[1] ? 1
+							 : f < blockEnds[2] ? 2
+												: 3;
+		const auto& family = families[f];
+		checkEqual(family.keyMode == "7k",
+				   block == 1 || block == 3,
+				   "key mode of appended family " + family.titleStem);
+		checkEqual(family.scoring == RulesetEngine::Family::Wife3Ln,
+				   block >= 2,
+				   "scoring of appended family " + family.titleStem);
+	}
+
+	// 80 pillars are new, and a pillar of the first catalog has no family
+	// appended to it except the two second versions.
+	std::set<std::string> firstPillars;
+	for (size_t f = 0; f < builtFamilyCount; ++f) {
+		firstPillars.insert(families[f].pillarId);
+	}
+	std::set<std::string> newPillars;
+	size_t laterVersions = 0;
+	for (size_t f = builtFamilyCount; f < allFamilyCount; ++f) {
+		if (firstPillars.count(families[f].pillarId) == 0) {
+			newPillars.insert(families[f].pillarId);
+		} else {
+			++laterVersions;
+			checkEqual(families[f].version, 2, "version of a repeated pillar");
+		}
+	}
+	checkEqual(newPillars.size(), size_t(80), "new pillar ids");
+	checkEqual(laterVersions, size_t(2), "second versions among the appended");
+
+	const auto rows =
+	  loadAppendedRows("tests/training/benchmark_keys_appended.tsv");
+	checkEqual(rows.size(), appendedChartCount, "appended key list rows");
+	std::set<std::string> listed;
+	for (size_t i = 0; i < rows.size(); ++i) {
+		const auto& row = rows[i];
+		check(listed.insert(row.chartKey).second,
+			  "key listed once: " + row.chartKey);
+		const auto* chart = Benchmark::findChart(index, row.chartKey);
+		check(chart != nullptr,
+			  "the chart of the listed key exists: " + row.title);
+		if (chart == nullptr) {
+			continue;
+		}
+		const auto where = "listed chart " + row.title;
+		checkEqual(chart->pillarId, row.pillarId, "pillar of " + where);
+		checkEqual(chart->hand, row.hand, "hand of " + where);
+		checkEqual(chart->keyMode, row.keyMode, "key mode of " + where);
+		checkEqual(
+		  chart->centerKeyHand, row.centerKeyHand, "owner of " + where);
+		checkEqual(chart->bpm, row.bpm, "tempo of " + where);
+		checkEqual(chart->chartKey, row.chartKey, "key of " + where);
+		checkEqual(chart->title, row.title, "title of " + where);
+		checkEqual(chart->version, row.version, "version of " + where);
+		check(chart->current, "the appended chart is current: " + row.title);
+		check(chart == &index.charts[builtChartCount + i],
+			  "the listed chart is at its place in the catalog: " + row.title);
+		if (chart->layout != nullptr) {
+			// One line per row of the chart and a separator between two bars.
+			const auto lines = static_cast<int>(chart->layout->rows.size());
+			checkEqual(row.noteLines,
+					   lines + lines / Benchmark::rowsPerBar - 1,
+					   "note lines of " + where);
+		} else {
+			check(false, "layout of " + where);
+		}
+		check(row.notesSha1.size() == 40, "notes hash of " + where);
+	}
+
+	// Every chart after the first 2491 is in the list.
+	for (size_t i = builtChartCount; i < catalog.size(); ++i) {
+		check(listed.count(catalog[i].chartKey) == 1,
+			  "a row is listed for " + catalog[i].title);
 	}
 }
 
@@ -3179,8 +3686,7 @@ main()
 	checkEqual(fixture.size(), size_t(795), "fixture row count");
 
 	const auto& families = Benchmark::families();
-	checkEqual(
-	  families.size(), tapFamilyCount + longNoteFamilyCount, "family count");
+	checkEqual(families.size(), allFamilyCount, "family count");
 	for (const auto& family : families) {
 		check(Benchmark::findKeyMode(family.keyMode) != nullptr,
 			  "key mode of " + family.titleStem + " exists");
@@ -3216,7 +3722,9 @@ main()
 	testSamePressesDifferByLength(catalogIndex);
 	testStaggeredPressLayout();
 	testSixtyFourRowLoopLayout();
-	testShippedFamiliesAreFirstVersions(catalog);
+	testFirstCatalogStaysInPlace(catalog);
+	testShippedVersions(catalog, catalogIndex, fixture);
+	testAppendedFamilies(catalog, catalogIndex);
 	testVersionedCatalog();
 
 	std::map<std::pair<std::string, std::string>, int> perFamily;
@@ -3229,7 +3737,8 @@ main()
 	};
 
 	size_t fourKeyCharts = 0;
-	for (const auto& chart : catalog) {
+	for (size_t i = 0; i < catalog.size(); ++i) {
+		const auto& chart = catalog[i];
 		const auto name = chart.title;
 		check(keys.insert(chart.chartKey).second, "duplicate key at " + name);
 		check(titles.insert(name).second, "duplicate title " + name);
@@ -3244,8 +3753,9 @@ main()
 				   static_cast<int>(layout.notes.size()),
 				   "total notes of " + name);
 		// The seven-key charts and the charts that hold long notes have their
-		// own checks and fixtures.
-		if (chart.keyMode != "4k" ||
+		// own checks and fixtures, and so have the charts appended after the
+		// first 2491.
+		if (i >= builtChartCount || chart.keyMode != "4k" ||
 			chart.scoring != RulesetEngine::Family::Wife3) {
 			continue;
 		}
@@ -3302,8 +3812,17 @@ main()
 		checkEqual(catalog[tapChartCount].title,
 				   "Left Release 040 BPM",
 				   "first title of the long note families");
-		checkEqual(catalog.back().title,
+		checkEqual(catalog[builtChartCount - 1].title,
 				   "Staggered Ends 7K Center Right 300 BPM",
+				   "last title of the first catalog");
+		checkEqual(catalog[builtChartCount - 1].bpm,
+				   300,
+				   "last tempo of the first catalog");
+		checkEqual(catalog[builtChartCount].title,
+				   "Two-Hand Trills V2 040 BPM",
+				   "first title after the first catalog");
+		checkEqual(catalog.back().title,
+				   "Inverse Jumpstreams 7K 300 BPM",
 				   "last title");
 		checkEqual(catalog.back().bpm, 300, "last tempo");
 	}
