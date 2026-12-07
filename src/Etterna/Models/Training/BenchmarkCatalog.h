@@ -180,6 +180,11 @@ struct CatalogIndex
 	std::vector<Chart> charts;
 	/** Chart key to the index into charts. */
 	std::unordered_map<std::string, std::size_t> byKey;
+	/** The chart a player is offered, by key mode, pillar id, hand, center-key
+	 * hand and tempo: only charts of a current version, the first in catalog
+	 * order where several share those values. Filled by indexCatalog() and read
+	 * through findCurrentChart(). */
+	std::unordered_map<std::string, std::size_t> byOffer;
 };
 
 /** The key modes, four-key first. */
@@ -385,8 +390,9 @@ buildCatalog(const std::vector<FamilyDef>& table, const Sha1HexFn& sha1Hex)
 auto
 buildCatalog(const Sha1HexFn& sha1Hex) -> std::vector<Chart>;
 
-/** Indexes charts by chart key. If two charts share a key the first one
- * wins. */
+/** Indexes charts by chart key, and the charts of a current version by what
+ * findCurrentChart() reads. If two charts share a key, or share those values,
+ * the first one wins. */
 auto
 indexCatalog(std::vector<Chart> charts) -> CatalogIndex;
 
@@ -407,6 +413,21 @@ findChartByCenterKey(const CatalogIndex& index,
 					 std::string_view hand,
 					 int bpm,
 					 std::string_view centerKeyHand) -> const Chart*;
+
+/** The chart a player is offered for this key mode, pillar, hand, owner of the
+ * center key and tempo, or null. Unlike findChartByCenterKey() the owner is
+ * matched exactly: "left" or "right" does not find a chart that names no
+ * owner, and an empty centerKeyHand finds only such a chart. Only a chart of a
+ * current version is found, and a lookup costs one hash probe, so a caller may
+ * make one per routine step. The pointer stays valid while the index exists
+ * and its charts are not changed. */
+auto
+findCurrentChart(const CatalogIndex& index,
+				 std::string_view keyMode,
+				 std::string_view pillarId,
+				 std::string_view hand,
+				 std::string_view centerKeyHand,
+				 int bpm) -> const Chart*;
 
 /** A folder name for a four-key chart: "<pillar id>-<hand>[-v<version>]-<bpm,
  * three digits>", for example "trill-left-065" and, for version 2,
