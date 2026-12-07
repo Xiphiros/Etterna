@@ -55,7 +55,9 @@ class TrainingManager
 
 	/** Starts the chart's gameplay without the music wheel, at rate 1.0.
 	 * Allowed only while ScreenSelectMusic is the top screen and waiting for a
-	 * song. Returns false, with the game state unchanged, otherwise.
+	 * song. Returns false, with the game state unchanged, otherwise. The play
+	 * is judged, shown and saved with the scoring of the chart's family
+	 * (Training::trainingPlayScoring(Benchmark::Chart::scoring)).
 	 *
 	 * A registered chart whose chart file or music file is missing or empty is
 	 * refused (ERR_TRAINING_START_FILES): a private song cannot be unregistered
@@ -138,6 +140,15 @@ class TrainingManager
 	void CheckDayChange(float deltaSeconds);
 
 	auto FindChart(const std::string& chartKey) -> const Benchmark::Chart*;
+	/** Loads a chart folder and registers it as a private song when the folder
+	 * holds the catalog chart with this key. A chart without long notes is held
+	 * when a loaded steps object's own key equals the catalog key. A chart with
+	 * long notes is held when the key of the loaded notes, which also counts
+	 * the length of every long note (Benchmark::computeChartKeyFromRows),
+	 * equals the catalog key; the engine's own key cannot tell two such charts
+	 * apart. That steps object then takes the catalog key
+	 * (Steps::AssignChartKey), so the key it is registered and played under is
+	 * the catalog's. */
 	auto LoadChartFolder(const std::string& folder, const std::string& chartKey)
 	  -> bool;
 	auto GenerateChartFolder(const Benchmark::Chart& chart,
