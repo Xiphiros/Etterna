@@ -315,9 +315,9 @@ checkCleanPass(const ScoreAttempt& a) -> PassCheck
 	if (a.tensionFlagged) {
 		return PassCheck::TensionFlagged;
 	}
-	if (a.overallWife < cleanPassWifeMin ||
-		a.half1.wifePercent < cleanPassWifeMin ||
-		a.half2.wifePercent < cleanPassWifeMin) {
+	const double cleanPass = passThresholdsFor(a.scoring).cleanPass;
+	if (a.overallWife < cleanPass || a.half1.wifePercent < cleanPass ||
+		a.half2.wifePercent < cleanPass) {
 		return PassCheck::BelowWifeFloor;
 	}
 	if (usesFingerMeasures(a)) {
@@ -339,13 +339,14 @@ checkCleanPass(const ScoreAttempt& a) -> PassCheck
 auto
 checkHardDemote(const ScoreAttempt& a) -> std::optional<EpochCause>
 {
-	if (a.overallWife < demoteOverallWifeMin) {
+	const PassThresholds thresholds = passThresholdsFor(a.scoring);
+	if (a.overallWife < thresholds.demoteOverall) {
 		return EpochCause::OverallWifeLow;
 	}
-	if (a.half1.wifePercent < demoteHalfWifeMin) {
+	if (a.half1.wifePercent < thresholds.demoteHalf) {
 		return EpochCause::Half1WifeLow;
 	}
-	if (a.half2.wifePercent < demoteHalfWifeMin) {
+	if (a.half2.wifePercent < thresholds.demoteHalf) {
 		return EpochCause::Half2WifeLow;
 	}
 	if (usesFingerMeasures(a) && a.orderSwaps >= demoteOrderSwapsMin) {
@@ -394,8 +395,9 @@ resetHandOnDemote(HandState& h,
 auto
 hardDemoteSteps(const ScoreAttempt& a) -> int
 {
-	return a.overallWife < demoteVeryRoughWifeMax ? demoteStepsVeryRough
-												  : demoteStepsHard;
+	return a.overallWife < passThresholdsFor(a.scoring).veryRough
+			 ? demoteStepsVeryRough
+			 : demoteStepsHard;
 }
 
 // Demotes cur by the given number of steps, never below minBpm, and pulls
@@ -513,9 +515,10 @@ recordCleanPass(HandState& cur,
 	addUniqueDay(cur.progress.passDaysAtWorking,
 				 playDayOf(a.dateTime, dayStartHour));
 
-	const bool fastTrack = a.overallWife >= fastTrackWifeMin &&
-						   a.half1.wifePercent >= fastTrackWifeMin &&
-						   a.half2.wifePercent >= fastTrackWifeMin;
+	const double fastTrackMin = passThresholdsFor(a.scoring).fastTrack;
+	const bool fastTrack = a.overallWife >= fastTrackMin &&
+						   a.half1.wifePercent >= fastTrackMin &&
+						   a.half2.wifePercent >= fastTrackMin;
 	const int passDays =
 	  static_cast<int>(cur.progress.passDaysAtWorking.size());
 	const bool twoDays = passDays >= passDaysToAdvance;
