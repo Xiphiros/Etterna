@@ -34,15 +34,24 @@
  * move down caused by the other hand neither closes nor reopens a hand.
  *
  * Every threshold is a named constant below, and the tempo-to-rating mapping
- * and the rank table are data, so tuning them is an edit of one table.
+ * and the rank table are data, so tuning them is an edit of one table. The
+ * accuracy thresholds come in two sets, and an attempt is held to the set of
+ * the ruleset family it was scored with (passThresholdsFor()).
  *
- * This unit includes only the C++ standard library. The evaluation is a pure
- * function of its input: no global state, no locale, no clock. */
+ * This unit includes only the C++ standard library and, through
+ * TrainingTypes.h, the ruleset header, which needs nothing beyond the standard
+ * library. The evaluation is a pure function of its input: no global state, no
+ * locale, no clock. */
 namespace Training {
 
 /** A play counts toward the ratchet only when at least this fraction of the
  * chart was played. */
 constexpr double minCompletionRatio = 0.75;
+// The accuracy numbers of the rules come in two sets, one per way a play is
+// scored (ScoreAttempt::scoring); see PassThresholds below. The five constants
+// from cleanPassWifeMin to demoteVeryRoughWifeMax are the set of plays scored
+// on their presses alone, the tap set.
+
 /** A clean pass needs the overall score and both halves at or above this. */
 constexpr double cleanPassWifeMin = 97.0;
 /** One play with the overall score and both halves at or above this advances
@@ -89,6 +98,61 @@ static_assert(demoteVeryRoughWifeMax <= demoteOverallWifeMin,
 			  "a very rough overall score must also fail hard");
 static_assert(countedMissesPerDay == 1,
 			  "the replay closes a hand on its first miss of a play day");
+
+/** The set of accuracy numbers of plays scored with timed releases, which the
+ * rules use for an attempt whose scoring family is Wife3Ln. A release is a
+ * judgment of its own, read from the curve at one and a half times its offset,
+ * so the same play scores lower than on presses alone. The clean pass and the
+ * overall demotion numbers are a softer start, provisional until play data
+ * calibrates them; the fast track, the half demotion and the very rough number
+ * keep the tap set's offsets from them: 1.5 above the clean pass, and 0.5 and
+ * 5.5 below the overall demotion. */
+constexpr double timedReleaseCleanPassWifeMin = 95.0;
+constexpr double timedReleaseFastTrackWifeMin = 96.5;
+constexpr double timedReleaseDemoteOverallWifeMin = 92.0;
+constexpr double timedReleaseDemoteHalfWifeMin = 91.5;
+constexpr double timedReleaseVeryRoughWifeMax = 86.5;
+
+static_assert(timedReleaseVeryRoughWifeMax <= timedReleaseDemoteOverallWifeMin,
+			  "a very rough overall score must also fail hard");
+
+/** The five accuracy numbers that pass and demote a play, in percent. Overall
+ * and both halves at or above cleanPass make a clean pass, and at or above
+ * fastTrack advance the hand on one play. An overall score below demoteOverall,
+ * or a half below demoteHalf, demotes the hand, and an overall score below
+ * veryRough demotes it by the larger step. */
+struct PassThresholds
+{
+	double cleanPass = 0.0;
+	double fastTrack = 0.0;
+	double demoteOverall = 0.0;
+	double demoteHalf = 0.0;
+	double veryRough = 0.0;
+};
+
+/** The set of plays scored on their presses alone, the constants above. */
+constexpr PassThresholds tapPassThresholds = {
+	cleanPassWifeMin,  fastTrackWifeMin,	   demoteOverallWifeMin,
+	demoteHalfWifeMin, demoteVeryRoughWifeMax,
+};
+
+/** The set of plays scored with timed releases, the constants above. */
+constexpr PassThresholds timedReleasePassThresholds = {
+	timedReleaseCleanPassWifeMin,	  timedReleaseFastTrackWifeMin,
+	timedReleaseDemoteOverallWifeMin, timedReleaseDemoteHalfWifeMin,
+	timedReleaseVeryRoughWifeMax,
+};
+
+/** The set the rules apply to an attempt scored with this ruleset family:
+ * timed releases for Wife3Ln, the tap set for every other family. Returned by
+ * value so every unit reads the same numbers. */
+constexpr auto
+passThresholdsFor(RulesetEngine::Family scoring) -> PassThresholds
+{
+	return scoring == RulesetEngine::Family::Wife3Ln
+			 ? timedReleasePassThresholds
+			 : tapPassThresholds;
+}
 
 /** One point of the tempo-to-rating mapping. Between two points the rating is
  * linear in the tempo; outside the first and last point it is flat. Points are
