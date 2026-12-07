@@ -1733,9 +1733,10 @@ testCatalogChart(const PointsFn& points, const std::string& label)
 }
 
 // The family named in an attempt is the family of the chart's own version. The
-// shipped table holds first versions only, so the same chart marked as a later
-// version has no family there and its attempt has no family name; the
-// families of a table with several versions are checked in the catalog test.
+// shipped Left Trill has a first version only, so the same chart marked as a
+// later version has no family there and its attempt has no family name. The
+// shipped Two-Hand Trills and Jumptrills have two versions, and each play names
+// the family of the version it was played on.
 void
 testFamilyNameFollowsTheVersion(const PointsFn& points,
 								const std::string& label)
@@ -1782,6 +1783,56 @@ testFamilyNameFollowsTheVersion(const PointsFn& points,
 				   std::string("trill"),
 				   label + " earlier version pillar");
 		checkEqual(old[0].bpm, 120, label + " earlier version tempo");
+	}
+
+	// Two pillars have a second version in the shipped table. A play of either
+	// version names the family of the version it was played on, and a play of
+	// the first version, which is no longer current, counts for the same
+	// pillar as one of the second.
+	struct Versioned
+	{
+		const char* pillarId;
+		const char* firstStem;
+		const char* secondStem;
+	};
+	const Versioned versioned[] = {
+		{ "twohandtrill", "Two-Hand Trills", "Two-Hand Trills V2" },
+		{ "jumptrill", "Jumptrills", "Jumptrills V2" },
+	};
+	for (const auto& pillar : versioned) {
+		for (const int version : { 1, 2 }) {
+			const Benchmark::Chart* chart = nullptr;
+			for (const auto& candidate : catalog) {
+				if (candidate.pillarId == pillar.pillarId &&
+					candidate.hand == "both" && candidate.bpm == 120 &&
+					candidate.version == version) {
+					chart = &candidate;
+				}
+			}
+			const auto at = label + " " + pillar.pillarId + " version " +
+							std::to_string(version);
+			check(chart != nullptr, at + " chart exists");
+			if (chart == nullptr) {
+				continue;
+			}
+			checkEqual(chart->current, version == 2, at + " is current");
+			const auto play =
+			  facts("S_versions", 0.99, "Tier02", chart->totalNotes);
+			const auto attempts =
+			  evaluatePlay(play, *chart, std::nullopt, points);
+			checkEqual(
+			  attempts.size(), std::size_t{ 2 }, at + " attempt count");
+			for (const auto& attempt : attempts) {
+				checkEqual(attempt.familyName,
+						   std::string(version == 1 ? pillar.firstStem
+													: pillar.secondStem),
+						   at + " family name");
+				checkEqual(attempt.pillarId,
+						   std::string(pillar.pillarId),
+						   at + " pillar");
+				checkEqual(attempt.bpm, 120, at + " tempo");
+			}
+		}
 	}
 }
 
@@ -3113,9 +3164,10 @@ testCatalogTimedReleaseHalvesAreSeparable()
 		check(halvesSeparable(chart, 1.0 + rateTolerance),
 			  "the halves of " + chart.title + " can be told apart");
 	}
-	checkEqual(timed, std::size_t{ 1431 }, "charts scored with timed releases");
+	// 160 of the 222 families hold long notes and 62 do not, 53 charts each.
+	checkEqual(timed, std::size_t{ 8480 }, "charts scored with timed releases");
 	checkEqual(
-	  pressOnly, std::size_t{ 1060 }, "charts scored on presses alone");
+	  pressOnly, std::size_t{ 3286 }, "charts scored on presses alone");
 }
 
 void
