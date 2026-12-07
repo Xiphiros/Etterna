@@ -6,6 +6,7 @@
 #include "TrainingTypes.h"
 
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,9 +39,15 @@
  * replay only the saved accuracy and the completion are known, and the other
  * measured fields keep their defaults.
  *
- * This unit includes only the C++ standard library and the Training and
- * Benchmark headers above. The measurement is a pure function of its input: no
- * global state, no locale, no clock. */
+ * A chart of a family that scores with timed releases
+ * (Benchmark::Chart::scoring is Wife3Ln) has its accuracy overall and per half
+ * judged by the standalone ruleset engine instead of from presses alone, see
+ * evaluateHandAttempt().
+ *
+ * This unit includes only the C++ standard library, the Training and Benchmark
+ * headers above and the ruleset engine, which it calls and which has to be
+ * linked with it. The measurement is a pure function of its input: no global
+ * state, no locale, no clock. */
 namespace Training {
 
 /** Points of one tap for an offset from its note: the engine's accuracy
@@ -53,6 +60,11 @@ using PointsFn = std::function<float(float offsetSeconds, float timingScale)>;
  * points divided by wife3MaxPoints for every note. */
 constexpr float wife3MaxPoints = 2.F;
 constexpr float wife3MissPoints = -5.5F;
+
+/** The offset of a benchmark chart's first beat from the start of its music, in
+ * seconds: the value the chart file is written with (#OFFSET). A play of a
+ * chart that scores with timed releases places its notes against this. */
+constexpr double chartBeatZeroOffsetSeconds = 0.0;
 
 /** A press further from its note than this does not hit it. */
 constexpr double replayHitWindowSeconds = 0.180;
@@ -142,6 +154,14 @@ struct Replay
 {
 	std::vector<ReplayEvent> events;
 	std::vector<ReplayMiss> misses;
+	/** The song offset the play was recorded with, in seconds: the engine
+	 * replay's song offset. NaN when it is not known, which reads as
+	 * chartBeatZeroOffsetSeconds, the chart's own. */
+	double songOffsetSeconds = std::numeric_limits<double>::quiet_NaN();
+	/** The player's global offset the play was recorded with, in seconds: the
+	 * engine replay's global offset. NaN or 0 when it is not known, which both
+	 * read as no global offset. */
+	double globalOffsetSeconds = 0.0;
 };
 
 /** Whether a play counts for progress: its group rate and its rate within
@@ -205,6 +225,34 @@ handColumns(const Benchmark::Chart& chart,
  * else, with a replay, the share of the hand's notes the replay judged (hits
  * and listed misses), else 1, or 0 for a "Failed" grade.
  *
+ * A chart that scores with timed releases (Wife3Ln) takes its three accuracy
+ * percents, overall and per half, from RulesetEngine::EvaluateReplay with the
+ * scoring of trainingPlayScoring(chart.scoring) and the play's rate; pointsFn
+ * is not used for them. The hand's notes enter the engine once each, a long
+ * note as a head with its tail, on the clock of the replay: the note row over
+ * 48 rows per beat at the chart's tempo, counted from the first beat, plus the
+ * shift the engine gives the notes of a saved play, which is
+ * (chartBeatZeroOffsetSeconds - Replay::songOffsetSeconds) - rate *
+ * Replay::globalOffsetSeconds, with the fallbacks named on those fields. The
+ * engine scales its windows by the rate; the row times are not. The hand's
+ * press and release events enter as they were recorded, unshifted. Each half is
+ * judged on its own notes and the events of its stretch of the play (the cut
+ * between two halves lies half way through the rest between them, which has to
+ * be wider than twice the reach of a judgment, see halvesSeparable()), and the
+ * overall percent is the points of both halves over their maximum together, so
+ * the three percents agree. A half with no notes scores 0. Everything else
+ * measured here (column metrics, finger measures, order swaps, completion, hits
+ * per half) keeps being measured from presses, a long note's head counting as
+ * its press.
+ *
+ * A play of such a chart that cannot be judged with timed releases has no
+ * trustworthy percent: its overall and half percents are NaN, which the rules
+ * ignore (neither a pass nor a demotion). That is a play without a replay, one
+ * whose replay holds no release event of any key, and one of a chart whose
+ * halves cannot be separated. A hand with no events of its own in a replay that
+ * holds releases is judged, with every note missed. A chart of any other
+ * scoring family is measured as described above, unchanged.
+ *
  * playerCenterKeyHand is the player's setting, see centerKeyOwner().
  * pointsFn must not be empty. */
 auto
@@ -215,6 +263,18 @@ evaluateHandAttempt(
   const std::optional<Replay>& replay,
   const PointsFn& pointsFn,
   std::string_view playerCenterKeyHand = defaultCenterKeyHand) -> ScoreAttempt;
+
+/** Whether the halves of the chart can be judged apart when its plays are
+ * scored with timed releases at this rate: at every change of half the rest
+ * between the end of the earlier notes and the head that starts the other half
+ * is wider than twice the longest time an event can lie from the note it is
+ * judged against, 1.5 hit windows for a release after its tail and one for a
+ * press before its head, scaled by the rate. A long note that spans the change
+ * leaves no rest. Any hand of the chart is separable when the whole chart is.
+ * True for a chart without a layout, which has no halves to separate; false for
+ * a chart with a layout and no usable tempo. */
+auto
+halvesSeparable(const Benchmark::Chart& chart, double rate = 1.0) -> bool;
 
 /** Measures every hand of a counted play, in handsForChart() order. A play
  * that isCountedPlay() rejects gives no attempts. Neither does a play of a
