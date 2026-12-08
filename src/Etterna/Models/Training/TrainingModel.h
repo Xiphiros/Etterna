@@ -12,8 +12,8 @@
 #include <vector>
 
 /* The rules that turn a player's attempts on the benchmark charts into each
- * hand's working tempo per pillar, the four-key tap rating, the seven-key
- * tap rating, and the separate long note rating per key mode.
+ * hand's working tempo per pillar, the four-key rating, and the seven-key
+ * rating.
  *
  * A hand moves up one step after clean passes on passDaysToAdvance distinct
  * play days at its working tempo, or one very clean play. It moves down on a
@@ -302,8 +302,7 @@ struct EvaluationResult
 	/** Per pillar id, the attempts of that pillar in evaluation order with
 	 * qualifiesPass, triggersDemote and verdict filled in. Every id in
 	 * pillarIds is present, possibly with an empty list. Attempts of other
-	 * pillars are not here: they are in attemptsByLayout or
-	 * attemptsByUnrated, or dropped. */
+	 * pillars are not here: they are in attemptsByLayout, or dropped. */
 	std::map<std::string, std::vector<ScoreAttempt>> attemptsByPillar;
 	/** One summary per entry of layoutPillarDefs, in that order, always all of
 	 * them: an entry without attempts stands at the lowest tempo. Each is the
@@ -314,23 +313,9 @@ struct EvaluationResult
 	std::vector<PillarSummary> layoutPillars;
 	/** Per entry id (layoutPillarId), the attempts of that entry in evaluation
 	 * order with qualifiesPass, triggersDemote and verdict filled in. Every
-	 * entry of layoutPillarDefs is present, possibly with an empty list. */
+	 * entry of layoutPillarDefs is present, possibly with an empty list. An
+	 * attempt that matches no pillar and no layout entry is dropped. */
 	std::map<std::string, std::vector<ScoreAttempt>> attemptsByLayout;
-	/** One summary per entry of unratedPillarDefs, in that order, always all of
-	 * them: an entry without attempts stands at the lowest tempo. Each is the
-	 * attempts of one long note pillar and center-key hand evaluated as one
-	 * left/right pair by the rules of a pillar, with the numbers of each
-	 * attempt's scoring family, and its centerKeyHand set. Each keeps its own
-	 * workingRating, peakRating and rankIndex on the same tempo line, while
-	 * never counting toward result.rating or layoutRatingSummary(); their
-	 * separate summary is longNoteRatingSummary(). */
-	std::vector<PillarSummary> unratedPillars;
-	/** Per entry id (layoutPillarId), the attempts of that entry in evaluation
-	 * order with qualifiesPass, triggersDemote and verdict filled in. Every
-	 * entry of unratedPillarDefs is present, possibly with an empty list. An
-	 * attempt that matches no pillar, no layout entry and no unrated entry is
-	 * dropped. */
-	std::map<std::string, std::vector<ScoreAttempt>> attemptsByUnrated;
 };
 
 /** Replays the attempts of each pillar in time order through the rules.
@@ -346,13 +331,12 @@ struct EvaluationResult
  *
  * An attempt of a pillar in pillarIds counts in that pillar. Any other
  * attempt counts in the layout entry whose pillar id and center-key hand equal
- * its pillarId and centerKeyHand, else in the unrated entry that matches the
- * same way, and is dropped when none does. Each layout entry and each unrated
+ * its pillarId and centerKeyHand, and is dropped when none does. Each layout
  * entry is replayed through the same rules as a pillar, so its two hands keep
  * their tempos within one step of each other and the play-day rule applies per
  * entry and hand. The four-key pillars, their attempts and the overall rating
- * do not depend on seven-key or unrated attempts. The result never depends on
- * the player's center key setting: every entry is always evaluated. */
+ * do not depend on seven-key attempts. The result never depends on the
+ * player's center key setting: every entry is always evaluated. */
 auto
 evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
   -> EvaluationResult;
@@ -369,18 +353,6 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour = 0)
 auto
 layoutRatingSummary(const EvaluationResult& result,
 					std::string_view centerKeyHand) -> RatingSummary;
-
-/** The long note rating of a result for one key mode: computeRatingSummary()
- * over the entries of result.unratedPillars whose keyMode matches and that are
- * played under centerKeyHand (entries with an empty centerKeyHand or matching
- * validCenterKeyHand(centerKeyHand)): 28 entries in four keys, 41 in-use
- * entries in seven keys. Kept separate from result.rating and
- * layoutRatingSummary(). An unknown key mode gives the floor rating. */
-auto
-longNoteRatingSummary(const EvaluationResult& result,
-					  std::string_view keyMode,
-					  std::string_view centerKeyHand = defaultCenterKeyHand)
-  -> RatingSummary;
 
 } // namespace Training
 
