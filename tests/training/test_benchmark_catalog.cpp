@@ -3,14 +3,12 @@
 // Standalone test of the benchmark catalog: the key modes, the loop parser, the
 // layout, and the chart keys against tests/training/benchmark_keys.tsv,
 // tests/training/benchmark_keys_added.tsv and, for the seven-key charts,
-// tests/training/benchmark_keys_7k.tsv. The families that hold long notes, and
-// their charts, follow the tap families in the catalog and have their own
-// checks and the key list tests/training/benchmark_keys_long.tsv. Those 47
-// families are the first of the table and their 2491 charts the first of the
-// catalog; they stay exactly as they are. The families appended after them are
-// checked against tests/training/benchmark_keys_appended.tsv, written by a
-// model of the catalog that does not share the engine's code. Run from the
-// repository root.
+// tests/training/benchmark_keys_7k.tsv. Those 20 tap families are the first of
+// the table and their 1060 charts the first of the catalog; they stay as they
+// are. The 78 tap families appended after them are checked against
+// tests/training/benchmark_keys_appended.tsv. Standalone long-note loop parser
+// and hold-key tests remain on synthetic fixtures. Run from the repository
+// root.
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "sha1_for_tests.h"
@@ -30,23 +28,24 @@ namespace {
 
 int failures = 0;
 
-// The table starts with the 47 families of the first catalog: the 20 that are
-// scored on presses alone, then the 27 that hold long notes. The families
-// appended after them are 175; every family has a chart at each of the 53
-// tempos.
+// The table starts with the 20 tap families of the first catalog, followed by
+// 78 appended tap families (42 initial + 36 reordered versions). Every family
+// has a chart at each of the 53 tempos.
 constexpr size_t tempoCount = 53;
 constexpr size_t tapFamilyCount = 20;
 constexpr size_t tapChartCount = tapFamilyCount * tempoCount;
-constexpr size_t longNoteFamilyCount = 27;
-constexpr size_t longNoteChartCount = longNoteFamilyCount * tempoCount;
-constexpr size_t builtFamilyCount = tapFamilyCount + longNoteFamilyCount;
-constexpr size_t builtChartCount = tapChartCount + longNoteChartCount;
-constexpr size_t appendedFamilyCount = 175;
+constexpr size_t builtFamilyCount = tapFamilyCount;
+constexpr size_t builtChartCount = tapChartCount;
+constexpr size_t appendedFamilyCount = 78;
 constexpr size_t appendedChartCount = appendedFamilyCount * tempoCount;
 constexpr size_t allFamilyCount = builtFamilyCount + appendedFamilyCount;
 constexpr size_t allChartCount = builtChartCount + appendedChartCount;
-static_assert(allFamilyCount == 222 && allChartCount == 11766,
-			  "the catalog holds 222 families and 11766 charts");
+constexpr size_t currentFamilyCount = 60;
+constexpr size_t earlierFamilyCount = 38;
+static_assert(allFamilyCount == 98 && allChartCount == 5194 &&
+				currentFamilyCount + earlierFamilyCount == allFamilyCount,
+			  "the catalog holds 98 families (60 current, 38 earlier) and "
+			  "5194 charts");
 
 void
 check(bool ok, const std::string& what)
@@ -349,43 +348,36 @@ testLayoutOfSyntheticFamily()
 	checkEqual(unknownChart.keyMode, "9k", "a chart keeps its family's mode");
 }
 
-// A family names the ruleset family its plays are scored with and its charts
-// carry it. Of the first 47 families the first twenty score on presses alone
-// and the 27 after them, which hold long notes, score with timed releases. Of
-// the families after those, the ones that hold a long note score with timed
-// releases and the others on presses alone.
+// Every shipped catalog family and chart uses osu! Lazer scoring (zero Wife3Ln
+// catalog families). Explicit scoring overrides still carry onto synthetic
+// charts.
 void
 testScoringFamily()
 {
 	const auto& families = Benchmark::families();
-	for (size_t f = 0; f < families.size(); ++f) {
-		auto holdsLongNote = f >= tapFamilyCount;
-		if (f >= builtFamilyCount) {
-			holdsLongNote = false;
-			for (const auto& section : families[f].sections) {
-				holdsLongNote =
-				  holdsLongNote || section.loop.find('{') != std::string::npos;
-			}
+	size_t longNoteFamilies = 0;
+	for (const auto& family : families) {
+		if (family.scoring == RulesetEngine::Family::Wife3Ln) {
+			++longNoteFamilies;
 		}
-		const auto want = holdsLongNote ? RulesetEngine::Family::Wife3Ln
-										: RulesetEngine::Family::Wife3;
-		check(families[f].scoring == want,
-			  "family " + families[f].titleStem + " has its scoring family");
+		check(family.scoring == RulesetEngine::Family::OsuManiaLazer,
+			  "family " + family.titleStem + " uses osu! Lazer scoring");
+		for (const auto& section : family.sections) {
+			check(section.loop.find('{') == std::string::npos,
+				  "catalog family has no long notes: " + family.titleStem);
+		}
 	}
+	checkEqual(longNoteFamilies, size_t(0), "zero Wife3Ln catalog families");
 	const auto charts = Benchmark::buildCatalog(Benchmark::Sha1HexFn());
-	for (size_t i = 0; i < charts.size(); ++i) {
-		auto want = families[i / tempoCount].scoring;
-		if (i < builtChartCount) {
-			want = i < tapChartCount ? RulesetEngine::Family::Wife3
-									 : RulesetEngine::Family::Wife3Ln;
-		}
-		check(charts[i].scoring == want,
-			  "chart " + charts[i].title + " has its scoring family");
+	for (const auto& chart : charts) {
+		check(chart.scoring == RulesetEngine::Family::OsuManiaLazer,
+			  "chart " + chart.title + " uses osu! Lazer scoring");
 	}
-	check(Benchmark::FamilyDef{}.scoring == RulesetEngine::Family::Wife3,
-		  "a default family is scored as Wife3");
-	check(Benchmark::Chart{}.scoring == RulesetEngine::Family::Wife3,
-		  "a default chart is scored as Wife3");
+	check(Benchmark::FamilyDef{}.scoring ==
+			RulesetEngine::Family::OsuManiaLazer,
+		  "a default family is scored as OsuManiaLazer");
+	check(Benchmark::Chart{}.scoring == RulesetEngine::Family::OsuManiaLazer,
+		  "a default chart is scored as OsuManiaLazer");
 
 	Benchmark::FamilyDef family;
 	family.pillarId = "held";
@@ -827,15 +819,21 @@ testAddedFamilies(const std::vector<Benchmark::Chart>& catalog)
 			  chart.title, "Left Anchors 065 BPM", "title of the left anchors");
 		}
 		if (chart.pillarId == "twohandtrill" && chart.bpm == 300) {
+			const auto want = chart.version == 1
+								? std::string("twohandtrill-both-300")
+								: "twohandtrill-both-v" +
+									std::to_string(chart.version) + "-300";
 			checkEqual(Benchmark::chartFolderName(chart),
-					   chart.version == 1 ? "twohandtrill-both-300"
-										  : "twohandtrill-both-v2-300",
+					   want,
 					   "folder of the two-hand trills at 300");
 		}
 		if (chart.pillarId == "jumptrill" && chart.bpm == 60) {
+			const auto want =
+			  chart.version == 1
+				? std::string("jumptrill-both-060")
+				: "jumptrill-both-v" + std::to_string(chart.version) + "-060";
 			checkEqual(Benchmark::chartFolderName(chart),
-					   chart.version == 1 ? "jumptrill-both-060"
-										  : "jumptrill-both-v2-060",
+					   want,
 					   "folder of the jumptrills at 60");
 		}
 	}
@@ -1172,7 +1170,7 @@ testSevenKeyFixture(const Benchmark::CatalogIndex& index)
 	for (size_t i = 0; i < tapChartCount && i < index.charts.size(); ++i) {
 		const auto& chart = index.charts[i];
 		if (chart.keyMode == "4k" ||
-			chart.scoring != RulesetEngine::Family::Wife3) {
+			chart.scoring != RulesetEngine::Family::OsuManiaLazer) {
 			continue;
 		}
 		++sevenKeyCharts;
@@ -1791,7 +1789,7 @@ testShippedLoopsAreValid()
 					LoopError::none,
 				  "section " + where + " is accepted");
 		}
-		if (family.scoring != RulesetEngine::Family::Wife3) {
+		if (family.scoring != RulesetEngine::Family::OsuManiaLazer) {
 			continue;
 		}
 		const auto layout = Benchmark::buildLayout(family);
@@ -1804,1059 +1802,6 @@ testShippedLoopsAreValid()
 				  "a shipped note is a tap: " + family.titleStem);
 		}
 	}
-}
-
-// ---- Families that hold long notes
-// --------------------------------------------
-
-using Names = std::vector<std::string>;
-using Counts = std::vector<int>;
-
-// One family as its design states it, written by hand: a change to a loop's
-// length, repetitions, bars or keys fails here even when its chart keys are
-// re-pinned. The rows themselves, long notes and rests alike, are pinned by
-// the key list: its chart keys hold the lengths and its notes_sha1, which the
-// chart writer test checks, every row. testStaggeredPressLayout and
-// testSixtyFourRowLoopLayout check two families against rows written by hand.
-struct ExpectedLongNoteFamily
-{
-	std::string pillarId;
-	std::string hand;
-	std::string centerKeyHand;
-	std::string titleStem;
-	std::string keyMode;
-	// The sections of half 1 in design order; half 2 holds the same sections in
-	// reverse order.
-	Names names;
-	// Rows of the loop and repetitions of it in each of those sections.
-	Counts loopRows;
-	Counts repetitions;
-	int bars;
-	// Bars of notes in the whole chart: every section of both halves.
-	int barsOfNotes;
-	// The columns the family plays, lowest first.
-	Counts columns;
-};
-
-auto
-sameCount(const Names& names, int value) -> Counts
-{
-	return Counts(names.size(), value);
-}
-
-auto
-expectedLongNoteFamilies() -> std::vector<ExpectedLongNoteFamily>
-{
-	const Names fingers = { "Middle finger", "Index finger" };
-	const Names chord = { "Middle and index" };
-	const Names releaseOrders = { "Index, then middle", "Middle, then index" };
-	const Names pressOrders = { "Middle and index", "Index and middle" };
-	const Names ends = { "Right hand lets go first",
-						 "Left hand lets go first" };
-	const Names fingers3 = { "Ring finger", "Middle finger", "Index finger" };
-	const Names fingers4 = {
-		"Ring finger", "Middle finger", "Index finger", "Thumb"
-	};
-	const Names chords3 = {
-		"Ring and middle", "Middle and index", "Ring and index", "All three"
-	};
-	const Names chords4 = { "Ring and middle, then index and thumb",
-							"Ring and index, then middle and thumb",
-							"Ring and thumb, then middle and index",
-							"Ring, middle and thumb",
-							"Ring, index and thumb",
-							"Middle, index and thumb",
-							"Ring, middle and index",
-							"All four" };
-	const Names release3 = { "Ring finger lets go first",
-							 "Middle finger lets go first",
-							 "Index finger lets go first" };
-	const Names release4 = { "Ring finger lets go first",
-							 "Middle finger lets go first",
-							 "Index finger lets go first",
-							 "Thumb lets go first" };
-	const Names press3 = { "Ring finger goes down first",
-						   "Middle finger goes down first",
-						   "Index finger goes down first" };
-	const Names press4 = { "Ring finger goes down first",
-						   "Middle finger goes down first",
-						   "Index finger goes down first",
-						   "Thumb goes down first" };
-
-	const Counts leftTwo = { 0, 1 };
-	const Counts rightTwo = { 2, 3 };
-	const Counts allFour = { 0, 1, 2, 3 };
-	const Counts leftThree = { 0, 1, 2 };
-	const Counts rightThree = { 4, 5, 6 };
-	const Counts leftFour = { 0, 1, 2, 3 };
-	const Counts rightFour = { 3, 4, 5, 6 };
-	const Counts allSeven = { 0, 1, 2, 3, 4, 5, 6 };
-	// Three sections of two chords and five of one fill a bar's worth of rows
-	// twice and four times.
-	const Counts chordsFourRows = { 16, 16, 16, 8, 8, 8, 8, 8 };
-	const Counts chordsFourReps = { 2, 2, 2, 4, 4, 4, 4, 4 };
-
-	return {
-		{ "release",
-		  "left",
-		  "",
-		  "Left Release",
-		  "4k",
-		  fingers,
-		  sameCount(fingers, 8),
-		  sameCount(fingers, 16),
-		  8,
-		  32,
-		  leftTwo },
-		{ "release",
-		  "right",
-		  "",
-		  "Right Release",
-		  "4k",
-		  fingers,
-		  sameCount(fingers, 8),
-		  sameCount(fingers, 16),
-		  8,
-		  32,
-		  rightTwo },
-		{ "longchord",
-		  "left",
-		  "",
-		  "Left Long Chord",
-		  "4k",
-		  chord,
-		  sameCount(chord, 8),
-		  sameCount(chord, 32),
-		  16,
-		  32,
-		  leftTwo },
-		{ "longchord",
-		  "right",
-		  "",
-		  "Right Long Chord",
-		  "4k",
-		  chord,
-		  sameCount(chord, 8),
-		  sameCount(chord, 32),
-		  16,
-		  32,
-		  rightTwo },
-		{ "staggeredrelease",
-		  "left",
-		  "",
-		  "Left Staggered Release",
-		  "4k",
-		  releaseOrders,
-		  sameCount(releaseOrders, 8),
-		  sameCount(releaseOrders, 16),
-		  8,
-		  32,
-		  leftTwo },
-		{ "staggeredrelease",
-		  "right",
-		  "",
-		  "Right Staggered Release",
-		  "4k",
-		  releaseOrders,
-		  sameCount(releaseOrders, 8),
-		  sameCount(releaseOrders, 16),
-		  8,
-		  32,
-		  rightTwo },
-		{ "staggeredpress",
-		  "left",
-		  "",
-		  "Left Staggered Press",
-		  "4k",
-		  pressOrders,
-		  sameCount(pressOrders, 8),
-		  sameCount(pressOrders, 16),
-		  8,
-		  32,
-		  leftTwo },
-		{ "staggeredpress",
-		  "right",
-		  "",
-		  "Right Staggered Press",
-		  "4k",
-		  pressOrders,
-		  sameCount(pressOrders, 8),
-		  sameCount(pressOrders, 16),
-		  8,
-		  32,
-		  rightTwo },
-		{ "staggeredends",
-		  "both",
-		  "",
-		  "Staggered Ends",
-		  "4k",
-		  ends,
-		  sameCount(ends, 12),
-		  sameCount(ends, 12),
-		  9,
-		  36,
-		  allFour },
-
-		{ "release7k",
-		  "left",
-		  "right",
-		  "Left Release 7K",
-		  "7k",
-		  fingers3,
-		  sameCount(fingers3, 8),
-		  sameCount(fingers3, 12),
-		  6,
-		  36,
-		  leftThree },
-		{ "release7k",
-		  "left",
-		  "left",
-		  "Left Release 7K Center",
-		  "7k",
-		  fingers4,
-		  sameCount(fingers4, 8),
-		  sameCount(fingers4, 8),
-		  4,
-		  32,
-		  leftFour },
-		{ "release7k",
-		  "right",
-		  "left",
-		  "Right Release 7K",
-		  "7k",
-		  fingers3,
-		  sameCount(fingers3, 8),
-		  sameCount(fingers3, 12),
-		  6,
-		  36,
-		  rightThree },
-		{ "release7k",
-		  "right",
-		  "right",
-		  "Right Release 7K Center",
-		  "7k",
-		  fingers4,
-		  sameCount(fingers4, 8),
-		  sameCount(fingers4, 8),
-		  4,
-		  32,
-		  rightFour },
-		{ "longchord7k",
-		  "left",
-		  "right",
-		  "Left Long Chord 7K",
-		  "7k",
-		  chords3,
-		  sameCount(chords3, 8),
-		  sameCount(chords3, 8),
-		  4,
-		  32,
-		  leftThree },
-		{ "longchord7k",
-		  "left",
-		  "left",
-		  "Left Long Chord 7K Center",
-		  "7k",
-		  chords4,
-		  chordsFourRows,
-		  chordsFourReps,
-		  2,
-		  32,
-		  leftFour },
-		{ "longchord7k",
-		  "right",
-		  "left",
-		  "Right Long Chord 7K",
-		  "7k",
-		  chords3,
-		  sameCount(chords3, 8),
-		  sameCount(chords3, 8),
-		  4,
-		  32,
-		  rightThree },
-		{ "longchord7k",
-		  "right",
-		  "right",
-		  "Right Long Chord 7K Center",
-		  "7k",
-		  chords4,
-		  chordsFourRows,
-		  chordsFourReps,
-		  2,
-		  32,
-		  rightFour },
-		{ "staggeredrelease7k",
-		  "left",
-		  "right",
-		  "Left Staggered Release 7K",
-		  "7k",
-		  release3,
-		  sameCount(release3, 16),
-		  sameCount(release3, 6),
-		  6,
-		  36,
-		  leftThree },
-		{ "staggeredrelease7k",
-		  "left",
-		  "left",
-		  "Left Staggered Release 7K Center",
-		  "7k",
-		  release4,
-		  sameCount(release4, 64),
-		  sameCount(release4, 1),
-		  4,
-		  32,
-		  leftFour },
-		{ "staggeredrelease7k",
-		  "right",
-		  "left",
-		  "Right Staggered Release 7K",
-		  "7k",
-		  release3,
-		  sameCount(release3, 16),
-		  sameCount(release3, 6),
-		  6,
-		  36,
-		  rightThree },
-		{ "staggeredrelease7k",
-		  "right",
-		  "right",
-		  "Right Staggered Release 7K Center",
-		  "7k",
-		  release4,
-		  sameCount(release4, 64),
-		  sameCount(release4, 1),
-		  4,
-		  32,
-		  rightFour },
-		{ "staggeredpress7k",
-		  "left",
-		  "right",
-		  "Left Staggered Press 7K",
-		  "7k",
-		  press3,
-		  sameCount(press3, 16),
-		  sameCount(press3, 6),
-		  6,
-		  36,
-		  leftThree },
-		{ "staggeredpress7k",
-		  "left",
-		  "left",
-		  "Left Staggered Press 7K Center",
-		  "7k",
-		  press4,
-		  sameCount(press4, 64),
-		  sameCount(press4, 1),
-		  4,
-		  32,
-		  leftFour },
-		{ "staggeredpress7k",
-		  "right",
-		  "left",
-		  "Right Staggered Press 7K",
-		  "7k",
-		  press3,
-		  sameCount(press3, 16),
-		  sameCount(press3, 6),
-		  6,
-		  36,
-		  rightThree },
-		{ "staggeredpress7k",
-		  "right",
-		  "right",
-		  "Right Staggered Press 7K Center",
-		  "7k",
-		  press4,
-		  sameCount(press4, 64),
-		  sameCount(press4, 1),
-		  4,
-		  32,
-		  rightFour },
-		{ "staggeredends7k",
-		  "both",
-		  "left",
-		  "Staggered Ends 7K Center Left",
-		  "7k",
-		  ends,
-		  sameCount(ends, 12),
-		  sameCount(ends, 12),
-		  9,
-		  36,
-		  allSeven },
-		{ "staggeredends7k",
-		  "both",
-		  "right",
-		  "Staggered Ends 7K Center Right",
-		  "7k",
-		  ends,
-		  sameCount(ends, 12),
-		  sameCount(ends, 12),
-		  9,
-		  36,
-		  allSeven },
-	};
-}
-
-void
-testLongNoteFamilies(const Benchmark::CatalogIndex& index)
-{
-	const auto expectedFamilies = expectedLongNoteFamilies();
-	const auto& families = Benchmark::families();
-	checkEqual(expectedFamilies.size(),
-			   longNoteFamilyCount,
-			   "long note families in the table of expectations");
-	// These are the 27 families that follow the first 20 in the table; the
-	// families appended after them are checked in testAppendedFamilies.
-	checkEqual(tapFamilyCount + expectedFamilies.size(),
-			   builtFamilyCount,
-			   "the long note families follow the tap families");
-	check(families.size() >= builtFamilyCount,
-		  "the table keeps its first families");
-	if (families.size() < builtFamilyCount) {
-		return;
-	}
-
-	for (size_t f = 0; f < expectedFamilies.size(); ++f) {
-		const auto& expected = expectedFamilies[f];
-		const auto& family = families[tapFamilyCount + f];
-		const auto label = expected.titleStem;
-		checkEqual(family.pillarId, expected.pillarId, "pillar of " + label);
-		checkEqual(family.hand, expected.hand, "hand of " + label);
-		checkEqual(family.centerKeyHand,
-				   expected.centerKeyHand,
-				   "center-key hand of " + label);
-		checkEqual(family.titleStem, expected.titleStem, "title stem " + label);
-		checkEqual(family.keyMode, expected.keyMode, "key mode of " + label);
-		checkEqual(family.leadInBars, 1, "lead-in bars of " + label);
-		checkEqual(family.restBars, 1, "rest bars of " + label);
-		check(family.scoring == RulesetEngine::Family::Wife3Ln,
-			  "timed release scoring of " + label);
-		// The four-key families come before the seven-key ones.
-		checkEqual(family.keyMode == "4k", f < 9, "order of " + label);
-
-		const auto* mode = Benchmark::findKeyMode(family.keyMode);
-		check(mode != nullptr, "key mode exists for " + label);
-		const auto n = expected.names.size();
-		checkEqual(
-		  expected.loopRows.size(), n, "loop rows listed for " + label);
-		checkEqual(
-		  expected.repetitions.size(), n, "repetitions listed for " + label);
-		checkEqual(family.sections.size(), 2 * n, "sections of " + label);
-		checkEqual(static_cast<int>(2 * n) * expected.bars,
-				   expected.barsOfNotes,
-				   "bars of notes of " + label);
-		if (mode == nullptr || family.sections.size() != 2 * n ||
-			expected.loopRows.size() != n || expected.repetitions.size() != n) {
-			continue;
-		}
-
-		// Half 1 plays the design in order and half 2 plays it in reverse, each
-		// section with the loop of its design section.
-		for (size_t s = 0; s < 2 * n; ++s) {
-			const auto& section = family.sections[s];
-			const auto design = s < n ? s : 2 * n - 1 - s;
-			const auto where = label + " section " + std::to_string(s);
-			checkEqual(
-			  section.name, expected.names[design], "name of " + where);
-			checkEqual(section.half, s < n ? 1 : 2, "half of " + where);
-			checkEqual(section.bars, expected.bars, "bars of " + where);
-			checkEqual(section.loop,
-					   family.sections[design].loop,
-					   "loop of " + where + " is its design section's");
-			checkEqual(Benchmark::parseLoop(section.loop, mode->columns).size(),
-					   static_cast<size_t>(expected.loopRows[design]),
-					   "rows of the loop of " + where);
-			checkEqual(section.bars * Benchmark::rowsPerBar,
-					   expected.loopRows[design] * expected.repetitions[design],
-					   "whole repetitions in " + where);
-			check(Benchmark::checkLoop(section.loop, mode->columns) ==
-					LoopError::none,
-				  "loop of " + where + " is accepted");
-			check(Benchmark::checkSection(section, mode->columns) ==
-					LoopError::none,
-				  "section " + where + " is accepted");
-		}
-
-		const auto layout = Benchmark::buildLayout(family);
-		const auto restRow =
-		  std::string(static_cast<size_t>(mode->columns), '0');
-		const auto sectionRows = expected.bars * Benchmark::rowsPerBar;
-		const auto totalBars = 1 + static_cast<int>(2 * n) * expected.bars +
-							   static_cast<int>(2 * n) - 1;
-		checkEqual(layout.rows.size(),
-				   static_cast<size_t>(totalBars * Benchmark::rowsPerBar),
-				   "row count of " + label);
-		checkEqual(layout.sections.size(), 2 * n, "spans of " + label);
-		if (layout.sections.size() != 2 * n) {
-			continue;
-		}
-		std::vector<bool> inSection(layout.rows.size(), false);
-		for (size_t s = 0; s < 2 * n; ++s) {
-			const auto& span = layout.sections[s];
-			const auto where = label + " span " + std::to_string(s);
-			checkEqual(span.firstRow,
-					   Benchmark::rowsPerBar +
-						 static_cast<int>(s) *
-						   (sectionRows + Benchmark::rowsPerBar),
-					   "first row of " + where);
-			checkEqual(span.rowCount, sectionRows, "rows of " + where);
-			for (auto r = span.firstRow; r < span.firstRow + span.rowCount &&
-										 r < static_cast<int>(inSection.size());
-				 ++r) {
-				inSection[static_cast<size_t>(r)] = true;
-			}
-		}
-		for (size_t r = 0; r < layout.rows.size(); ++r) {
-			if (!inSection[r] && layout.rows[r] != restRow) {
-				check(false,
-					  "row " + std::to_string(r) + " outside the sections of " +
-						label + " is empty");
-				break;
-			}
-		}
-
-		// Notes: every one is the head of a long note that ends inside its
-		// section, each key that plays in a section holds the same number of
-		// long notes there, and the two halves hold the same number of notes.
-		std::vector<std::map<int, int>> perSection(2 * n);
-		int notesPerHalf[3] = {};
-		std::set<int> played;
-		for (const auto& note : layout.notes) {
-			check(note.durationNoteRows > 0 &&
-					note.durationNoteRows % Benchmark::noteRowsPerLine == 0 &&
-					note.noteRow % Benchmark::noteRowsPerLine == 0,
-				  "every note is a long note on the row grid in " + label);
-			const auto headRow = note.noteRow / Benchmark::noteRowsPerLine;
-			const auto tailRow = (note.noteRow + note.durationNoteRows) /
-								 Benchmark::noteRowsPerLine;
-			size_t s = 0;
-			while (s < 2 * n &&
-				   !(note.noteRow >= layout.sections[s].startNoteRow &&
-					 note.noteRow < layout.sections[s].endNoteRow)) {
-				++s;
-			}
-			check(s < 2 * n, "a note is inside a section of " + label);
-			if (s == 2 * n || tailRow >= static_cast<int>(layout.rows.size())) {
-				continue;
-			}
-			const auto& span = layout.sections[s];
-			check(tailRow < span.firstRow + span.rowCount,
-				  "no long note is open at the end of its section in " + label);
-			check(layout.rows[static_cast<size_t>(headRow)][static_cast<size_t>(
-					note.col)] == Benchmark::holdHeadCell &&
-					layout.rows[static_cast<size_t>(tailRow)]
-							   [static_cast<size_t>(note.col)] ==
-					  Benchmark::holdTailCell,
-				  "a long note has a head and a tail in " + label);
-			checkEqual(note.half, span.half, "note half in " + label);
-			++perSection[s][note.col];
-			if (note.half >= 1 && note.half <= 2) {
-				++notesPerHalf[note.half];
-			}
-			played.insert(note.col);
-		}
-		for (size_t s = 0; s < 2 * n; ++s) {
-			const auto where = label + " section " + std::to_string(s);
-			check(!perSection[s].empty(), "notes in " + where);
-			for (const auto& [col, count] : perSection[s]) {
-				checkEqual(count,
-						   perSection[s].begin()->second,
-						   "long notes on column " + std::to_string(col) +
-							 " in " + where);
-			}
-		}
-		check(notesPerHalf[1] > 0, "half 1 holds notes in " + label);
-		checkEqual(
-		  notesPerHalf[1], notesPerHalf[2], "notes per half of " + label);
-		check(played ==
-				std::set<int>(expected.columns.begin(), expected.columns.end()),
-			  "the columns that play in " + label);
-
-		int heads = 0;
-		int tails = 0;
-		for (const auto& row : layout.rows) {
-			heads += static_cast<int>(
-			  std::count(row.begin(), row.end(), Benchmark::holdHeadCell));
-			tails += static_cast<int>(
-			  std::count(row.begin(), row.end(), Benchmark::holdTailCell));
-			check(row.find(Benchmark::tapCell) == std::string::npos,
-				  "no tap in " + label);
-		}
-		checkEqual(heads,
-				   static_cast<int>(layout.notes.size()),
-				   "one head per note in " + label);
-		checkEqual(tails, heads, "one tail per head in " + label);
-
-		// The catalog holds 53 charts of the family at the tempos of the
-		// ladder, on the family's layout.
-		int count = 0;
-		for (const auto& chart : index.charts) {
-			if (chart.pillarId != expected.pillarId ||
-				chart.hand != expected.hand ||
-				chart.centerKeyHand != expected.centerKeyHand) {
-				continue;
-			}
-			++count;
-			checkEqual(chart.title,
-					   Benchmark::chartTitle(family, chart.bpm),
-					   "chart title of " + label);
-			checkEqual(
-			  chart.keyMode, expected.keyMode, "chart key mode " + label);
-			check(chart.scoring == RulesetEngine::Family::Wife3Ln,
-				  "chart scoring of " + label);
-			checkEqual(chart.totalNotes,
-					   static_cast<int>(layout.notes.size()),
-					   "chart notes of " + label);
-			check(chart.layout != nullptr && chart.layout->rows == layout.rows,
-				  "chart layout of " + chart.title);
-		}
-		checkEqual(count, 53, "charts of " + label);
-	}
-}
-
-auto
-oppositeOwner(const std::string& owner) -> std::string
-{
-	return owner == "left" ? "right" : owner == "right" ? "left" : "";
-}
-
-// A right-hand family is its left-hand family with every column k replaced by
-// the mode's last column minus k, section by section. A plain family (the
-// other hand owns the center key) and a family with the center key mirror
-// each other, so the partner of an owner is the other owner.
-void
-testLongNoteMirrors()
-{
-	using NoteTuple = std::tuple<int, int, int, int>;
-	// The notes as (row, column, half, length), column replaced by its mirror
-	// image when lastColumn is not negative; sorted, because a mirrored row
-	// lists its columns in the opposite order.
-	const auto notesOf = [](const Benchmark::Layout& layout, int lastColumn) {
-		std::vector<NoteTuple> notes;
-		for (const auto& note : layout.notes) {
-			notes.emplace_back(note.noteRow,
-							   lastColumn < 0 ? note.col
-											  : lastColumn - note.col,
-							   note.half,
-							   note.durationNoteRows);
-		}
-		std::sort(notes.begin(), notes.end());
-		return notes;
-	};
-
-	int mirroredBuilt = 0;
-	int mirroredAppended = 0;
-	const auto& families = Benchmark::families();
-	for (size_t f = tapFamilyCount; f < families.size(); ++f) {
-		const auto& right = families[f];
-		if (right.hand != "right") {
-			continue;
-		}
-		const auto label = right.titleStem;
-		const auto* left = Benchmark::findFamily(
-		  right.pillarId, "left", oppositeOwner(right.centerKeyHand));
-		check(left != nullptr, "a left family mirrors " + label);
-		const auto* mode = Benchmark::findKeyMode(right.keyMode);
-		if (left == nullptr || mode == nullptr) {
-			continue;
-		}
-		++(f < builtFamilyCount ? mirroredBuilt : mirroredAppended);
-		checkEqual(left->keyMode, right.keyMode, "mirror key mode of " + label);
-		checkEqual(left->sections.size(),
-				   right.sections.size(),
-				   "mirror sections of " + label);
-		const auto leftLayout = Benchmark::buildLayout(*left);
-		const auto rightLayout = Benchmark::buildLayout(right);
-		checkEqual(leftLayout.rows.size(),
-				   rightLayout.rows.size(),
-				   "mirror rows " + label);
-		checkEqual(leftLayout.sections.size(),
-				   rightLayout.sections.size(),
-				   "mirror spans of " + label);
-		if (leftLayout.rows.size() != rightLayout.rows.size() ||
-			leftLayout.sections.size() != rightLayout.sections.size()) {
-			continue;
-		}
-		for (size_t s = 0; s < leftLayout.sections.size(); ++s) {
-			const auto& l = leftLayout.sections[s];
-			const auto& r = rightLayout.sections[s];
-			check(l.name == r.name && l.half == r.half &&
-					l.firstRow == r.firstRow && l.rowCount == r.rowCount,
-				  "mirror section " + std::to_string(s) + " of " + label);
-		}
-		for (size_t r = 0; r < leftLayout.rows.size(); ++r) {
-			const auto& row = leftLayout.rows[r];
-			if (std::string(row.rbegin(), row.rend()) != rightLayout.rows[r]) {
-				check(false,
-					  "row " + std::to_string(r) + " mirrors in " + label);
-				break;
-			}
-		}
-		check(notesOf(leftLayout, mode->columns - 1) ==
-				notesOf(rightLayout, -1),
-			  "notes mirror in " + label);
-	}
-	// Four four-key pillars and four seven-key pillars with two layouts each.
-	checkEqual(mirroredBuilt, 4 + 8, "mirrored families of the first catalog");
-	// 14 four-key long note pillars, and seven-key pillars with two layouts
-	// each: 36 long note ones and 10 tap ones, whose right-hand families are
-	// told apart by the owner of the center key.
-	checkEqual(mirroredAppended, 14 + 36 + 10, "mirrored appended families");
-}
-
-// The key list of the long note charts: pillar, hand, key mode, owner of the
-// center key (empty for a four-key family), tempo, chart key, notes_sha1 and
-// note_lines, tab separated. The last two are checked against the written
-// chart files by the chart writer test.
-void
-testLongNoteFixture(const Benchmark::CatalogIndex& index)
-{
-	std::ifstream in("tests/training/benchmark_keys_long.tsv");
-	check(in.is_open(), "the long note key list opens");
-	std::set<std::string> seen;
-	std::string line;
-	while (std::getline(in, line)) {
-		if (line.empty() || line[0] == '#') {
-			continue;
-		}
-		// Every tab separates a field: the owner is empty for a four-key row.
-		std::vector<std::string> fields;
-		size_t from = 0;
-		while (true) {
-			const auto tab = line.find('\t', from);
-			fields.push_back(line.substr(from, tab - from));
-			if (tab == std::string::npos) {
-				break;
-			}
-			from = tab + 1;
-		}
-		if (fields.size() != 8) {
-			check(false, "long note key list row has 8 fields: " + line);
-			continue;
-		}
-		const auto* chart = Benchmark::findChart(index, fields[5]);
-		check(chart != nullptr, "long note key found: " + fields[5]);
-		check(seen.insert(fields[5]).second, "key listed once: " + fields[5]);
-		if (chart == nullptr) {
-			continue;
-		}
-		checkEqual(chart->pillarId, fields[0], "listed pillar " + fields[5]);
-		checkEqual(chart->hand, fields[1], "listed hand " + fields[5]);
-		checkEqual(chart->keyMode, fields[2], "listed key mode " + fields[5]);
-		checkEqual(
-		  chart->centerKeyHand, fields[3], "listed owner " + fields[5]);
-		checkEqual(
-		  std::to_string(chart->bpm), fields[4], "listed tempo " + fields[5]);
-		check(chart->scoring == RulesetEngine::Family::Wife3Ln,
-			  "a listed chart holds long notes: " + fields[5]);
-	}
-	checkEqual(seen.size(), longNoteChartCount, "long note key list rows");
-
-	// Every long note chart of the first catalog has its row; the long note
-	// charts appended later have theirs in their own list.
-	size_t charts = 0;
-	for (size_t i = tapChartCount;
-		 i < builtChartCount && i < index.charts.size();
-		 ++i) {
-		const auto& chart = index.charts[i];
-		if (chart.scoring != RulesetEngine::Family::Wife3Ln) {
-			continue;
-		}
-		++charts;
-		check(seen.count(chart.chartKey) == 1,
-			  "a row is pinned for " + chart.title);
-	}
-	checkEqual(charts, longNoteChartCount, "long note charts in the catalog");
-}
-
-// A chart is identified by its key, and the key reads the length of every long
-// note besides the keys pressed on each row and the tempo. These three pairs of
-// families press the same keys on the same rows and hold them for different
-// lengths: their rows without the lengths are equal and their keys differ.
-void
-testSamePressesDifferByLength(const Benchmark::CatalogIndex& index)
-{
-	// The rows that hold a stored note, with every tail read as an empty cell.
-	const auto storedRows = [](const Benchmark::Layout& layout) {
-		std::vector<std::string> stored;
-		for (auto row : layout.rows) {
-			std::replace(row.begin(), row.end(), Benchmark::holdTailCell, '0');
-			if (row.find_first_not_of('0') != std::string::npos) {
-				stored.push_back(row);
-			}
-		}
-		return stored;
-	};
-	struct Pair
-	{
-		const char* pillarA;
-		const char* handA;
-		const char* ownerA;
-		const char* pillarB;
-		const char* handB;
-		const char* ownerB;
-	};
-	const Pair pairs[] = {
-		{ "longchord", "left", "", "staggeredrelease", "left", "" },
-		{ "longchord", "right", "", "staggeredrelease", "right", "" },
-		{ "staggeredends7k",
-		  "both",
-		  "left",
-		  "staggeredends7k",
-		  "both",
-		  "right" },
-	};
-	for (const auto& pair : pairs) {
-		const auto* a = Benchmark::findChartByCenterKey(
-		  index, pair.pillarA, pair.handA, 120, pair.ownerA);
-		const auto* b = Benchmark::findChartByCenterKey(
-		  index, pair.pillarB, pair.handB, 120, pair.ownerB);
-		const auto where = std::string(pair.pillarA) + " " + pair.handA + " [" +
-						   pair.ownerA + "] and " + pair.pillarB + " " +
-						   pair.handB + " [" + pair.ownerB + "]";
-		check(a != nullptr && b != nullptr, "charts of " + where);
-		if (a == nullptr || b == nullptr) {
-			continue;
-		}
-		if (a->layout == nullptr || b->layout == nullptr) {
-			check(false, "layouts of " + where);
-			continue;
-		}
-		const auto rowsA = storedRows(*a->layout);
-		check(!rowsA.empty() && rowsA == storedRows(*b->layout),
-			  "equal rows without the lengths for " + where);
-		check(a->chartKey != b->chartKey, "different keys for " + where);
-	}
-}
-
-// A family whose long note head sits in the middle of a loop: Left Staggered
-// Press plays key 1 for six rows from the first row of each eight-row loop and
-// key 2 for three rows from the fourth, so both end on the seventh.
-void
-testStaggeredPressLayout()
-{
-	const auto* family = Benchmark::findFamily("staggeredpress", "left", "");
-	check(family != nullptr, "the left staggered press family exists");
-	if (family == nullptr) {
-		return;
-	}
-	const auto layout = Benchmark::buildLayout(*family);
-	// A lead-in bar, four sections of eight bars and three rest bars.
-	checkEqual(layout.rows.size(), size_t(36 * 16), "staggered press rows");
-	checkEqual(layout.sections.size(), size_t(4), "staggered press spans");
-	if (layout.rows.size() != 36 * 16 || layout.sections.size() != 4) {
-		return;
-	}
-
-	const std::string empty = "0000";
-	const Rows middleFirst =
-	  periodOf(8, 4, { { 0, "2000" }, { 3, "0200" }, { 6, "3300" } });
-	const Rows indexFirst =
-	  periodOf(8, 4, { { 0, "0200" }, { 3, "2000" }, { 6, "3300" } });
-	struct Expected
-	{
-		const char* name;
-		int half;
-		int firstRow;
-		const Rows* period;
-		// Columns of the long note that starts the loop and of the one that
-		// starts on its fourth row.
-		int firstCol;
-		int secondCol;
-	};
-	const Expected sections[4] = {
-		{ "Middle and index", 1, 16, &middleFirst, 0, 1 },
-		{ "Index and middle", 1, 160, &indexFirst, 1, 0 },
-		{ "Index and middle", 2, 304, &indexFirst, 1, 0 },
-		{ "Middle and index", 2, 448, &middleFirst, 0, 1 },
-	};
-	std::vector<Benchmark::NotePos> wantNotes;
-	for (size_t s = 0; s < 4; ++s) {
-		const auto& want = sections[s];
-		const auto& span = layout.sections[s];
-		const auto where = std::string("staggered press section ") + want.name +
-						   " in half " + std::to_string(want.half);
-		checkEqual(span.name, std::string(want.name), "name of " + where);
-		checkEqual(span.half, want.half, "half of " + where);
-		checkEqual(span.firstRow, want.firstRow, "first row of " + where);
-		checkEqual(span.rowCount, 128, "rows of " + where);
-		checkEqual(span.startNoteRow, want.firstRow * 12, "start of " + where);
-		checkEqual(
-		  span.endNoteRow, (want.firstRow + 128) * 12, "end of " + where);
-		for (int rep = 0; rep < 16; ++rep) {
-			const auto top = want.firstRow + 8 * rep;
-			wantNotes.push_back({ want.firstCol, top * 12, want.half, 6 * 12 });
-			wantNotes.push_back(
-			  { want.secondCol, (top + 3) * 12, want.half, 3 * 12 });
-		}
-	}
-	for (size_t r = 0; r < layout.rows.size(); ++r) {
-		const Expected* in = nullptr;
-		for (const auto& want : sections) {
-			if (static_cast<int>(r) >= want.firstRow &&
-				static_cast<int>(r) < want.firstRow + 128) {
-				in = &want;
-			}
-		}
-		const auto& want =
-		  in != nullptr
-			? (*in->period)[(r - static_cast<size_t>(in->firstRow)) % 8]
-			: empty;
-		if (layout.rows[r] != want) {
-			checkEqual(
-			  layout.rows[r], want, "staggered press row " + std::to_string(r));
-			break;
-		}
-	}
-
-	checkEqual(layout.notes.size(), wantNotes.size(), "staggered press notes");
-	if (layout.notes.size() == wantNotes.size()) {
-		for (size_t i = 0; i < wantNotes.size(); ++i) {
-			const auto& got = layout.notes[i];
-			const auto& want = wantNotes[i];
-			if (got.col != want.col || got.noteRow != want.noteRow ||
-				got.half != want.half ||
-				got.durationNoteRows != want.durationNoteRows) {
-				check(false,
-					  "staggered press note " + std::to_string(i) +
-						": column " + std::to_string(got.col) + " row " +
-						std::to_string(got.noteRow) + " length " +
-						std::to_string(got.durationNoteRows));
-				break;
-			}
-		}
-		// The first loop of the chart and the first loop of the third section,
-		// by position and length in engine rows: key 1 from row 16 for 72, key
-		// 2 from row 19 for 36; then key 2 from row 304 for 72, key 1 from row
-		// 307 for 36.
-		const std::vector<Benchmark::NotePos> literal = {
-			{ 0, 192, 1, 72 }, { 1, 228, 1, 36 },  { 0, 288, 1, 72 },
-			{ 1, 324, 1, 36 }, { 1, 3648, 2, 72 }, { 0, 3684, 2, 36 },
-		};
-		const size_t at[6] = { 0, 1, 2, 3, 64, 65 };
-		for (size_t i = 0; i < 6; ++i) {
-			const auto& got = layout.notes[at[i]];
-			const auto& want = literal[i];
-			check(got.col == want.col && got.noteRow == want.noteRow &&
-					got.half == want.half &&
-					got.durationNoteRows == want.durationNoteRows,
-				  "staggered press literal note " + std::to_string(i));
-		}
-	}
-	// Two long notes per eight rows over eight bars per section, four sections.
-	checkEqual(layout.notes.size(), size_t(128), "staggered press note count");
-}
-
-// A loop of sixty rows: six groups of ten rows, each a head on keys 1 to 4 on
-// the group's first row, then four rest rows, so that four bars hold the loop
-// once.
-void
-testSixtyFourRowLoopLayout()
-{
-	const auto* family =
-	  Benchmark::findFamily("staggeredrelease7k", "left", "left");
-	check(family != nullptr,
-		  "the left staggered release family with the center "
-		  "key exists");
-	if (family == nullptr) {
-		return;
-	}
-	const auto layout = Benchmark::buildLayout(*family);
-	// A lead-in bar, eight sections of four bars and seven rest bars.
-	checkEqual(layout.rows.size(), size_t(40 * 16), "sixty-four row rows");
-	checkEqual(layout.sections.size(), size_t(8), "sixty-four row spans");
-	if (layout.rows.size() != 40 * 16 || layout.sections.size() != 8) {
-		return;
-	}
-
-	// The length of each key's long note in rows, group by group, for the
-	// first and the second section.
-	const int firstSection[6][4] = { { 2, 4, 6, 8 }, { 2, 4, 8, 6 },
-									 { 2, 6, 4, 8 }, { 2, 8, 4, 6 },
-									 { 2, 6, 8, 4 }, { 2, 8, 6, 4 } };
-	const int secondFirstGroup[4] = { 4, 2, 6, 8 };
-
-	Rows expected(64, std::string(7, '0'));
-	for (int g = 0; g < 6; ++g) {
-		expected[static_cast<size_t>(10 * g)] = "2222000";
-		for (int c = 0; c < 4; ++c) {
-			expected[static_cast<size_t>(10 * g + firstSection[g][c])]
-					[static_cast<size_t>(c)] = '3';
-		}
-	}
-	const auto& section = family->sections[0];
-	checkEqual(section.name,
-			   std::string("Ring finger lets go first"),
-			   "sixty-four row section name");
-	checkEqual(section.bars, 4, "sixty-four row bars");
-	check(Benchmark::checkLoop(section.loop, 7) == LoopError::none,
-		  "sixty-four row loop is accepted");
-	check(Benchmark::checkSection(section, 7) == LoopError::none,
-		  "sixty-four row section is accepted");
-	const auto rows = Benchmark::parseLoop(section.loop, 7);
-	checkEqual(rows.size(), size_t(64), "sixty-four row loop rows");
-	check(rows == expected,
-		  "sixty-four row loop rows are six groups and a rest");
-	for (size_t r = 60; r < rows.size(); ++r) {
-		checkEqual(rows[r], std::string(7, '0'), "trailing rest row");
-	}
-
-	// The section fills four bars with the loop once, after the lead-in bar.
-	checkEqual(
-	  layout.sections[0].firstRow, 16, "first row of the first section");
-	checkEqual(layout.sections[0].rowCount, 64, "rows of the first section");
-	checkEqual(
-	  layout.sections[1].firstRow, 96, "first row of the second section");
-	for (size_t r = 0; r < 64; ++r) {
-		if (layout.rows[16 + r] != expected[r]) {
-			checkEqual(layout.rows[16 + r],
-					   expected[r],
-					   "row " + std::to_string(r) + " of the first section");
-			break;
-		}
-	}
-	for (size_t r = 16 + 60; r < 16 + 64 + 16; ++r) {
-		checkEqual(layout.rows[r], std::string(7, '0'), "rest after the loop");
-	}
-
-	// Heads by position and length in engine rows.
-	std::vector<Benchmark::NotePos> wantNotes;
-	for (int g = 0; g < 6; ++g) {
-		for (int c = 0; c < 4; ++c) {
-			wantNotes.push_back(
-			  { c, (16 + 10 * g) * 12, 1, firstSection[g][c] * 12 });
-		}
-	}
-	for (int c = 0; c < 4; ++c) {
-		wantNotes.push_back({ c, 96 * 12, 1, secondFirstGroup[c] * 12 });
-	}
-	if (layout.notes.size() < 24 + 4) {
-		check(false, "sixty-four row notes");
-		return;
-	}
-	for (size_t i = 0; i < 24; ++i) {
-		const auto& got = layout.notes[i];
-		const auto& want = wantNotes[i];
-		if (got.col != want.col || got.noteRow != want.noteRow ||
-			got.half != want.half ||
-			got.durationNoteRows != want.durationNoteRows) {
-			check(false, "sixty-four row note " + std::to_string(i));
-			break;
-		}
-	}
-	for (size_t i = 0; i < 4; ++i) {
-		const auto& got = layout.notes[24 + i];
-		const auto& want = wantNotes[24 + i];
-		check(got.col == want.col && got.noteRow == want.noteRow &&
-				got.half == want.half &&
-				got.durationNoteRows == want.durationNoteRows,
-			  "sixty-four row note " + std::to_string(24 + i) +
-				" of the second section");
-	}
-	// 24 heads per loop, once per section, eight sections.
-	checkEqual(
-	  layout.notes.size(), size_t(8 * 24), "sixty-four row note count");
 }
 
 // ---------------------------------------------------------------------------
@@ -3210,83 +2155,56 @@ testShippedVersions(const std::vector<Benchmark::Chart>& catalog,
 		const char* pillarId;
 		const char* firstStem;
 		const char* secondStem;
+		const char* thirdStem;
 	};
 	const Versioned versioned[] = {
-		{ "twohandtrill", "Two-Hand Trills", "Two-Hand Trills V2" },
-		{ "jumptrill", "Jumptrills", "Jumptrills V2" },
-	};
-	const auto versionedPillar =
-	  [&](const std::string& pillarId) -> const Versioned* {
-		for (const auto& v : versioned) {
-			if (pillarId == v.pillarId) {
-				return &v;
-			}
-		}
-		return nullptr;
+		{ "twohandtrill",
+		  "Two-Hand Trills",
+		  "Two-Hand Trills V2",
+		  "Two-Hand Trills V3" },
+		{ "jumptrill", "Jumptrills", "Jumptrills V2", "Jumptrills V3" },
 	};
 
-	size_t secondVersions = 0;
+	size_t currentCount = 0;
+	size_t earlierCount = 0;
+	size_t thirdVersions = 0;
 	for (size_t f = 0; f < table.size(); ++f) {
 		const auto& family = table[f];
-		const auto* v = versionedPillar(family.pillarId);
-		if (v == nullptr) {
-			checkEqual(family.version, 1, "version of " + family.titleStem);
-			check(Benchmark::isCurrentVersion(table, family),
-				  family.titleStem + " is current");
-			continue;
+		const bool isCurrent = Benchmark::isCurrentVersion(table, family);
+		++(isCurrent ? currentCount : earlierCount);
+		if (family.version == 3) {
+			++thirdVersions;
 		}
-		checkEqual(family.hand, "both", "hand of " + family.titleStem);
-		checkEqual(family.keyMode, "4k", "key mode of " + family.titleStem);
-		checkEqual(family.centerKeyHand,
-				   "",
-				   "center-key hand of " + family.titleStem);
-		if (family.version == 1) {
-			checkEqual(family.titleStem,
-					   v->firstStem,
-					   "title of the first version of " + family.titleStem);
-			check(f < builtFamilyCount,
-				  "the first version stays among the first families");
-			check(!Benchmark::isCurrentVersion(table, family),
-				  family.titleStem + " is not current");
-		} else {
-			++secondVersions;
-			checkEqual(family.version, 2, "version of " + family.titleStem);
-			checkEqual(family.titleStem,
-					   v->secondStem,
-					   "title of the second version of " +
-						 std::string(v->firstStem));
-			check(f >= builtFamilyCount,
-				  "the second version is appended after the first families");
-			check(Benchmark::isCurrentVersion(table, family),
-				  family.titleStem + " is current");
-			// A second version holds every section of its own, in both halves.
-			check(!family.sections.empty() &&
-					family.sections.front().half == 1 &&
-					family.sections.back().half == 2,
-				  family.titleStem + " has sections in both halves");
+		if (isCurrent) {
+			// Current families never repeat identical section loops back to
+			// back.
+			for (size_t s = 0; s + 1 < family.sections.size(); ++s) {
+				check(family.sections[s].loop != family.sections[s + 1].loop,
+					  "no adjacent repeated section loop in " +
+						family.titleStem + " at section " + std::to_string(s));
+			}
 		}
 	}
-	checkEqual(secondVersions, size_t(2), "families with a second version");
+	checkEqual(currentCount, currentFamilyCount, "current family count");
+	checkEqual(earlierCount, earlierFamilyCount, "earlier family count");
+	checkEqual(thirdVersions, size_t(2), "families with a third version");
 
 	for (const auto& chart : catalog) {
-		const auto* v = versionedPillar(chart.pillarId);
-		if (v == nullptr) {
-			check(chart.version == 1 && chart.current,
-				  chart.title + " is a current first version");
-		} else {
-			check((chart.version == 1 && !chart.current) ||
-					(chart.version == 2 && chart.current),
-				  chart.title + " is the current second version or an "
-								"earlier first one");
+		const auto* fam = Benchmark::familyOfChart(table, chart);
+		check(fam != nullptr, "familyOfChart exists for " + chart.title);
+		if (fam != nullptr) {
+			checkEqual(chart.current,
+					   Benchmark::isCurrentVersion(table, *fam),
+					   "current flag matches family for " + chart.title);
 		}
 	}
 
 	for (const auto& v : versioned) {
 		const auto where = std::string(v.pillarId);
 		const auto* family = Benchmark::findFamily(v.pillarId, "both", "");
-		check(family != nullptr && family->version == 2 &&
-				family->titleStem == v.secondStem,
-			  "findFamily gives the second version of " + where);
+		check(family != nullptr && family->version == 3 &&
+				family->titleStem == v.thirdStem,
+			  "findFamily gives the third version of " + where);
 		for (int bpm = 40; bpm <= 300; bpm += 5) {
 			const auto at = where + " at " + std::to_string(bpm);
 			// The lookup that chooses a chart to play.
@@ -3296,10 +2214,10 @@ testShippedVersions(const std::vector<Benchmark::Chart>& catalog,
 			if (playable == nullptr) {
 				continue;
 			}
-			checkEqual(playable->version, 2, "version to play for " + at);
+			checkEqual(playable->version, 3, "version to play for " + at);
 			check(playable->current, "the chart to play is current: " + at);
 			checkEqual(playable->title,
-					   chartTitleAt(v.secondStem, bpm),
+					   chartTitleAt(v.thirdStem, bpm),
 					   "title to play for " + at);
 
 			// A chart of the first version is found by its saved key, marked
@@ -3330,8 +2248,8 @@ testShippedVersions(const std::vector<Benchmark::Chart>& catalog,
 					   std::string(v.pillarId) + "-both-" + paddedTempo(bpm),
 					   "folder of the first version: " + at);
 			checkEqual(Benchmark::chartFolderName(*playable),
-					   std::string(v.pillarId) + "-both-v2-" + paddedTempo(bpm),
-					   "folder of the second version: " + at);
+					   std::string(v.pillarId) + "-both-v3-" + paddedTempo(bpm),
+					   "folder of the third version: " + at);
 		}
 	}
 }
@@ -3373,73 +2291,6 @@ testFirstCatalogStaysInPlace(const std::vector<Benchmark::Chart>& catalog)
 		{ "bracket7k", "right", "Right Bracket 7K", "7k", "left" },
 		{ "bracket7k", "right", "Right Bracket 7K Center", "7k", "right" },
 		{ "twohandbracket7k", "both", "Two-Hand Bracket 7K", "7k", "" },
-		{ "release", "left", "Left Release", "4k", "" },
-		{ "release", "right", "Right Release", "4k", "" },
-		{ "longchord", "left", "Left Long Chord", "4k", "" },
-		{ "longchord", "right", "Right Long Chord", "4k", "" },
-		{ "staggeredrelease", "left", "Left Staggered Release", "4k", "" },
-		{ "staggeredrelease", "right", "Right Staggered Release", "4k", "" },
-		{ "staggeredpress", "left", "Left Staggered Press", "4k", "" },
-		{ "staggeredpress", "right", "Right Staggered Press", "4k", "" },
-		{ "staggeredends", "both", "Staggered Ends", "4k", "" },
-		{ "release7k", "left", "Left Release 7K", "7k", "right" },
-		{ "release7k", "left", "Left Release 7K Center", "7k", "left" },
-		{ "release7k", "right", "Right Release 7K", "7k", "left" },
-		{ "release7k", "right", "Right Release 7K Center", "7k", "right" },
-		{ "longchord7k", "left", "Left Long Chord 7K", "7k", "right" },
-		{ "longchord7k", "left", "Left Long Chord 7K Center", "7k", "left" },
-		{ "longchord7k", "right", "Right Long Chord 7K", "7k", "left" },
-		{ "longchord7k", "right", "Right Long Chord 7K Center", "7k", "right" },
-		{ "staggeredrelease7k",
-		  "left",
-		  "Left Staggered Release 7K",
-		  "7k",
-		  "right" },
-		{ "staggeredrelease7k",
-		  "left",
-		  "Left Staggered Release 7K Center",
-		  "7k",
-		  "left" },
-		{ "staggeredrelease7k",
-		  "right",
-		  "Right Staggered Release 7K",
-		  "7k",
-		  "left" },
-		{ "staggeredrelease7k",
-		  "right",
-		  "Right Staggered Release 7K Center",
-		  "7k",
-		  "right" },
-		{ "staggeredpress7k",
-		  "left",
-		  "Left Staggered Press 7K",
-		  "7k",
-		  "right" },
-		{ "staggeredpress7k",
-		  "left",
-		  "Left Staggered Press 7K Center",
-		  "7k",
-		  "left" },
-		{ "staggeredpress7k",
-		  "right",
-		  "Right Staggered Press 7K",
-		  "7k",
-		  "left" },
-		{ "staggeredpress7k",
-		  "right",
-		  "Right Staggered Press 7K Center",
-		  "7k",
-		  "right" },
-		{ "staggeredends7k",
-		  "both",
-		  "Staggered Ends 7K Center Left",
-		  "7k",
-		  "left" },
-		{ "staggeredends7k",
-		  "both",
-		  "Staggered Ends 7K Center Right",
-		  "7k",
-		  "right" },
 	};
 	checkEqual(sizeof built / sizeof built[0],
 			   builtFamilyCount,
@@ -3572,11 +2423,11 @@ testAppendedFamilies(const std::vector<Benchmark::Chart>& catalog,
 		return;
 	}
 
-	// Four blocks: tap families of four keys, of seven keys, then long note
-	// families of four keys, of seven keys.
+	// Four blocks: initial appended four-key and seven-key tap families, then
+	// reordered four-key and seven-key tap families.
 	const size_t blockEnds[] = { builtFamilyCount + 4,
 								 builtFamilyCount + 4 + 38,
-								 builtFamilyCount + 4 + 38 + 37,
+								 builtFamilyCount + 4 + 38 + 4,
 								 allFamilyCount };
 	for (size_t f = builtFamilyCount; f < allFamilyCount; ++f) {
 		const size_t block = f < blockEnds[0]	? 0
@@ -3587,29 +2438,27 @@ testAppendedFamilies(const std::vector<Benchmark::Chart>& catalog,
 		checkEqual(family.keyMode == "7k",
 				   block == 1 || block == 3,
 				   "key mode of appended family " + family.titleStem);
-		checkEqual(family.scoring == RulesetEngine::Family::Wife3Ln,
-				   block >= 2,
-				   "scoring of appended family " + family.titleStem);
+		check(family.scoring == RulesetEngine::Family::OsuManiaLazer,
+			  "scoring of appended family " + family.titleStem);
 	}
 
-	// 80 pillars are new, and a pillar of the first catalog has no family
-	// appended to it except the two second versions.
+	// Appended families either introduce a new tap pillar (version 1) or append
+	// a newer version (version 2 or 3) of an earlier family.
 	std::set<std::string> firstPillars;
 	for (size_t f = 0; f < builtFamilyCount; ++f) {
 		firstPillars.insert(families[f].pillarId);
 	}
-	std::set<std::string> newPillars;
 	size_t laterVersions = 0;
 	for (size_t f = builtFamilyCount; f < allFamilyCount; ++f) {
-		if (firstPillars.count(families[f].pillarId) == 0) {
-			newPillars.insert(families[f].pillarId);
-		} else {
+		if (families[f].version > 1) {
 			++laterVersions;
-			checkEqual(families[f].version, 2, "version of a repeated pillar");
+		} else {
+			check(firstPillars.count(families[f].pillarId) == 0,
+				  "version 1 appended family uses a new pillar: " +
+					families[f].titleStem);
 		}
 	}
-	checkEqual(newPillars.size(), size_t(80), "new pillar ids");
-	checkEqual(laterVersions, size_t(2), "second versions among the appended");
+	checkEqual(laterVersions, size_t(38), "later versions among the appended");
 
 	const auto rows =
 	  loadAppendedRows("tests/training/benchmark_keys_appended.tsv");
@@ -3635,7 +2484,10 @@ testAppendedFamilies(const std::vector<Benchmark::Chart>& catalog,
 		checkEqual(chart->chartKey, row.chartKey, "key of " + where);
 		checkEqual(chart->title, row.title, "title of " + where);
 		checkEqual(chart->version, row.version, "version of " + where);
-		check(chart->current, "the appended chart is current: " + row.title);
+		const auto* fam = Benchmark::familyOfChart(families, *chart);
+		check(fam != nullptr &&
+				chart->current == Benchmark::isCurrentVersion(families, *fam),
+			  "current flag of appended chart: " + row.title);
 		check(chart == &index.charts[builtChartCount + i],
 			  "the listed chart is at its place in the catalog: " + row.title);
 		if (chart->layout != nullptr) {
@@ -3716,12 +2568,6 @@ main()
 	testCenterKeyLookup(catalogIndex);
 	testSevenKeyFixture(catalogIndex);
 	testTempoLadder(catalog);
-	testLongNoteFamilies(catalogIndex);
-	testLongNoteMirrors();
-	testLongNoteFixture(catalogIndex);
-	testSamePressesDifferByLength(catalogIndex);
-	testStaggeredPressLayout();
-	testSixtyFourRowLoopLayout();
 	testFirstCatalogStaysInPlace(catalog);
 	testShippedVersions(catalog, catalogIndex, fixture);
 	testAppendedFamilies(catalog, catalogIndex);
@@ -3752,11 +2598,10 @@ main()
 		checkEqual(chart.totalNotes,
 				   static_cast<int>(layout.notes.size()),
 				   "total notes of " + name);
-		// The seven-key charts and the charts that hold long notes have their
-		// own checks and fixtures, and so have the charts appended after the
-		// first 2491.
+		// The seven-key charts and the charts appended after the first 1060
+		// have their own checks and fixtures.
 		if (i >= builtChartCount || chart.keyMode != "4k" ||
-			chart.scoring != RulesetEngine::Family::Wife3) {
+			chart.scoring != RulesetEngine::Family::OsuManiaLazer) {
 			continue;
 		}
 		++fourKeyCharts;
@@ -3809,11 +2654,8 @@ main()
 		checkEqual(catalog[tapChartCount - 1].bpm,
 				   300,
 				   "last tempo of the tap families");
-		checkEqual(catalog[tapChartCount].title,
-				   "Left Release 040 BPM",
-				   "first title of the long note families");
 		checkEqual(catalog[builtChartCount - 1].title,
-				   "Staggered Ends 7K Center Right 300 BPM",
+				   "Two-Hand Bracket 7K 300 BPM",
 				   "last title of the first catalog");
 		checkEqual(catalog[builtChartCount - 1].bpm,
 				   300,
@@ -3822,7 +2664,7 @@ main()
 				   "Two-Hand Trills V2 040 BPM",
 				   "first title after the first catalog");
 		checkEqual(catalog.back().title,
-				   "Inverse Jumpstreams 7K 300 BPM",
+				   "Jumpstreams 7K V2 300 BPM",
 				   "last title");
 		checkEqual(catalog.back().bpm, 300, "last tempo");
 	}
