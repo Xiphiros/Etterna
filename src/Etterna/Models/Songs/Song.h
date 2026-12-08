@@ -9,6 +9,7 @@
 #include "Etterna/Models/Misc/DateTime.h"
 
 #include <set>
+#include <string_view>
 
 class Calc;
 class Style;
@@ -255,6 +256,12 @@ class Song
 		return m_sSortAuthor;
 	}
 	void UpdateSortKeys();
+	void UpdateSearchStrings();
+	[[nodiscard]] auto GetSearchMainTitle() const -> std::string_view;
+	[[nodiscard]] auto GetSearchSubTitle() const -> std::string_view;
+	[[nodiscard]] auto GetSearchArtist() const -> std::string_view;
+	[[nodiscard]] auto GetSearchAuthor() const -> std::string_view;
+	[[nodiscard]] auto GetSearchGroup() const -> std::string_view;
 
 	/** @brief The version of the song/file. */
 	float m_fVersion;
@@ -561,6 +568,14 @@ class Song
 	std::string m_sSortSubTitle;
 	std::string m_sSortArtist;
 	std::string m_sSortAuthor;
+	std::string m_sSearchMainTitle;
+	std::string m_sSearchTranslitMainTitle;
+	std::string m_sSearchSubTitle;
+	std::string m_sSearchTranslitSubTitle;
+	std::string m_sSearchArtist;
+	std::string m_sSearchTranslitArtist;
+	std::string m_sSearchAuthor;
+	std::string m_sSearchGroup;
 	bool isfavorited = false;
 	bool permamirror = false;
 	bool hasgoal = false;
