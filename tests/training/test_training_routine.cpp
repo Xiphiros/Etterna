@@ -2936,8 +2936,8 @@ testFourKeyRoutineSizes()
 		const char* id;
 		int count;
 	};
-	const Want wants[] = { { "full", 17 }, { "speed", 6 }, { "control", 6 },
-						   { "twohands", 5 }, { "left", 6 }, { "right", 6 } };
+	const Want wants[] = { { "full", 17 },	  { "speed", 6 }, { "control", 6 },
+						   { "twohands", 5 }, { "left", 6 },  { "right", 6 } };
 	for (const Want& w : wants) {
 		checkEqual(static_cast<int>(stepsOfRoutine(w.id, full).size()),
 				   w.count,
@@ -2961,9 +2961,8 @@ testFourKeyRoutineSizes()
 		checkEqual(s.pillarId, std::string(added[i]), "added pillar");
 		checkEqual(s.group, std::string("twohands"), "added pillar group");
 		checkEqual(s.hand, std::string("both"), "added pillar hand");
-		checkEqual(s.chartKey,
-				   keyOf(added[i], handBoth, 60),
-				   "added pillar chart");
+		checkEqual(
+		  s.chartKey, keyOf(added[i], handBoth, 60), "added pillar chart");
 		check(s.chartFound && s.durationSec > 0.0, "added pillar has a chart");
 	}
 
@@ -3178,9 +3177,9 @@ testSevenKeyOrderAndRoutines()
 		{
 			const char* id;
 			std::size_t count;
-		} sizes[] = { { "full", 27 },	   { "trills", 4 }, { "anchors", 3 },
-					  { "brackets", 5 },   { "chordjacks", 8 },
-					  { "rolls", 4 },	   { "handstrade", 3 } };
+		} sizes[] = { { "full", 27 },	  { "trills", 4 },	   { "anchors", 3 },
+					  { "brackets", 5 },  { "chordjacks", 8 }, { "rolls", 4 },
+					  { "handstrade", 3 } };
 		std::size_t grouped = 0;
 		for (const auto& want : sizes) {
 			const std::vector<RoutineStep> routine =
@@ -3388,21 +3387,20 @@ testSevenKeyProgressFollowsTheSetting()
 
 	// A pillar with one chart for both hands and an entry per owner keeps its
 	// progress with its own setting as well.
-	const EvaluationResult p = evaluateAll(
-	  { layoutAttempt(pillarPairsAlone7k,
-					  "left",
-					  handLeft,
-					  60,
-					  day + " 09:00:00",
-					  "P1",
-					  99.0),
-		layoutAttempt(pillarPairsAlone7k,
-					  "left",
-					  handRight,
-					  60,
-					  day + " 09:00:00",
-					  "P1",
-					  99.0) });
+	const EvaluationResult p = evaluateAll({ layoutAttempt(pillarPairsAlone7k,
+														   "left",
+														   handLeft,
+														   60,
+														   day + " 09:00:00",
+														   "P1",
+														   99.0),
+											 layoutAttempt(pillarPairsAlone7k,
+														   "left",
+														   handRight,
+														   60,
+														   day + " 09:00:00",
+														   "P1",
+														   99.0) });
 	check(sevenKeySteps(p, "left")[19].passedToday &&
 			!sevenKeySteps(p, "right")[19].playedToday,
 		  "a both-hands entry per owner is read under its setting only");
@@ -3418,14 +3416,14 @@ testSevenKeyProgressFollowsTheSetting()
 void
 testSevenKeyMiss()
 {
-	const EvaluationResult r = evaluateAll(
-	  { layoutAttempt(pillarTrill7k,
-					  "right",
-					  handLeft,
-					  60,
-					  "2026-03-15 09:00:00",
-					  "M1",
-					  94.0) });
+	const EvaluationResult r =
+	  evaluateAll({ layoutAttempt(pillarTrill7k,
+								  "right",
+								  handLeft,
+								  60,
+								  "2026-03-15 09:00:00",
+								  "M1",
+								  94.0) });
 	const std::vector<RoutineStep> underRight = sevenKeySteps(r, "right");
 	const std::vector<RoutineStep> underLeft = sevenKeySteps(r, "left");
 	if (underRight.size() != sevenKeyStepCount ||
@@ -3489,6 +3487,78 @@ testUnknownKeyMode()
 	}
 }
 
+void
+testLongNoteRoutines()
+{
+	const std::vector<std::string_view> wantIds = {
+		"full", "releases", "holding", "legato", "inverse"
+	};
+	for (const char* mode : { "4k", "7k" }) {
+		for (const char* set : { "longnotes", "longnote" }) {
+			check(routineIds(mode, set) == wantIds,
+				  std::string(mode) + " " + set + ": routine ids");
+		}
+	}
+
+	const std::vector<RoutineStep> ln4 = buildDailySteps(
+	  freshResult(), catalog(), today, 0, "4k", "left", "longnotes");
+	checkEqual(ln4.size(), std::size_t{ 46 }, "4k LN full step count");
+	for (const RoutineStep& s : ln4) {
+		check(s.chartFound, "4k LN step chart found: " + s.pillarId);
+		checkBits(s.passGoalPercent,
+				  timedReleaseCleanPassWifeMin,
+				  "4k LN step pass goal: " + s.pillarId);
+	}
+	const std::pair<const char*, std::size_t> want4[] = {
+		{ "full", 46 },	  { "releases", 9 }, { "holding", 8 },
+		{ "legato", 13 }, { "inverse", 16 },
+	};
+	for (const auto& [id, count] : want4) {
+		const auto sub = stepsOfRoutine(id, ln4, "4k", "longnotes");
+		checkEqual(sub.size(), count, std::string("4k LN ") + id + " count");
+		const auto alias = stepsOfRoutine(id, ln4, "4k", "longnote");
+		checkEqual(
+		  alias.size(), count, std::string("4k LN alias ") + id + " count");
+	}
+	checkEqual(summarizeRoutines(ln4, "4k", "longnotes").size(),
+			   wantIds.size(),
+			   "4k LN summary count");
+
+	const std::pair<const char*, std::size_t> want7[] = {
+		{ "full", 63 },	  { "releases", 9 }, { "holding", 12 },
+		{ "legato", 15 }, { "inverse", 27 },
+	};
+	for (const char* hand : { "left", "right" }) {
+		const std::vector<RoutineStep> ln7 = buildDailySteps(
+		  freshResult(), catalog(), today, 0, "7k", hand, "longnotes");
+		checkEqual(ln7.size(),
+				   std::size_t{ 63 },
+				   std::string("7k LN ") + hand + " full step count");
+		for (const RoutineStep& s : ln7) {
+			check(s.chartFound,
+				  std::string("7k LN ") + hand + " chart found: " + s.pillarId);
+			checkBits(s.passGoalPercent,
+					  timedReleaseCleanPassWifeMin,
+					  std::string("7k LN ") + hand + " goal: " + s.pillarId);
+		}
+		for (const auto& [id, count] : want7) {
+			checkEqual(stepsOfRoutine(id, ln7, "7k", "longnotes").size(),
+					   count,
+					   std::string("7k LN ") + hand + " " + id + " count");
+		}
+	}
+
+	// Unknown set yields empty routines.
+	check(routineIds("4k", "other").empty(), "unknown set ids empty");
+	check(
+	  buildDailySteps(freshResult(), catalog(), today, 0, "4k", "left", "other")
+		.empty(),
+	  "unknown set steps empty");
+	checkEqual(summarizeRoutine("full", ln4, "4k", "other").stepCount,
+			   0,
+			   "unknown set summary empty");
+}
+
 } // namespace
 
 int
@@ -3540,6 +3610,7 @@ main()
 	testSevenKeyMiss();
 	testSevenKeyBuildTime();
 	testUnknownKeyMode();
+	testLongNoteRoutines();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
