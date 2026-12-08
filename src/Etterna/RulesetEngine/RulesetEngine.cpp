@@ -52,6 +52,15 @@ ClampDouble(double v, double lo, double hi) -> double
 }
 
 auto
+ResolveWindowScale(double raw) -> double
+{
+	if (!std::isfinite(raw) || raw <= 0.0) {
+		return 1.0;
+	}
+	return ClampDouble(raw, 0.1, 2.0);
+}
+
+auto
 FormatOd(double od) -> std::string
 {
 	const double rounded = std::round(od * 10.0) / 10.0;
@@ -218,6 +227,9 @@ DescribeRuleset(const RulesetSpec& spec, double chart_od) -> RulesetMetadata
 	meta.od = ClampDouble(spec.od, 0.0, 10.0);
 	meta.auto_od = spec.auto_od;
 	meta.effective_od = ResolveEffectiveOd(spec, chart_od);
+	meta.window_scale = (spec.family == Family::OsuManiaLazer)
+						  ? ResolveWindowScale(spec.window_scale)
+						  : 1.0;
 
 	switch (spec.family) {
 		case Family::Wife3: {
@@ -245,8 +257,22 @@ DescribeRuleset(const RulesetSpec& spec, double chart_od) -> RulesetMetadata
 		case Family::OsuManiaLazer: {
 			meta.judge = std::clamp(spec.judge, 4, 9);
 			const std::string od_str = FormatOd(meta.effective_od);
-			meta.short_label = "LZ OD" + od_str;
-			meta.full_label = "osu! Lazer OD" + od_str;
+			const double ws = meta.window_scale;
+			if (std::abs(ws - 1.0) <= 1e-4) {
+				meta.short_label = "LZ OD" + od_str;
+				meta.full_label = "osu! Lazer OD" + od_str;
+			} else if (std::abs(ws - (1.0 / 1.4)) <= 1e-4) {
+				meta.short_label = "LZ OD" + od_str + " HR";
+				meta.full_label = "osu! Lazer OD" + od_str + " HR";
+			} else if (std::abs(ws - 0.5) <= 1e-4) {
+				meta.short_label = "LZ OD" + od_str + " 0.5x";
+				meta.full_label = "osu! Lazer OD" + od_str + " (0.5x)";
+			} else {
+				const std::string ws_str = FormatOd(ws);
+				meta.short_label = "LZ OD" + od_str + " " + ws_str + "x";
+				meta.full_label =
+				  "osu! Lazer OD" + od_str + " (" + ws_str + "x)";
+			}
 			meta.tier_labels = { "MAX", "300", "200", "100", "50", "Miss" };
 			break;
 		}
@@ -508,10 +534,14 @@ LiveSession::BuildTimingConfig()
 			const double r3 = 127.0 - 3.0 * od;
 			const double r4 = 151.0 - 3.0 * od;
 			const double r5 = 188.0 - 3.0 * od;
+			const double ws = metadata_.window_scale;
+			// Shrink hit tiers r0..r4 under ws < 1.0 while keeping the early-miss
+			// claim ceiling r5 unshrunk so early presses still register as misses.
+			const double r5_scaled = (ws < 1.0) ? r5 : (r5 * ws);
 			cfg_.tap_windows_ms = {
-				std::floor(r0) + 0.5, std::floor(r1) + 0.5,
-				std::floor(r2) + 0.5, std::floor(r3) + 0.5,
-				std::floor(r4) + 0.5, std::floor(r5) + 0.5
+				std::floor(r0 * ws) + 0.5, std::floor(r1 * ws) + 0.5,
+				std::floor(r2 * ws) + 0.5, std::floor(r3 * ws) + 0.5,
+				std::floor(r4 * ws) + 0.5, std::floor(r5_scaled) + 0.5
 			};
 			cfg_.early_note_ms = -cfg_.tap_windows_ms[5];
 			cfg_.late_note_ms = cfg_.tap_windows_ms[4];
