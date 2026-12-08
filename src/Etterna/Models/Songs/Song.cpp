@@ -27,12 +27,15 @@
 #include "Etterna/Models/NoteWriters/NotesWriterSSC.h"
 #include "Etterna/Actor/Base/ActorUtil.h"
 #include "Etterna/Models/Misc/CommonMetrics.h"
+#include "Etterna/Models/Misc/PlayerOptions.h"
+#include "Etterna/Models/Misc/PlayerState.h"
 #include "Etterna/Singletons/GameSoundManager.h"
 #include "Etterna/Singletons/FilterManager.h"
 #include "Etterna/Singletons/GameState.h"
 #include <RageUtil/Sound/RageSound.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <ctime>
 #include <set>
@@ -1110,6 +1113,75 @@ Song::UpdateSortKeys()
 
 	m_sSortAuthor = GetOrTryAtLeastToGetSimfileAuthor();
 	SongUtil::MakeSortString(m_sSortAuthor);
+
+	UpdateSearchStrings();
+}
+
+namespace {
+
+auto
+ToLowerSearchString(std::string_view src) -> std::string
+{
+	std::string out(src.size(), '\0');
+	for (size_t i = 0; i < src.size(); ++i) {
+		out[i] =
+		  static_cast<char>(std::tolower(static_cast<unsigned char>(src[i])));
+	}
+	return out;
+}
+
+} // namespace
+
+void
+Song::UpdateSearchStrings()
+{
+	m_sSearchMainTitle = ToLowerSearchString(m_sMainTitle);
+	m_sSearchTranslitMainTitle = ToLowerSearchString(GetTranslitMainTitle());
+	m_sSearchSubTitle = ToLowerSearchString(m_sSubTitle);
+	m_sSearchTranslitSubTitle = ToLowerSearchString(GetTranslitSubTitle());
+	m_sSearchArtist = ToLowerSearchString(m_sArtist);
+	m_sSearchTranslitArtist = ToLowerSearchString(GetTranslitArtist());
+	m_sSearchAuthor = ToLowerSearchString(GetOrTryAtLeastToGetSimfileAuthor());
+	m_sSearchGroup = ToLowerSearchString(m_sGroupName);
+}
+
+auto
+Song::GetSearchMainTitle() const -> std::string_view
+{
+	if (PREFSMAN != nullptr && !PREFSMAN->m_bShowNativeLanguage) {
+		return m_sSearchTranslitMainTitle;
+	}
+	return m_sSearchMainTitle;
+}
+
+auto
+Song::GetSearchSubTitle() const -> std::string_view
+{
+	if (PREFSMAN != nullptr && !PREFSMAN->m_bShowNativeLanguage) {
+		return m_sSearchTranslitSubTitle;
+	}
+	return m_sSearchSubTitle;
+}
+
+auto
+Song::GetSearchArtist() const -> std::string_view
+{
+	if (PREFSMAN != nullptr && !PREFSMAN->m_bShowNativeLanguage) {
+		return m_sSearchTranslitArtist;
+	}
+	return m_sSearchArtist;
+}
+
+auto
+Song::GetSearchAuthor() const -> std::string_view
+{
+	return m_sSearchAuthor;
+}
+
+auto
+Song::GetSearchGroup() const -> std::string_view
+{
+	return m_sSearchGroup;
 }
 
 void
@@ -1745,12 +1817,40 @@ Song::GetChartsMatchingFilter() const
 	return matches;
 }
 
+namespace {
+
+auto
+IsPreferredInverseActive() -> bool
+{
+	if (GAMESTATE == nullptr || GAMESTATE->m_pPlayerState == nullptr) {
+		return false;
+	}
+	return GAMESTATE->m_pPlayerState->m_PlayerOptions.Get(ModsLevel_Preferred)
+	  .m_bTransforms[PlayerOptions::TRANSFORM_INVERSE];
+}
+
+auto
+GetChartMSDForActiveMods(Steps* chart,
+						 float rate,
+						 Skillset ss,
+						 bool useInverse) -> float
+{
+	if (chart == nullptr) {
+		return 0.0f;
+	}
+	return useInverse ? chart->GetInverseMSDNonBlocking(rate, ss)
+					  : chart->GetMSD(rate, ss);
+}
+
+} // namespace
+
 float
 Song::HighestMSDOfSkillset(Skillset skill,
 						   float rate,
 						   bool filtered_charts_only) const
 {
 	auto highest = 0.f;
+	const bool useInverse = IsPreferredInverseActive();
 
 	/* If we only want to match filtered charts (i.e. we are sorting
 	 * pre-filtered songs in the music wheel), we can use the pre-filtered
@@ -1763,7 +1863,8 @@ Song::HighestMSDOfSkillset(Skillset skill,
 											 : GetChartsOfCurrentGameMode();
 
 	for (auto* chart : charts) {
-		const auto current = chart->GetMSD(rate, skill);
+		const auto current =
+		  GetChartMSDForActiveMods(chart, rate, skill, useInverse);
 		if (current > highest)
 			highest = current;
 	}
@@ -1774,13 +1875,37 @@ Song::HighestMSDOfSkillset(Skillset skill,
 bool
 Song::IsSkillsetHighestOfChart(Steps* chart, Skillset skill, float rate) const
 {
-	return chart->IsSkillsetHighestOfChart(skill, rate);
+	if (chart == nullptr) {
+		return false;
+	}
+	if (!IsPreferredInverseActive()) {
+		return chart->IsSkillsetHighestOfChart(skill, rate);
+	}
+	const float effRate = (!std::isfinite(rate) || rate <= 0.F)
+							? 1.F
+							: std::clamp(rate, 0.7F, 2.0F);
+	Skillset bestSkill = Skill_Stream;
+	float bestVal = -1.0F;
+	FOREACH_ENUM(Skillset, cand)
+	{
+		if (cand == Skill_Overall) {
+			continue;
+		}
+		const float val = GetChartMSDForActiveMods(chart, effRate, cand, true);
+		if (val > bestVal) {
+			bestVal = val;
+			bestSkill = cand;
+		}
+	}
+	return bestSkill == skill;
 }
 bool
 Song::IsChartHighestDifficulty(Steps* chart, Skillset skill, float rate) const
 {
+	const bool useInverse = IsPreferredInverseActive();
 	float highest = HighestMSDOfSkillset(skill, rate, false);
-	return (fabs(chart->GetMSD(rate, skill) - highest) <= 0.1F);
+	return (fabs(GetChartMSDForActiveMods(chart, rate, skill, useInverse) -
+				 highest) <= 0.1F);
 }
 
 bool
@@ -1834,6 +1959,7 @@ Song::ChartMatchesFilter(Steps* chart, float rate) const
 	 * matches_skills=false), and accept if any skill filters match.
 	 */
 
+	const bool useInverse = IsPreferredInverseActive();
 	for (auto ss = 0; ss < FilterManager::NUM_FILTERS; ss++) {
 		/* Iterate over all skillsets, as well as
 		 * two placeholders for song length and best clear %
@@ -1851,8 +1977,8 @@ Song::ChartMatchesFilter(Steps* chart, float rate) const
 				 * filters, as it would have to be true for *all* skillsets)
 				 */
 				if (FILTERMAN->HighestSkillsetsOnly && ss < NUM_Skillset) {
-					if (!chart->IsSkillsetHighestOfChart(
-						  static_cast<Skillset>(ss), rate + 0.001F)) {
+					if (!this->IsSkillsetHighestOfChart(
+						  chart, static_cast<Skillset>(ss), rate + 0.001F)) {
 						// The current skill is not the highest of the chart
 						continue;
 					}
@@ -1868,7 +1994,8 @@ Song::ChartMatchesFilter(Steps* chart, float rate) const
 			}
 			float val;
 			if (ss < NUM_Skillset) {
-				val = chart->GetMSD(rate + 0.001F, ss);
+				val = GetChartMSDForActiveMods(
+				  chart, rate + 0.001F, static_cast<Skillset>(ss), useInverse);
 			} else if (ss == NUM_Skillset) {
 				// If we are on the first placeholder skillset, look at chart
 				// length instead of a skill
