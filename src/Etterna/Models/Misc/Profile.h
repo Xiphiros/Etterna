@@ -8,6 +8,7 @@
 #include "Etterna/Models/Lua/LuaReference.h"
 #include "Etterna/Models/Training/CenterKeyHand.h"
 #include "Etterna/Models/Training/TrainingModel.h"
+#include "Etterna/Models/Training/TrainingScoring.h"
 #include "Etterna/Models/Songs/SongUtil.h"			 // for SongID
 #include "Etterna/Models/StepsAndStyles/StepsUtil.h" // for StepsID
 #include "Etterna/Models/StepsAndStyles/StyleUtil.h" // for StyleID
@@ -225,6 +226,8 @@ class Profile
 	/** The hand that presses the center key in seven-key play: "left" or
 	 * "right". */
 	std::string m_sCenterKeyHand{ Training::defaultCenterKeyHand };
+	/** The active training judge track id ("wife3:j4".."wife3:j9"). */
+	std::string m_sTrainingTrack{ Training::defaultTrackId };
 	/** @brief Is this a brand new profile? */
 	bool m_bNewProfile{ false };
 
