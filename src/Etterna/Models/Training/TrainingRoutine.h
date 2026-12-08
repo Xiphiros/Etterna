@@ -41,6 +41,11 @@ namespace Training {
 /** The id of the routine that holds every step. */
 constexpr std::string_view fullRoutineId = "full";
 
+/** The routine set ids: tap charts or long note charts. Callers may also pass
+ * "longnote" as an alias for longNoteRoutineSetId. */
+constexpr std::string_view tapRoutineSetId = "taps";
+constexpr std::string_view longNoteRoutineSetId = "longnotes";
+
 /** What a step shows today. Done, Missed and Played steps are settled: one
  * counted play of a step is enough for the routine to go on. An attempt the
  * rules ignore (another tempo, an incomplete play, a non-finite metric, or a
@@ -72,9 +77,8 @@ struct RoutineStep
 	/** Position in the full routine, 0-based; kept when a routine selects the
 	 * step. */
 	int fullIndex = 0;
-	/** The group of the step's pillar: "speed", "control" or "twohands" in four
-	 * keys; "trills", "anchors", "brackets", "chordjacks", "rolls" or
-	 * "handstrade" in seven. */
+	/** The group of the step's pillar (for example "speed", "trills" or
+	 * "releases"). */
 	std::string group;
 	std::string pillarId;
 	/** handLeft, handRight, or handBoth for a pillar with one chart for both
@@ -99,7 +103,7 @@ struct RoutineStep
 	/** Length of the chart in seconds, rounded to hundredths; 0 without a
 	 * chart. */
 	double durationSec = 0.0;
-	/** The accuracy in percent that makes a clean pass (cleanPassWifeMin). */
+	/** The accuracy in percent that makes a clean pass for the step's set. */
 	double passGoalPercent = cleanPassWifeMin;
 	/** An attempt on this chart exists from today. */
 	bool playedToday = false;
@@ -220,7 +224,8 @@ buildDailySteps(const EvaluationResult& result,
 				std::string_view playDay,
 				int dayStartHour = 0,
 				std::string_view keyMode = Benchmark::fourKeyModeId,
-				std::string_view centerKeyHand = defaultCenterKeyHand)
+				std::string_view centerKeyHand = defaultCenterKeyHand,
+				std::string_view set = tapRoutineSetId)
   -> std::vector<RoutineStep>;
 
 /** The length of a chart's click track in seconds, rounded to hundredths: its
@@ -230,37 +235,41 @@ buildDailySteps(const EvaluationResult& result,
 auto
 chartDurationSec(const Benchmark::Chart& chart) -> double;
 
-/** The ids of the routines of a key mode, in the order a screen lists them.
- * Four keys: "full", "speed", "control", "twohands", "left", "right". Seven
- * keys: "full" and one routine for each group, named by the group's id, in the
- * order of the full routine; seven keys have no "left" or "right" routine. An
- * unknown key mode has none. */
+/** The ids of the routines of a key mode and set, in the order a screen lists
+ * them. Taps in four keys: "full", "speed", "control", "twohands", "left",
+ * "right"; taps in seven keys: "full" and one routine per group. Long notes in
+ * either key mode: "full", "releases", "holding", "legato", "inverse". An
+ * unknown key mode or set has none. */
 auto
-routineIds(std::string_view keyMode = Benchmark::fourKeyModeId)
+routineIds(std::string_view keyMode = Benchmark::fourKeyModeId,
+		   std::string_view set = tapRoutineSetId)
   -> std::vector<std::string_view>;
 
 /** The steps of one routine, a selection of the full routine's steps in their
  * order, with the states worked out again inside the routine: its first step
- * that is not settled is Next. fullSteps are the steps of the same key mode. An
- * id the key mode does not have gives an empty list. */
+ * that is not settled is Next. fullSteps are the steps of the same key mode
+ * and set. An id the key mode and set do not have gives an empty list. */
 auto
 stepsOfRoutine(std::string_view id,
 			   const std::vector<RoutineStep>& fullSteps,
-			   std::string_view keyMode = Benchmark::fourKeyModeId)
+			   std::string_view keyMode = Benchmark::fourKeyModeId,
+			   std::string_view set = tapRoutineSetId)
   -> std::vector<RoutineStep>;
 
-/** Counts and times of one routine; an id the key mode does not have gives a
- * summary with no steps. */
+/** Counts and times of one routine; an id the key mode and set do not have
+ * gives a summary with no steps. */
 auto
 summarizeRoutine(std::string_view id,
 				 const std::vector<RoutineStep>& fullSteps,
-				 std::string_view keyMode = Benchmark::fourKeyModeId)
-  -> RoutineSummary;
+				 std::string_view keyMode = Benchmark::fourKeyModeId,
+				 std::string_view set = tapRoutineSetId) -> RoutineSummary;
 
-/** The summary of every routine of the key mode, in routineIds() order. */
+/** The summary of every routine of the key mode and set, in routineIds()
+ * order. */
 auto
 summarizeRoutines(const std::vector<RoutineStep>& fullSteps,
-				  std::string_view keyMode = Benchmark::fourKeyModeId)
+				  std::string_view keyMode = Benchmark::fourKeyModeId,
+				  std::string_view set = tapRoutineSetId)
   -> std::vector<RoutineSummary>;
 
 } // namespace Training
