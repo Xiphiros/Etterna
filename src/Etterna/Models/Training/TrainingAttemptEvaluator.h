@@ -72,9 +72,6 @@ constexpr double replayHitWindowSeconds = 0.180;
 constexpr double comboBreakWindowMs = 45.0;
 /** Only plays at a rate within this of 1.0 count. */
 constexpr double rateTolerance = 0.005;
-/** Only plays at a judge scale of 0 or within this of a shipped track's scale
- * count. A scale of 0 means the save did not record one (maps to judge 4). */
-constexpr double judgeScaleTolerance = trackJudgeScaleTolerance;
 
 /** What the save file holds about one play. Text is used as given; the caller
  * passes it without surrounding white space.
@@ -165,9 +162,7 @@ struct Replay
 };
 
 /** Whether a play counts for progress: its group rate and its rate within
- * rateTolerance of 1.0, its judge scale matching a shipped track within
- * judgeScaleTolerance (0 maps to judge 4), a finite saved accuracy, and a
- * score key. */
+ * rateTolerance of 1.0, a finite saved accuracy, and a non-empty score key. */
 auto
 isCountedPlay(const PlayFacts& facts) -> bool;
 
@@ -256,14 +251,28 @@ handColumns(const Benchmark::Chart& chart,
  *
  * playerCenterKeyHand is the player's setting, see centerKeyOwner().
  * pointsFn must not be empty. */
+/** Measures one hand of one play for the given scoring track. Any hand other
+ * than handRight measures the left columns; the attempt keeps the name it was
+ * given. Does not check isCountedPlay().
+ *
+ * For osu! Lazer charts with a replay, each hit scores lazerTapWeight() under
+ * lazerTapWindowsMs(track.od, track.windowScale) and each miss scores 0, so
+ * accuracy percent is points / (noteCount * kLazerMaxPoints) * 100. For Wife3
+ * charts with a replay, hits score pointsFn(offset, 1.0) and misses score
+ * wife3MissPoints. For Wife3Ln charts, RulesetEngine::EvaluateReplay judges
+ * heads and timed releases. Without a replay, only saved accuracy and
+ * completion are known.
+ *
+ * playerCenterKeyHand is the player's setting, see centerKeyOwner().
+ * trackId selects one shipped track (unknown ids read as defaultTrackId). */
 auto
 evaluateHandAttempt(const PlayFacts& facts,
 					const Benchmark::Chart& chart,
 					std::string_view hand,
 					const std::optional<Replay>& replay,
 					const PointsFn& pointsFn,
-					std::string_view playerCenterKeyHand = defaultCenterKeyHand)
-  -> ScoreAttempt;
+					std::string_view playerCenterKeyHand = defaultCenterKeyHand,
+					std::string_view trackId = defaultTrackId) -> ScoreAttempt;
 
 /** Whether the halves of the chart can be judged apart when its plays are
  * scored with timed releases at this rate: at every change of half the rest
@@ -279,7 +288,10 @@ halvesSeparable(const Benchmark::Chart& chart, double rate = 1.0) -> bool;
 
 /** Measures every hand of a counted play, in handsForChart() order. A play
  * that isCountedPlay() rejects gives no attempts. Neither does a play of a
- * chart whose key mode the catalog does not know. */
+ * chart whose key mode the catalog does not know. For a non-timed-release
+ * chart with a replay, each hand is evaluated across all shipped tracks in
+ * Training::tracks; without a replay, attempts are emitted for defaultTrackId
+ * only using the saved accuracy. */
 auto
 evaluatePlay(const PlayFacts& facts,
 			 const Benchmark::Chart& chart,
