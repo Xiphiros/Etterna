@@ -30,6 +30,8 @@
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/Songs/SongCacheIndex.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
+#include "Etterna/Models/Misc/PlayerOptions.h"
+#include "Etterna/Singletons/NoteSkinManager.h"
 #include "Etterna/Singletons/SongManager.h"
 #include "Etterna/Singletons/FilterManager.h"
 #include "RageUtil/File/RageFile.h"
@@ -47,6 +49,8 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 #include <thread>
 
 static const char* DisplayBPMNames[] = {
@@ -230,6 +234,140 @@ MapMultiKeySkillset(StepsType st,
 		}
 	}
 	return 0.0f;
+}
+
+constexpr size_t kMaxModRatingsCacheEntries = 4096;
+
+struct ModRatingsCacheEntry
+{
+	bool hasMultiKey = false;
+	StepsMultiKeyCache multiKey;
+	bool hasMina = false;
+	std::vector<std::vector<float>> diffByRate;
+	std::map<std::pair<int, int>, std::optional<MultiKeyCalc::DanEstimate>>
+	  danByRateOd;
+};
+
+using ModRatingsCacheKey = std::pair<std::string, std::string>;
+std::mutex g_modRatingsMutex;
+std::map<ModRatingsCacheKey, ModRatingsCacheEntry> g_modRatingsCache;
+
+auto
+ParseNoteAffectingMods(const std::string& modStr,
+					   PlayerOptions& poOut,
+					   std::string& modKeyOut) -> bool
+{
+	modKeyOut.clear();
+	std::string trimmed = modStr;
+	Trim(trimmed);
+	if (trimmed.empty() || PREFSMAN == nullptr || NOTESKIN == nullptr) {
+		return false;
+	}
+	poOut.Init();
+	poOut.SetForReplay(true);
+	poOut.FromString(trimmed);
+	// Clear random shuffles so cached ratings remain deterministic.
+	poOut.m_bTurns[PlayerOptions::TURN_SHUFFLE] = false;
+	poOut.m_bTurns[PlayerOptions::TURN_SOFT_SHUFFLE] = false;
+	poOut.m_bTurns[PlayerOptions::TURN_SUPER_SHUFFLE] = false;
+	poOut.m_bTurns[PlayerOptions::TURN_HRAN_SHUFFLE] = false;
+
+	for (int i = 0; i < PlayerOptions::NUM_TRANSFORMS; ++i) {
+		if (poOut.m_bTransforms[i]) {
+			modKeyOut += "T" + std::to_string(i) + ";";
+		}
+	}
+	static constexpr PlayerOptions::Turn kDeterministicTurns[] = {
+		PlayerOptions::TURN_MIRROR,
+		PlayerOptions::TURN_BACKWARDS,
+		PlayerOptions::TURN_LEFT,
+		PlayerOptions::TURN_RIGHT,
+	};
+	for (const auto turn : kDeterministicTurns) {
+		if (poOut.m_bTurns[turn]) {
+			modKeyOut += "R" + std::to_string(static_cast<int>(turn)) + ";";
+		}
+	}
+	return !modKeyOut.empty();
+}
+
+auto
+InterpolateMultiKeyCache(const StepsMultiKeyCache& cache, float rate)
+  -> MultiKeyCalc::RateRatings
+{
+	MultiKeyCalc::RateRatings out{};
+	if (!cache.valid) {
+		return out;
+	}
+	if (!std::isfinite(rate) || rate <= 0.0f) {
+		rate = 1.0f;
+	}
+	if (rate >= 2.0f) {
+		const float scale = 1.0f + (rate - 2.0f) * 0.5f;
+		const auto& hi = cache.rates[MultiKeyCalc::kRateCount - 1];
+		out.overall = hi.overall * scale;
+		for (int a = 0; a < MultiKeyCalc::kAxisCount; ++a) {
+			out.axes[a] = hi.axes[a] * scale;
+		}
+		return out;
+	}
+	if (rate <= 0.7f) {
+		const float scale = std::max(1.0f - (0.7f - rate), 0.0f);
+		const auto& lo = cache.rates[0];
+		out.overall = lo.overall * scale;
+		for (int a = 0; a < MultiKeyCalc::kAxisCount; ++a) {
+			out.axes[a] = lo.axes[a] * scale;
+		}
+		return out;
+	}
+	const float pos = (rate - MultiKeyCalc::kMinRate) / MultiKeyCalc::kRateStep;
+	const int idx = std::clamp(
+	  static_cast<int>(std::floor(pos)), 0, MultiKeyCalc::kRateCount - 2);
+	const float frac = std::clamp(pos - static_cast<float>(idx), 0.0f, 1.0f);
+	const auto& rLo = cache.rates[idx];
+	const auto& rHi = cache.rates[idx + 1];
+	out.overall = lerp(frac, rLo.overall, rHi.overall);
+	for (int a = 0; a < MultiKeyCalc::kAxisCount; ++a) {
+		out.axes[a] = lerp(frac, rLo.axes[a], rHi.axes[a]);
+	}
+	return out;
+}
+
+auto
+InterpolateDiffByRate(const std::vector<std::vector<float>>& table,
+					  float rate,
+					  Skillset ss) -> float
+{
+	const auto inTable = [&table, ss](int row) -> bool {
+		return row >= 0 && static_cast<size_t>(row) < table.size() &&
+			   static_cast<size_t>(ss) < table[row].size();
+	};
+	if (rate > 2.F) {
+		if (!inTable(13)) {
+			return 0.0f;
+		}
+		const auto pDiff = table[13][ss];
+		return pDiff + pDiff * ((rate - 2.F) * .5F);
+	}
+	if (rate < .7F) {
+		if (!inTable(0)) {
+			return 0.0f;
+		}
+		const auto pDiff = table[0][ss];
+		return std::max(pDiff - pDiff * ((.7F - rate)), 0.F);
+	}
+	const auto idx = static_cast<int>(rate * 10) - 7;
+	const auto prop = fmod(rate * 10.F, 1.F);
+	if (prop == 0 && rate <= 2.F) {
+		if (!inTable(idx)) {
+			return 0.0f;
+		}
+		return table[idx][ss];
+	}
+	if (!inTable(idx) || !inTable(idx + 1)) {
+		return 0.0f;
+	}
+	return lerp(prop, table[idx][ss], table[idx + 1][ss]);
 }
 
 } // namespace
@@ -668,6 +806,135 @@ Steps::GetMSD(float rate, Skillset ss) const -> float
 }
 
 auto
+Steps::GetTransformedNoteDataCopy(const PlayerOptions& po,
+								  const TimingData& td) const -> NoteData
+{
+	const bool wasFilled = m_bNoteDataIsFilled;
+	NoteData nd = GetNoteData();
+	if (!wasFilled) {
+		Compress();
+	}
+	NoteDataUtil::TransformNoteData(nd, td, po, m_StepsType);
+	return nd;
+}
+
+auto
+Steps::GetMSDForMods(float rate, Skillset ss, const std::string& modStr)
+  -> float
+{
+	if (static_cast<int>(ss) < 0 || static_cast<int>(ss) >= NUM_Skillset ||
+		!std::isfinite(rate)) {
+		return 0.0f;
+	}
+	PlayerOptions po;
+	std::string modKey;
+	if (!ParseNoteAffectingMods(modStr, po, modKey)) {
+		return GetMSD(rate, ss);
+	}
+	const ModRatingsCacheKey cacheKey{ ChartKey, modKey };
+
+	if (IsMultiKeyRatedStepsType()) {
+		EnsureOsuODFromFile();
+		const int32_t calcVer = MultiKeyCalc::GetCalcVersion();
+		if (!ChartKey.empty()) {
+			std::lock_guard<std::mutex> lock(g_modRatingsMutex);
+			if (const auto it = g_modRatingsCache.find(cacheKey);
+				it != g_modRatingsCache.end() && it->second.hasMultiKey &&
+				it->second.multiKey.calcVer == calcVer) {
+				const auto& cached = it->second.multiKey;
+				const bool odMatches =
+				  m_fOsuOD < 0.0f ||
+				  (cached.osuOd >= 0.0f &&
+				   std::llround(static_cast<double>(m_fOsuOD) * 100.0) ==
+					 std::llround(static_cast<double>(cached.osuOd) * 100.0));
+				if (odMatches) {
+					return cached.valid
+							 ? MapMultiKeySkillset(
+								 m_StepsType,
+								 InterpolateMultiKeyCache(cached, rate),
+								 ss)
+							 : 0.0f;
+				}
+			}
+		}
+		const TimingData* td = GetTimingData();
+		if (td == nullptr) {
+			return 0.0f;
+		}
+		const NoteData nd = GetTransformedNoteDataCopy(po, *td);
+		const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
+		const auto notes = ExtractNotesFromNoteData(nd, td);
+		StepsMultiKeyCache mk{};
+		mk.calcVer = calcVer;
+		mk.osuOd = m_fOsuOD;
+		if (notes.empty()) {
+			mk.populated = true;
+		} else {
+			const auto sweep = MultiKeyCalc::SweepMultiKey14Rates(
+			  keyCount, notes, static_cast<double>(m_fOsuOD));
+			if (sweep.valid) {
+				mk.valid = true;
+				mk.populated = true;
+				mk.lnRatio = sweep.ln_ratio;
+				mk.rates = sweep.rates;
+			} else if (sweep.status == MultiKeyCalc::CalcStatus::Unsupported) {
+				mk.populated = true;
+			}
+		}
+		if (mk.populated && !ChartKey.empty()) {
+			std::lock_guard<std::mutex> lock(g_modRatingsMutex);
+			if (g_modRatingsCache.size() >= kMaxModRatingsCacheEntries &&
+				g_modRatingsCache.find(cacheKey) == g_modRatingsCache.end()) {
+				g_modRatingsCache.clear();
+			}
+			auto& entry = g_modRatingsCache[cacheKey];
+			entry.hasMultiKey = true;
+			entry.multiKey = mk;
+		}
+		return mk.valid
+				 ? MapMultiKeySkillset(
+					 m_StepsType, InterpolateMultiKeyCache(mk, rate), ss)
+				 : 0.0f;
+	}
+
+	if (!ChartKey.empty()) {
+		std::lock_guard<std::mutex> lock(g_modRatingsMutex);
+		if (const auto it = g_modRatingsCache.find(cacheKey);
+			it != g_modRatingsCache.end() && it->second.hasMina) {
+			return InterpolateDiffByRate(it->second.diffByRate, rate, ss);
+		}
+	}
+	TimingData* td = GetTimingData();
+	if (td == nullptr) {
+		return 0.0f;
+	}
+	NoteData nd = GetTransformedNoteDataCopy(po, *td);
+	const auto& cereal = nd.SerializeNoteData2(td, true, true);
+	std::vector<std::vector<float>> table;
+	if (!cereal.empty()) {
+		const unsigned columnCount =
+		  GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
+		if (SONGMAN != nullptr && SONGMAN->calc != nullptr) {
+			table = MinaSDCalc(cereal, columnCount, SONGMAN->calc.get());
+		} else {
+			Calc localCalc;
+			table = MinaSDCalc(cereal, columnCount, &localCalc);
+		}
+	}
+	if (!ChartKey.empty()) {
+		std::lock_guard<std::mutex> lock(g_modRatingsMutex);
+		if (g_modRatingsCache.size() >= kMaxModRatingsCacheEntries &&
+			g_modRatingsCache.find(cacheKey) == g_modRatingsCache.end()) {
+			g_modRatingsCache.clear();
+		}
+		auto& entry = g_modRatingsCache[cacheKey];
+		entry.hasMina = true;
+		entry.diffByRate = table;
+	}
+	return InterpolateDiffByRate(table, rate, ss);
+}
+
+auto
 Steps::SortSkillsetsAtRate(float rate, bool includeoverall)
   -> std::vector<std::pair<Skillset, float>>
 {
@@ -958,6 +1225,72 @@ Steps::GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>
 		SONGINDEX->SaveDanCache(ChartKey, ratePermille, finalOdCenti, est);
 	}
 	return est;
+}
+
+auto
+Steps::GetDanEstimateForMods(float rate, const std::string& modStr)
+  -> std::optional<MultiKeyCalc::DanEstimate>
+{
+	PlayerOptions po;
+	std::string modKey;
+	if (!ParseNoteAffectingMods(modStr, po, modKey)) {
+		return GetDanEstimate(rate);
+	}
+	const int keyCount = GAMEMAN->GetStepsTypeInfo(m_StepsType).iNumTracks;
+	if (keyCount != 4 && keyCount != 6 && keyCount != 7 && keyCount != 10) {
+		return std::nullopt;
+	}
+	const double effRate = (std::isfinite(rate) && rate > 0.0f)
+							 ? std::clamp(static_cast<double>(rate), 0.05, 10.0)
+							 : 1.0;
+	EnsureOsuODFromFile();
+	const double normOd =
+	  MultiKeyCalc::NormalizeOd(static_cast<double>(m_fOsuOD));
+	const int ratePermille = static_cast<int>(std::llround(effRate * 1000.0));
+	const int odCenti = static_cast<int>(std::llround(normOd * 100.0));
+	const ModRatingsCacheKey cacheKey{ ChartKey, modKey };
+	const std::pair<int, int> rateOdKey{ ratePermille, odCenti };
+
+	if (!ChartKey.empty()) {
+		std::lock_guard<std::mutex> lock(g_modRatingsMutex);
+		if (const auto it = g_modRatingsCache.find(cacheKey);
+			it != g_modRatingsCache.end()) {
+			if (const auto dit = it->second.danByRateOd.find(rateOdKey);
+				dit != it->second.danByRateOd.end()) {
+				return dit->second;
+			}
+		}
+	}
+
+	const TimingData* td = GetTimingData();
+	if (td == nullptr) {
+		return std::nullopt;
+	}
+	const NoteData nd = GetTransformedNoteDataCopy(po, *td);
+	const auto notes = ExtractNotesFromNoteData(nd, td);
+	std::optional<MultiKeyCalc::DanEstimate> out;
+	bool shouldCache = false;
+	if (notes.size() < 2) {
+		shouldCache = true;
+	} else {
+		const auto est =
+		  MultiKeyCalc::EstimateDan(keyCount, notes, effRate, normOd);
+		if (est.valid) {
+			out = est;
+			shouldCache = true;
+		} else if (est.status == MultiKeyCalc::CalcStatus::Unsupported) {
+			shouldCache = true;
+		}
+	}
+	if (shouldCache && !ChartKey.empty()) {
+		std::lock_guard<std::mutex> lock(g_modRatingsMutex);
+		if (g_modRatingsCache.size() >= kMaxModRatingsCacheEntries &&
+			g_modRatingsCache.find(cacheKey) == g_modRatingsCache.end()) {
+			g_modRatingsCache.clear();
+		}
+		g_modRatingsCache[cacheKey].danByRateOd[rateOdKey] = out;
+	}
+	return out;
 }
 
 auto
@@ -1722,6 +2055,32 @@ class LunaSteps : public Luna<Steps>
 		return 1;
 	}
 
+	static auto GetMSDForMods(T* p, lua_State* L) -> int
+	{
+		if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2)) {
+			lua_pushnumber(L, 0.0);
+			return 1;
+		}
+		const auto rate = static_cast<float>(lua_tonumber(L, 1));
+		const auto skillset = lua_tonumber(L, 2);
+		if (!(skillset >= 1.0 &&
+			  skillset < static_cast<double>(NUM_Skillset) + 1.0)) {
+			lua_pushnumber(L, 0.0);
+			return 1;
+		}
+		const auto index =
+		  static_cast<Skillset>(static_cast<int>(skillset) - 1);
+		std::string modStr;
+		if (lua_type(L, 3) == LUA_TSTRING) {
+			const char* raw = lua_tostring(L, 3);
+			if (raw != nullptr) {
+				modStr = raw;
+			}
+		}
+		lua_pushnumber(L, p->GetMSDForMods(rate, index, modStr));
+		return 1;
+	}
+
 	static auto GetSSRs(T* p, lua_State* L) -> int
 	{
 		// NaN passes std::clamp and the calculator's upper goal cap unchanged,
@@ -1848,6 +2207,65 @@ class LunaSteps : public Luna<Steps>
 		lua_pushnumber(L, normOd);
 		lua_setfield(L, -2, "od");
 		lua_pushboolean(L, static_cast<int>(est->show_ln));
+		lua_setfield(L, -2, "showLn");
+		if (est->regular_dan.has_value) {
+			PushDanTierTable(L, keyCount, false, est->regular_dan);
+			lua_setfield(L, -2, "regular");
+		}
+		if (est->ln_dan.has_value() && est->ln_dan->has_value) {
+			PushDanTierTable(L, keyCount, true, *est->ln_dan);
+			lua_setfield(L, -2, "ln");
+		}
+		return 1;
+	}
+	static auto GetDanEstimateForMods(T* p, lua_State* L) -> int
+	{
+		const float rate = lua_isnumber(L, 1)
+							 ? static_cast<float>(lua_tonumber(L, 1))
+							 : 1.0f;
+		std::optional<bool> isLnOverride;
+		std::string modStr;
+		if (lua_type(L, 2) == LUA_TSTRING && lua_isnoneornil(L, 3)) {
+			const char* raw = lua_tostring(L, 2);
+			if (raw != nullptr) {
+				modStr = raw;
+			}
+		} else {
+			if (lua_isboolean(L, 2)) {
+				isLnOverride = (lua_toboolean(L, 2) != 0);
+			}
+			if (lua_type(L, 3) == LUA_TSTRING) {
+				const char* raw = lua_tostring(L, 3);
+				if (raw != nullptr) {
+					modStr = raw;
+				}
+			}
+		}
+		const auto est = p->GetDanEstimateForMods(rate, modStr);
+		if (!est.has_value() || !est->valid) {
+			lua_pushnil(L);
+			return 1;
+		}
+		const int keyCount =
+		  GAMEMAN->GetStepsTypeInfo(p->m_StepsType).iNumTracks;
+		const double normOd =
+		  MultiKeyCalc::NormalizeOd(static_cast<double>(p->GetOsuOD()));
+		bool showLn = est->show_ln;
+		if (isLnOverride.has_value()) {
+			showLn = *isLnOverride
+					   ? (est->ln_dan.has_value() && est->ln_dan->has_value)
+					   : false;
+		}
+		lua_createtable(L, 0, 7);
+		lua_pushinteger(L, keyCount);
+		lua_setfield(L, -2, "keyCount");
+		lua_pushstring(L, est->category.c_str());
+		lua_setfield(L, -2, "category");
+		lua_pushnumber(L, est->ln_ratio);
+		lua_setfield(L, -2, "lnRatio");
+		lua_pushnumber(L, normOd);
+		lua_setfield(L, -2, "od");
+		lua_pushboolean(L, static_cast<int>(showLn));
 		lua_setfield(L, -2, "showLn");
 		if (est->regular_dan.has_value) {
 			PushDanTierTable(L, keyCount, false, est->regular_dan);
@@ -2275,9 +2693,11 @@ class LunaSteps : public Luna<Steps>
 		ADD_METHOD(GetStepsType);
 		ADD_METHOD(GetChartKey);
 		ADD_METHOD(GetMSD);
+		ADD_METHOD(GetMSDForMods);
 		ADD_METHOD(GetSSRs);
 		ADD_METHOD(GetMultiKeyAxes);
 		ADD_METHOD(GetDanEstimate);
+		ADD_METHOD(GetDanEstimateForMods);
 		ADD_METHOD(GetDisplayBpms);
 		ADD_METHOD(GetPreviewMusicPath);
 		ADD_METHOD(IsDisplayBpmSecret);
