@@ -231,6 +231,15 @@ TrainingProgress::GetScoresTotal() const -> int
 	return static_cast<int>(m_Seen.size());
 }
 
+auto
+TrainingProgress::GetResult(std::string_view trackId) const
+  -> const Training::EvaluationResult&
+{
+	static const Training::EvaluationResult empty;
+	const auto found = m_ResultsByTrack.find(Training::validTrackId(trackId));
+	return found != m_ResultsByTrack.end() ? found->second : empty;
+}
+
 void
 TrainingProgress::ClearMeasurements()
 {
@@ -242,7 +251,7 @@ TrainingProgress::ClearMeasurements()
 		++m_Revision;
 	}
 	m_bHasResult = false;
-	m_Result = Training::EvaluationResult{};
+	m_ResultsByTrack.clear();
 }
 
 void
@@ -392,11 +401,18 @@ TrainingProgress::Store(const std::string& scoreKey,
 void
 TrainingProgress::Publish()
 {
-	std::vector<Training::ScoreAttempt> all;
+	std::map<std::string, std::vector<Training::ScoreAttempt>> byTrack;
 	for (const auto& entry : m_Attempts) {
-		all.insert(all.end(), entry.second.begin(), entry.second.end());
+		for (const auto& attempt : entry.second) {
+			byTrack[Training::validTrackId(attempt.trackId)].push_back(attempt);
+		}
 	}
-	m_Result = Training::evaluateAll(std::move(all), m_iDayStartHour);
+	m_ResultsByTrack.clear();
+	for (const auto& track : Training::tracks) {
+		const std::string id(track.id);
+		m_ResultsByTrack[id] =
+		  Training::evaluateAll(std::move(byTrack[id]), m_iDayStartHour);
+	}
 	m_bHasResult = true;
 	++m_Revision;
 }
