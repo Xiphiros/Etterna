@@ -26,7 +26,7 @@ enum class Axis7K : int
 	Release = 7,
 };
 
-// 6K/8K Prism axis indices inside RateRatings::axes.
+// 6K/7K/8K Prism axis indices inside RateRatings::axes.
 enum class AxisPrism : int
 {
 	Chordstream = 0,
@@ -105,6 +105,13 @@ Sweep14Result
 SweepMultiKey14Rates(int32_t key_count,
 					 const std::vector<NoteEvent>& notes,
 					 double od = -1.0);
+
+std::optional<RateRatings>
+EvalMultiKeySSR(int32_t key_count,
+				const std::vector<NoteEvent>& notes,
+				double rate,
+				double od,
+				double goal);
 
 DanEstimate
 EstimateDan(int32_t key_count,
