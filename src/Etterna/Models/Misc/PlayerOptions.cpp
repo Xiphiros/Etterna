@@ -327,6 +327,8 @@ PlayerOptions::GetMods(std::vector<std::string>& AddTo, bool bForceNoteSkin) con
 		AddTo.push_back("Floored");
 	if (m_bTransforms[TRANSFORM_TWISTER])
 		AddTo.push_back("Twister");
+	if (m_bTransforms[TRANSFORM_INVERSE])
+		AddTo.push_back("Inverse");
 	if (m_bTransforms[TRANSFORM_HOLDROLLS])
 		AddTo.push_back("HoldsToRolls");
 	if (m_bTransforms[TRANSFORM_NOJUMPS])
@@ -659,6 +661,8 @@ PlayerOptions::FromOneModString(const std::string& sOneMod,
 		m_bTransforms[TRANSFORM_FLOORED] = on;
 	else if (sBit == "twister" && (forReplay || !DLMAN->InGameplay()))
 		m_bTransforms[TRANSFORM_TWISTER] = on;
+	else if (sBit == "inverse" && (forReplay || !DLMAN->InGameplay()))
+		m_bTransforms[TRANSFORM_INVERSE] = on;
 	else if (sBit == "holdrolls" && (forReplay || !DLMAN->InGameplay()))
 		m_bTransforms[TRANSFORM_HOLDROLLS] = on;
 	else if (sBit == "nojumps" && (forReplay || !DLMAN->InGameplay()))
@@ -1126,6 +1130,8 @@ PlayerOptions::IsEasierForSongAndSteps(Song* pSong,
 		return true;
 	if (m_bTransforms[TRANSFORM_TWISTER])
 		return true;
+	if (m_bTransforms[TRANSFORM_INVERSE])
+		return true;
 
 	// This makes songs with sparse notes easier.
 	if (m_bTransforms[TRANSFORM_ECHO])
@@ -1268,6 +1274,8 @@ PlayerOptions::GetInvalidatingModifiers() const
 		AddTo.push_back("Floored");
 	if (m_bTransforms[TRANSFORM_TWISTER])
 		AddTo.push_back("Twister");
+	if (m_bTransforms[TRANSFORM_INVERSE])
+		AddTo.push_back("Inverse");
 	if (m_bTransforms[TRANSFORM_HOLDROLLS])
 		AddTo.push_back("HoldsToRolls");
 	if (m_bTransforms[TRANSFORM_NOJUMPS])
@@ -1492,6 +1500,7 @@ class LunaPlayerOptions : public Luna<PlayerOptions>
 	SECBOOL_INTERFACE(Planted, Transforms[PlayerOptions::TRANSFORM_PLANTED]);
 	SECBOOL_INTERFACE(Floored, Transforms[PlayerOptions::TRANSFORM_FLOORED]);
 	SECBOOL_INTERFACE(Twister, Transforms[PlayerOptions::TRANSFORM_TWISTER]);
+	SECBOOL_INTERFACE(Inverse, Transforms[PlayerOptions::TRANSFORM_INVERSE]);
 	SECBOOL_INTERFACE(HoldRolls,
 					  Transforms[PlayerOptions::TRANSFORM_HOLDROLLS]);
 	SECBOOL_INTERFACE(NoJumps, Transforms[PlayerOptions::TRANSFORM_NOJUMPS]);
@@ -1861,6 +1870,7 @@ class LunaPlayerOptions : public Luna<PlayerOptions>
 		ADD_METHOD(Planted);
 		ADD_METHOD(Floored);
 		ADD_METHOD(Twister);
+		ADD_METHOD(Inverse);
 		ADD_METHOD(HoldRolls);
 		ADD_METHOD(NoJumps);
 		ADD_METHOD(NoHands);
