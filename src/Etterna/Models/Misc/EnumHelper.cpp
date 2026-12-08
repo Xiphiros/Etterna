@@ -30,8 +30,9 @@ CheckEnum(lua_State* L,
 	if (lua_isnil(L, -1) && (lua_isstring(L, iPos) != 0)) {
 		std::string sLower;
 
-		// Get rid of nil value on stack
-		lua_pop(L, 1);
+		// Pop both the nil lookup result and the first StringToEnum table
+		// before pushing the table again for the lowercase lookup.
+		lua_pop(L, 2);
 
 		// Get the string and lowercase it
 		lua_pushvalue(L, iPos);
