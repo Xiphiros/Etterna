@@ -418,6 +418,7 @@ XMLProfile::SaveEttGeneralDataCreateNode(const Profile* profile) const
 	pGeneralDataNode->AppendChild("PlayerRating", profile->m_fPlayerRating);
 	pGeneralDataNode->AppendChild("DayStartHour", profile->m_iDayStartHour);
 	pGeneralDataNode->AppendChild("CenterKeyHand", profile->m_sCenterKeyHand);
+	pGeneralDataNode->AppendChild("TrainingTrack", profile->m_sTrainingTrack);
 
 	// Keep declared variables in a very local scope so they aren't
 	// accidentally used where they're not intended.  There's a lot of
@@ -529,6 +530,13 @@ XMLProfile::LoadEttGeneralDataFromNode(const XNode* pNode)
 	if (pNode->GetChildValue("CenterKeyHand", centerKeyHandText)) {
 		loadingProfile->m_sCenterKeyHand =
 		  Training::validCenterKeyHand(centerKeyHandText);
+	}
+	// A profile saved without the node keeps the default set by InitAll; an
+	// unknown track id reads as the default.
+	string trainingTrackText;
+	if (pNode->GetChildValue("TrainingTrack", trainingTrackText)) {
+		loadingProfile->m_sTrainingTrack =
+		  Training::validTrackId(trainingTrackText);
 	}
 
 	{
