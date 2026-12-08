@@ -292,9 +292,6 @@ findKeyMode(std::string_view id) -> const KeyMode*
 auto
 families() -> const std::vector<FamilyDef>&
 {
-	// A family that holds long notes names this scoring, so its plays are
-	// judged on their releases as well as their presses.
-	constexpr auto timedReleases = RulesetEngine::Family::Wife3Ln;
 	// Sections that make up one half of a chart share a half number; scoring
 	// compares half 1 with half 2.
 	static const std::vector<FamilyDef> table = {
@@ -460,585 +457,10 @@ families() -> const std::vector<FamilyDef>&
 		  std::string(sevenKeyModeId),
 		  "" },
 
-		// Long note pillars. Every family below holds long notes, so it is
-		// scored with timed releases, and plays each of its patterns once in
-		// each half (inBothHalves). A loop fills its section a whole number of
-		// times, so no long note is cut at the end of a section, and one rest
-		// bar between sections keeps the last release of one half more than
-		// twice the reach of a judgment (halvesSeparable()) from the next
-		// half's first press, even at the top tempo. A right hand family is its
-		// left hand family with every key k replaced by the mode's width + 1 -
-		// k; the section names name fingers and stay. Release on Time: one
-		// finger holds and lets go on the beat.
-		{ "release",
-		  "left",
-		  "Left Release",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "{1:4}........", 8 },
-						 { "Index finger", 1, "{2:4}........", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "release",
-		  "right",
-		  "Right Release",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "{4:4}........", 8 },
-						 { "Index finger", 1, "{3:4}........", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		// Long Chords: two fingers go down and come up as one.
-		{ "longchord",
-		  "left",
-		  "Left Long Chord",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index", 1, "{1:4}{2:4}........", 16 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "longchord",
-		  "right",
-		  "Right Long Chord",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index", 1, "{4:4}{3:4}........", 16 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		// Staggered Release: down together, up one after the other.
-		{ "staggeredrelease",
-		  "left",
-		  "Left Staggered Release",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Index, then middle", 1, "{1:6}{2:3}........", 8 },
-			  { "Middle, then index", 1, "{1:3}{2:6}........", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "staggeredrelease",
-		  "right",
-		  "Right Staggered Release",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Index, then middle", 1, "{4:6}{3:3}........", 8 },
-			  { "Middle, then index", 1, "{4:3}{3:6}........", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		// Staggered Press: down one after the other, up together.
-		{ "staggeredpress",
-		  "left",
-		  "Left Staggered Press",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index", 1, "{1:6}...{2:3}.....", 8 },
-						 { "Index and middle", 1, "{2:6}...{1:3}.....", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "staggeredpress",
-		  "right",
-		  "Right Staggered Press",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index", 1, "{4:6}...{3:3}.....", 8 },
-						 { "Index and middle", 1, "{3:6}...{4:3}.....", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		// Staggered Ends: both hands hold, one hand lets go first.
-		{ "staggeredends",
-		  "both",
-		  "Staggered Ends",
-		  1,
-		  1,
-		  inBothHalves({ { "Right hand lets go first",
-						   1,
-						   "{1:8}{2:8}{3:4}{4:4}............",
-						   9 },
-						 { "Left hand lets go first",
-						   1,
-						   "{1:4}{2:4}{3:8}{4:8}............",
-						   9 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-
-		// Seven-key long note pillars. A hand has a family per owner of the
-		// center key: with the other hand owning it the hand plays its three
-		// keys, with the center key its own it plays four digits and the center
-		// key is the thumb. The families of both hands name the owner too,
-		// because the hand that owns the center key plays key 4 in the pattern.
-		// Release on Time, three fingers.
-		{ "release7k",
-		  "left",
-		  "Left Release 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{1:4}........", 6 },
-						 { "Middle finger", 1, "{2:4}........", 6 },
-						 { "Index finger", 1, "{3:4}........", 6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Release on Time, four digits.
-		{ "release7k",
-		  "left",
-		  "Left Release 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{1:4}........", 4 },
-						 { "Middle finger", 1, "{2:4}........", 4 },
-						 { "Index finger", 1, "{3:4}........", 4 },
-						 { "Thumb", 1, "{4:4}........", 4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "release7k",
-		  "right",
-		  "Right Release 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{7:4}........", 6 },
-						 { "Middle finger", 1, "{6:4}........", 6 },
-						 { "Index finger", 1, "{5:4}........", 6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "release7k",
-		  "right",
-		  "Right Release 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{7:4}........", 4 },
-						 { "Middle finger", 1, "{6:4}........", 4 },
-						 { "Index finger", 1, "{5:4}........", 4 },
-						 { "Thumb", 1, "{4:4}........", 4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Long Chords, three fingers.
-		{ "longchord7k",
-		  "left",
-		  "Left Long Chord 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle", 1, "{1:4}{2:4}........", 4 },
-						 { "Middle and index", 1, "{2:4}{3:4}........", 4 },
-						 { "Ring and index", 1, "{1:4}{3:4}........", 4 },
-						 { "All three", 1, "{1:4}{2:4}{3:4}........", 4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Long Chords, four digits.
-		{ "longchord7k",
-		  "left",
-		  "Left Long Chord 7K Center",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring and middle, then index and thumb",
-				1,
-				"{1:4}{2:4}........"
-				"{3:4}{4:4}........",
-				2 },
-			  { "Ring and index, then middle and thumb",
-				1,
-				"{1:4}{3:4}........"
-				"{2:4}{4:4}........",
-				2 },
-			  { "Ring and thumb, then middle and index",
-				1,
-				"{1:4}{4:4}........"
-				"{2:4}{3:4}........",
-				2 },
-			  { "Ring, middle and thumb", 1, "{1:4}{2:4}{4:4}........", 2 },
-			  { "Ring, index and thumb", 1, "{1:4}{3:4}{4:4}........", 2 },
-			  { "Middle, index and thumb", 1, "{2:4}{3:4}{4:4}........", 2 },
-			  { "Ring, middle and index", 1, "{1:4}{2:4}{3:4}........", 2 },
-			  { "All four", 1, "{1:4}{2:4}{3:4}{4:4}........", 2 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "longchord7k",
-		  "right",
-		  "Right Long Chord 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle", 1, "{7:4}{6:4}........", 4 },
-						 { "Middle and index", 1, "{6:4}{5:4}........", 4 },
-						 { "Ring and index", 1, "{7:4}{5:4}........", 4 },
-						 { "All three", 1, "{7:4}{6:4}{5:4}........", 4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "longchord7k",
-		  "right",
-		  "Right Long Chord 7K Center",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring and middle, then index and thumb",
-				1,
-				"{7:4}{6:4}........"
-				"{5:4}{4:4}........",
-				2 },
-			  { "Ring and index, then middle and thumb",
-				1,
-				"{7:4}{5:4}........"
-				"{6:4}{4:4}........",
-				2 },
-			  { "Ring and thumb, then middle and index",
-				1,
-				"{7:4}{4:4}........"
-				"{6:4}{5:4}........",
-				2 },
-			  { "Ring, middle and thumb", 1, "{7:4}{6:4}{4:4}........", 2 },
-			  { "Ring, index and thumb", 1, "{7:4}{5:4}{4:4}........", 2 },
-			  { "Middle, index and thumb", 1, "{6:4}{5:4}{4:4}........", 2 },
-			  { "Ring, middle and index", 1, "{7:4}{6:4}{5:4}........", 2 },
-			  { "All four", 1, "{7:4}{6:4}{5:4}{4:4}........", 2 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Staggered Release, three fingers: two orders of the other two fingers
-		// for each finger that lets go first.
-		{ "staggeredrelease7k",
-		  "left",
-		  "Left Staggered Release 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger lets go first",
-						   1,
-						   "{1:2}{2:4}{3:6}........"
-						   "{1:2}{2:6}{3:4}........",
-						   6 },
-						 { "Middle finger lets go first",
-						   1,
-						   "{1:4}{2:2}{3:6}........"
-						   "{1:6}{2:2}{3:4}........",
-						   6 },
-						 { "Index finger lets go first",
-						   1,
-						   "{1:4}{2:6}{3:2}........"
-						   "{1:6}{2:4}{3:2}........",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Staggered Release, four digits: all six orders of the three digits
-		// that let go after the first. Six groups of ten rows and four rest
-		// rows fill four bars exactly once.
-		{ "staggeredrelease7k",
-		  "left",
-		  "Left Staggered Release 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger lets go first",
-						   1,
-						   "{1:2}{2:4}{3:6}{4:8}.........."
-						   "{1:2}{2:4}{3:8}{4:6}.........."
-						   "{1:2}{2:6}{3:4}{4:8}.........."
-						   "{1:2}{2:8}{3:4}{4:6}.........."
-						   "{1:2}{2:6}{3:8}{4:4}.........."
-						   "{1:2}{2:8}{3:6}{4:4}.........."
-						   "....",
-						   4 },
-						 { "Middle finger lets go first",
-						   1,
-						   "{1:4}{2:2}{3:6}{4:8}.........."
-						   "{1:4}{2:2}{3:8}{4:6}.........."
-						   "{1:6}{2:2}{3:4}{4:8}.........."
-						   "{1:8}{2:2}{3:4}{4:6}.........."
-						   "{1:6}{2:2}{3:8}{4:4}.........."
-						   "{1:8}{2:2}{3:6}{4:4}.........."
-						   "....",
-						   4 },
-						 { "Index finger lets go first",
-						   1,
-						   "{1:4}{2:6}{3:2}{4:8}.........."
-						   "{1:4}{2:8}{3:2}{4:6}.........."
-						   "{1:6}{2:4}{3:2}{4:8}.........."
-						   "{1:8}{2:4}{3:2}{4:6}.........."
-						   "{1:6}{2:8}{3:2}{4:4}.........."
-						   "{1:8}{2:6}{3:2}{4:4}.........."
-						   "....",
-						   4 },
-						 { "Thumb lets go first",
-						   1,
-						   "{1:4}{2:6}{3:8}{4:2}.........."
-						   "{1:4}{2:8}{3:6}{4:2}.........."
-						   "{1:6}{2:4}{3:8}{4:2}.........."
-						   "{1:8}{2:4}{3:6}{4:2}.........."
-						   "{1:6}{2:8}{3:4}{4:2}.........."
-						   "{1:8}{2:6}{3:4}{4:2}.........."
-						   "....",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "staggeredrelease7k",
-		  "right",
-		  "Right Staggered Release 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger lets go first",
-						   1,
-						   "{7:2}{6:4}{5:6}........"
-						   "{7:2}{6:6}{5:4}........",
-						   6 },
-						 { "Middle finger lets go first",
-						   1,
-						   "{7:4}{6:2}{5:6}........"
-						   "{7:6}{6:2}{5:4}........",
-						   6 },
-						 { "Index finger lets go first",
-						   1,
-						   "{7:4}{6:6}{5:2}........"
-						   "{7:6}{6:4}{5:2}........",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "staggeredrelease7k",
-		  "right",
-		  "Right Staggered Release 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger lets go first",
-						   1,
-						   "{7:2}{6:4}{5:6}{4:8}.........."
-						   "{7:2}{6:4}{5:8}{4:6}.........."
-						   "{7:2}{6:6}{5:4}{4:8}.........."
-						   "{7:2}{6:8}{5:4}{4:6}.........."
-						   "{7:2}{6:6}{5:8}{4:4}.........."
-						   "{7:2}{6:8}{5:6}{4:4}.........."
-						   "....",
-						   4 },
-						 { "Middle finger lets go first",
-						   1,
-						   "{7:4}{6:2}{5:6}{4:8}.........."
-						   "{7:4}{6:2}{5:8}{4:6}.........."
-						   "{7:6}{6:2}{5:4}{4:8}.........."
-						   "{7:8}{6:2}{5:4}{4:6}.........."
-						   "{7:6}{6:2}{5:8}{4:4}.........."
-						   "{7:8}{6:2}{5:6}{4:4}.........."
-						   "....",
-						   4 },
-						 { "Index finger lets go first",
-						   1,
-						   "{7:4}{6:6}{5:2}{4:8}.........."
-						   "{7:4}{6:8}{5:2}{4:6}.........."
-						   "{7:6}{6:4}{5:2}{4:8}.........."
-						   "{7:8}{6:4}{5:2}{4:6}.........."
-						   "{7:6}{6:8}{5:2}{4:4}.........."
-						   "{7:8}{6:6}{5:2}{4:4}.........."
-						   "....",
-						   4 },
-						 { "Thumb lets go first",
-						   1,
-						   "{7:4}{6:6}{5:8}{4:2}.........."
-						   "{7:4}{6:8}{5:6}{4:2}.........."
-						   "{7:6}{6:4}{5:8}{4:2}.........."
-						   "{7:8}{6:4}{5:6}{4:2}.........."
-						   "{7:6}{6:8}{5:4}{4:2}.........."
-						   "{7:8}{6:6}{5:4}{4:2}.........."
-						   "....",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Staggered Press, three fingers: two orders of the other two fingers
-		// for each finger that goes down first.
-		{ "staggeredpress7k",
-		  "left",
-		  "Left Staggered Press 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger goes down first",
-						   1,
-						   "{1:6}..{2:4}..{3:2}...."
-						   "{1:6}..{3:4}..{2:2}....",
-						   6 },
-						 { "Middle finger goes down first",
-						   1,
-						   "{2:6}..{1:4}..{3:2}...."
-						   "{2:6}..{3:4}..{1:2}....",
-						   6 },
-						 { "Index finger goes down first",
-						   1,
-						   "{3:6}..{1:4}..{2:2}...."
-						   "{3:6}..{2:4}..{1:2}....",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Staggered Press, four digits: all six orders of the three digits that
-		// go down after the first, in four bars like Staggered Release.
-		{ "staggeredpress7k",
-		  "left",
-		  "Left Staggered Press 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger goes down first",
-						   1,
-						   "{1:8}..{2:6}..{3:4}..{4:2}...."
-						   "{1:8}..{2:6}..{4:4}..{3:2}...."
-						   "{1:8}..{3:6}..{2:4}..{4:2}...."
-						   "{1:8}..{3:6}..{4:4}..{2:2}...."
-						   "{1:8}..{4:6}..{2:4}..{3:2}...."
-						   "{1:8}..{4:6}..{3:4}..{2:2}...."
-						   "....",
-						   4 },
-						 { "Middle finger goes down first",
-						   1,
-						   "{2:8}..{1:6}..{3:4}..{4:2}...."
-						   "{2:8}..{1:6}..{4:4}..{3:2}...."
-						   "{2:8}..{3:6}..{1:4}..{4:2}...."
-						   "{2:8}..{3:6}..{4:4}..{1:2}...."
-						   "{2:8}..{4:6}..{1:4}..{3:2}...."
-						   "{2:8}..{4:6}..{3:4}..{1:2}...."
-						   "....",
-						   4 },
-						 { "Index finger goes down first",
-						   1,
-						   "{3:8}..{1:6}..{2:4}..{4:2}...."
-						   "{3:8}..{1:6}..{4:4}..{2:2}...."
-						   "{3:8}..{2:6}..{1:4}..{4:2}...."
-						   "{3:8}..{2:6}..{4:4}..{1:2}...."
-						   "{3:8}..{4:6}..{1:4}..{2:2}...."
-						   "{3:8}..{4:6}..{2:4}..{1:2}...."
-						   "....",
-						   4 },
-						 { "Thumb goes down first",
-						   1,
-						   "{4:8}..{1:6}..{2:4}..{3:2}...."
-						   "{4:8}..{1:6}..{3:4}..{2:2}...."
-						   "{4:8}..{2:6}..{1:4}..{3:2}...."
-						   "{4:8}..{2:6}..{3:4}..{1:2}...."
-						   "{4:8}..{3:6}..{1:4}..{2:2}...."
-						   "{4:8}..{3:6}..{2:4}..{1:2}...."
-						   "....",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "staggeredpress7k",
-		  "right",
-		  "Right Staggered Press 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger goes down first",
-						   1,
-						   "{7:6}..{6:4}..{5:2}...."
-						   "{7:6}..{5:4}..{6:2}....",
-						   6 },
-						 { "Middle finger goes down first",
-						   1,
-						   "{6:6}..{7:4}..{5:2}...."
-						   "{6:6}..{5:4}..{7:2}....",
-						   6 },
-						 { "Index finger goes down first",
-						   1,
-						   "{5:6}..{7:4}..{6:2}...."
-						   "{5:6}..{6:4}..{7:2}....",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "staggeredpress7k",
-		  "right",
-		  "Right Staggered Press 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger goes down first",
-						   1,
-						   "{7:8}..{6:6}..{5:4}..{4:2}...."
-						   "{7:8}..{6:6}..{4:4}..{5:2}...."
-						   "{7:8}..{5:6}..{6:4}..{4:2}...."
-						   "{7:8}..{5:6}..{4:4}..{6:2}...."
-						   "{7:8}..{4:6}..{6:4}..{5:2}...."
-						   "{7:8}..{4:6}..{5:4}..{6:2}...."
-						   "....",
-						   4 },
-						 { "Middle finger goes down first",
-						   1,
-						   "{6:8}..{7:6}..{5:4}..{4:2}...."
-						   "{6:8}..{7:6}..{4:4}..{5:2}...."
-						   "{6:8}..{5:6}..{7:4}..{4:2}...."
-						   "{6:8}..{5:6}..{4:4}..{7:2}...."
-						   "{6:8}..{4:6}..{7:4}..{5:2}...."
-						   "{6:8}..{4:6}..{5:4}..{7:2}...."
-						   "....",
-						   4 },
-						 { "Index finger goes down first",
-						   1,
-						   "{5:8}..{7:6}..{6:4}..{4:2}...."
-						   "{5:8}..{7:6}..{4:4}..{6:2}...."
-						   "{5:8}..{6:6}..{7:4}..{4:2}...."
-						   "{5:8}..{6:6}..{4:4}..{7:2}...."
-						   "{5:8}..{4:6}..{7:4}..{6:2}...."
-						   "{5:8}..{4:6}..{6:4}..{7:2}...."
-						   "....",
-						   4 },
-						 { "Thumb goes down first",
-						   1,
-						   "{4:8}..{7:6}..{6:4}..{5:2}...."
-						   "{4:8}..{7:6}..{5:4}..{6:2}...."
-						   "{4:8}..{6:6}..{7:4}..{5:2}...."
-						   "{4:8}..{6:6}..{5:4}..{7:2}...."
-						   "{4:8}..{5:6}..{7:4}..{6:2}...."
-						   "{4:8}..{5:6}..{6:4}..{7:2}...."
-						   "....",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// Staggered Ends: both hands hold and one lets go first. The owner of
-		// the center key plays key 4, so the pattern depends on the owner.
-		{ "staggeredends7k",
-		  "both",
-		  "Staggered Ends 7K Center Left",
-		  1,
-		  1,
-		  inBothHalves({ { "Right hand lets go first",
-						   1,
-						   "{1:8}{2:8}{3:8}{4:8}{5:4}{6:4}{7:4}............",
-						   9 },
-						 { "Left hand lets go first",
-						   1,
-						   "{1:4}{2:4}{3:4}{4:4}{5:8}{6:8}{7:8}............",
-						   9 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "staggeredends7k",
-		  "both",
-		  "Staggered Ends 7K Center Right",
-		  1,
-		  1,
-		  inBothHalves({ { "Right hand lets go first",
-						   1,
-						   "{1:8}{2:8}{3:8}{4:4}{5:4}{6:4}{7:4}............",
-						   9 },
-						 { "Left hand lets go first",
-						   1,
-						   "{1:4}{2:4}{3:4}{4:8}{5:8}{6:8}{7:8}............",
-						   9 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		// The families after the first 47, in four blocks: tap families of
-		// four keys, opening with the second versions of Two-Hand Trills and
-		// Jumptrills; tap families of seven keys; long note families of four
-		// keys; long note families of seven keys.
+		// Appended tap families: four-key families opening with the second
+		// versions of Two-Hand Trills and Jumptrills, then seven-key families,
+		// followed by reordered versions that avoid consecutive duplicate
+		// section loops across halves.
 		{ "twohandtrill",
 		  "both",
 		  "Two-Hand Trills V2",
@@ -1054,7 +476,7 @@ families() -> const std::vector<FamilyDef>&
 						 { "Keys 2 and 3", 1, "23", 4 } }),
 		  std::string(fourKeyModeId),
 		  "",
-		  RulesetEngine::Family::Wife3,
+		  RulesetEngine::Family::OsuManiaLazer,
 		  2 },
 		{ "jumptrill",
 		  "both",
@@ -1072,7 +494,7 @@ families() -> const std::vector<FamilyDef>&
 						   5 } }),
 		  std::string(fourKeyModeId),
 		  "",
-		  RulesetEngine::Family::Wife3,
+		  RulesetEngine::Family::OsuManiaLazer,
 		  2 },
 		{ "chordroll",
 		  "both",
@@ -1702,4417 +1124,596 @@ families() -> const std::vector<FamilyDef>&
 						   16 } }),
 		  std::string(sevenKeyModeId),
 		  "" },
-		{ "holdandtap",
-		  "left",
-		  "Left Hold and Tap",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle held", 1, "{1:7}.2.2.2...", 9 },
-						 { "Index held", 1, "{2:7}.1.1.1...", 9 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdandtap",
-		  "right",
-		  "Right Hold and Tap",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle held", 1, "{4:7}.3.3.3...", 9 },
-						 { "Index held", 1, "{3:7}.4.4.4...", 9 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "chordonestays",
-		  "left",
-		  "Left Chord One Stays",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Middle stays, index taps", 1, "{1:4}2.......", 8 },
-			  { "Index stays, middle taps", 1, "{2:4}1.......", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "chordonestays",
-		  "right",
-		  "Right Chord One Stays",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Middle stays, index taps", 1, "{4:4}3.......", 8 },
-			  { "Index stays, middle taps", 1, "{3:4}4.......", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdinsidehold",
-		  "left",
-		  "Left Hold Inside a Hold",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle outside", 1, "{1:7}..{2:3}.......", 9 },
-						 { "Index outside", 1, "{2:7}..{1:3}.......", 9 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdinsidehold",
-		  "right",
-		  "Right Hold Inside a Hold",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle outside", 1, "{4:7}..{3:3}.......", 9 },
-						 { "Index outside", 1, "{3:7}..{4:3}.......", 9 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "outerkeysheld",
+		{ "twohandtrill",
 		  "both",
-		  "Outer Keys Held",
+		  "Two-Hand Trills V3",
 		  1,
 		  1,
-		  inBothHalves({ { "Left middle finger held, with each right finger",
-						   1,
-						   "{1:5}{3:5}.2.4...{1:5}{4:5}.2.3...",
-						   7 },
-						 { "Left index finger held, with each right finger",
-						   1,
-						   "{2:5}{3:5}.1.4...{2:5}{4:5}.1.3...",
-						   7 } }),
+		  { { "Keys 1 and 3", 1, "13", 8 },
+			{ "Keys 2 and 4", 1, "24", 8 },
+			{ "Keys 4 and 1", 1, "41", 8 },
+			{ "Keys 3 and 2", 1, "32", 8 },
+			{ "Keys 3 and 1", 2, "31", 8 },
+			{ "Keys 4 and 2", 2, "42", 8 },
+			{ "Keys 1 and 4", 2, "14", 8 },
+			{ "Keys 2 and 3", 2, "23", 8 } },
 		  std::string(fourKeyModeId),
 		  "",
-		  timedReleases },
-		{ "onehandholds",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  3 },
+		{ "jumptrill",
 		  "both",
-		  "One Hand Holds",
-		  1,
-		  1,
-		  inBothHalves({ { "Left hand holds",
-						   1,
-						   "{1:15}{2:15}.34343434343434.."
-						   "{1:15}{2:15}.34343434343434.."
-						   "{1:15}{2:15}.34343434343434.."
-						   "{1:15}{2:15}.34343434343434.."
-						   "{1:15}{2:15}.34343434343434.."
-						   "{1:15}{2:15}.34343434343434.."
-						   "{1:15}{2:15}."
-						   "34343434343434...........",
-						   8 },
-						 { "Right hand holds",
-						   1,
-						   "{3:15}{4:15}.21212121212121.."
-						   "{3:15}{4:15}.21212121212121.."
-						   "{3:15}{4:15}.21212121212121.."
-						   "{3:15}{4:15}.21212121212121.."
-						   "{3:15}{4:15}.21212121212121.."
-						   "{3:15}{4:15}.21212121212121.."
-						   "{3:15}{4:15}."
-						   "21212121212121...........",
-						   8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdagain",
-		  "left",
-		  "Left Hold Again",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "{1:3}.....", 10 },
-						 { "Index finger", 1, "{2:3}.....", 10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdagain",
-		  "right",
-		  "Right Hold Again",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "{4:3}.....", 10 },
-						 { "Index finger", 1, "{3:3}.....", 10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "tapintohold",
-		  "left",
-		  "Left Tap into a Hold",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "1{1:2}....", 10 },
-						 { "Index finger", 1, "2{2:2}....", 10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "tapintohold",
-		  "right",
-		  "Right Tap into a Hold",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "4{4:2}....", 10 },
-						 { "Index finger", 1, "3{3:2}....", 10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "tapafterhold",
-		  "left",
-		  "Left Tap after a Hold",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "{1:2}...1....", 8 },
-						 { "Index finger", 1, "{2:2}...2....", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "tapafterhold",
-		  "right",
-		  "Right Tap after a Hold",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle finger", 1, "{4:2}...4....", 8 },
-						 { "Index finger", 1, "{3:2}...3....", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdhandoff",
-		  "left",
-		  "Left Hand-Off",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index",
-						   1,
-						   "{1:4}....{2:4}....{1:4}...."
-						   "{2:4}........",
-						   15 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdhandoff",
-		  "right",
-		  "Right Hand-Off",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index",
-						   1,
-						   "{4:4}....{3:4}....{4:4}...."
-						   "{3:4}........",
-						   15 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "taponrelease",
-		  "left",
-		  "Left Tap on the Release",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Middle lets go, index taps", 1, "{1:4}....2...", 8 },
-			  { "Index lets go, middle taps", 1, "{2:4}....1...", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "taponrelease",
-		  "right",
-		  "Right Tap on the Release",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Middle lets go, index taps", 1, "{4:4}....3...", 8 },
-			  { "Index lets go, middle taps", 1, "{3:4}....4...", 8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "overlap",
-		  "left",
-		  "Left Overlap",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index",
-						   1,
-						   "{1:6}....{2:6}....{1:6}...."
-						   "{2:6}........",
-						   15 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "overlap",
-		  "right",
-		  "Right Overlap",
-		  1,
-		  1,
-		  inBothHalves({ { "Middle and index",
-						   1,
-						   "{4:6}....{3:6}....{4:6}...."
-						   "{3:6}........",
-						   15 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "lineacross",
-		  "both",
-		  "Line Across the Row",
-		  1,
-		  1,
-		  inBothHalves({ { "Hand-off line",
-						   1,
-						   "{1:4}....{2:4}....{3:4}....{4:4}...."
-						   "{3:4}....{2:4}......{1:4}...."
-						   "{2:4}....{3:4}....{4:4}....{3:4}...."
-						   "{2:4}......{1:4}....{2:4}...."
-						   "{3:4}....{4:4}....{3:4}...."
-						   "{2:4}......{1:4}....{2:4}...."
-						   "{3:4}....{4:4}....{3:4}...."
-						   "{2:4}..............................",
-						   8 },
-						 { "Overlap line",
-						   1,
-						   "{1:5}....{2:5}....{3:5}....{4:5}...."
-						   "{3:5}....{2:5}.......{1:5}...."
-						   "{2:5}....{3:5}....{4:5}....{3:5}...."
-						   "{2:5}.......{1:5}....{2:5}...."
-						   "{3:5}....{4:5}....{3:5}...."
-						   "{2:5}.......{1:5}....{2:5}...."
-						   "{3:5}....{4:5}....{3:5}...."
-						   "{2:5}...........................",
-						   8 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invtrill",
-		  "left",
-		  "Left Inverse Trill",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-						   "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-						   "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-						   "{1:2}..........",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-						   "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-						   "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-						   "{2:2}..........",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invtrill",
-		  "right",
-		  "Right Inverse Trill",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{3:2}..{4:2}..{3:2}..{4:2}..{3:2}.."
-						   "{4:2}..{3:2}..{4:2}..{3:2}..{4:2}.."
-						   "{3:2}..{4:2}..{3:2}..{4:2}..{3:2}.."
-						   "{4:2}..........",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{4:2}..{3:2}..{4:2}..{3:2}..{4:2}.."
-						   "{3:2}..{4:2}..{3:2}..{4:2}..{3:2}.."
-						   "{4:2}..{3:2}..{4:2}..{3:2}..{4:2}.."
-						   "{3:2}..........",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invtwohandtrill",
-		  "both",
-		  "Inverse Two-Hand Trills",
-		  1,
-		  1,
-		  inBothHalves({ { "Keys 1 and 3",
-						   1,
-						   "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-						   "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-						   "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-						   "{3:2}..................",
-						   3 },
-						 { "Keys 2 and 4",
-						   1,
-						   "{2:2}..{4:2}..{2:2}..{4:2}..{2:2}.."
-						   "{4:2}..{2:2}..{4:2}..{2:2}..{4:2}.."
-						   "{2:2}..{4:2}..{2:2}..{4:2}..{2:2}.."
-						   "{4:2}..................",
-						   3 },
-						 { "Keys 4 and 1",
-						   1,
-						   "{4:2}..{1:2}..{4:2}..{1:2}..{4:2}.."
-						   "{1:2}..{4:2}..{1:2}..{4:2}..{1:2}.."
-						   "{4:2}..{1:2}..{4:2}..{1:2}..{4:2}.."
-						   "{1:2}..................",
-						   3 },
-						 { "Keys 3 and 2",
-						   1,
-						   "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-						   "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-						   "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-						   "{2:2}..................",
-						   3 },
-						 { "Keys 3 and 1",
-						   1,
-						   "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-						   "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-						   "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-						   "{1:2}..................",
-						   3 },
-						 { "Keys 4 and 2",
-						   1,
-						   "{4:2}..{2:2}..{4:2}..{2:2}..{4:2}.."
-						   "{2:2}..{4:2}..{2:2}..{4:2}..{2:2}.."
-						   "{4:2}..{2:2}..{4:2}..{2:2}..{4:2}.."
-						   "{2:2}..................",
-						   3 },
-						 { "Keys 1 and 4",
-						   1,
-						   "{1:2}..{4:2}..{1:2}..{4:2}..{1:2}.."
-						   "{4:2}..{1:2}..{4:2}..{1:2}..{4:2}.."
-						   "{1:2}..{4:2}..{1:2}..{4:2}..{1:2}.."
-						   "{4:2}..................",
-						   3 },
-						 { "Keys 2 and 3",
-						   1,
-						   "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-						   "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-						   "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-						   "{3:2}..................",
-						   3 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invtriples",
-		  "left",
-		  "Left Inverse Triples",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{2:2}..{1:6}..{2:2}....{2:2}.."
-						   "{1:6}..{2:2}....{2:2}..{1:6}.."
-						   "{2:2}....{2:2}..{1:6}.."
-						   "{2:2}............",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{1:2}..{2:6}..{1:2}....{1:2}.."
-						   "{2:6}..{1:2}....{1:2}..{2:6}.."
-						   "{1:2}....{1:2}..{2:6}.."
-						   "{1:2}............",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invtriples",
-		  "right",
-		  "Right Inverse Triples",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{3:2}..{4:6}..{3:2}....{3:2}.."
-						   "{4:6}..{3:2}....{3:2}..{4:6}.."
-						   "{3:2}....{3:2}..{4:6}.."
-						   "{3:2}............",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{4:2}..{3:6}..{4:2}....{4:2}.."
-						   "{3:6}..{4:2}....{4:2}..{3:6}.."
-						   "{4:2}....{4:2}..{3:6}.."
-						   "{4:2}............",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invdouble",
-		  "left",
-		  "Left Inverse Double",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{2:1}..{2:4}..{1:1}..{1:4}..{2:1}.."
-						   "{2:4}..{1:1}..{1:4}..{2:1}..{2:4}.."
-						   "{1:1}..{1:4}..{2:1}..{2:4}..{1:1}.."
-						   "{1:4}..........",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{1:1}..{1:4}..{2:1}..{2:4}..{1:1}.."
-						   "{1:4}..{2:1}..{2:4}..{1:1}..{1:4}.."
-						   "{2:1}..{2:4}..{1:1}..{1:4}..{2:1}.."
-						   "{2:4}..........",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invdouble",
-		  "right",
-		  "Right Inverse Double",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{3:1}..{3:4}..{4:1}..{4:4}..{3:1}.."
-						   "{3:4}..{4:1}..{4:4}..{3:1}..{3:4}.."
-						   "{4:1}..{4:4}..{3:1}..{3:4}..{4:1}.."
-						   "{4:4}..........",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{4:1}..{4:4}..{3:1}..{3:4}..{4:1}.."
-						   "{4:4}..{3:1}..{3:4}..{4:1}..{4:4}.."
-						   "{3:1}..{3:4}..{4:1}..{4:4}..{3:1}.."
-						   "{3:4}..........",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invparadiddle",
-		  "left",
-		  "Left Inverse Paradiddle",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{2:2}..{1:4}..{2:1}..{2:2}..{1:2}.."
-						   "{2:4}..{1:1}..{1:2}..{2:2}..{1:4}.."
-						   "{2:1}..{2:2}..{1:2}..{2:4}..{1:1}.."
-						   "{1:2}..........",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{1:2}..{2:4}..{1:1}..{1:2}..{2:2}.."
-						   "{1:4}..{2:1}..{2:2}..{1:2}..{2:4}.."
-						   "{1:1}..{1:2}..{2:2}..{1:4}..{2:1}.."
-						   "{2:2}..........",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invparadiddle",
-		  "right",
-		  "Right Inverse Paradiddle",
-		  1,
-		  1,
-		  inBothHalves({ { "Index lead",
-						   1,
-						   "{3:2}..{4:4}..{3:1}..{3:2}..{4:2}.."
-						   "{3:4}..{4:1}..{4:2}..{3:2}..{4:4}.."
-						   "{3:1}..{3:2}..{4:2}..{3:4}..{4:1}.."
-						   "{4:2}..........",
-						   10 },
-						 { "Middle lead",
-						   1,
-						   "{4:2}..{3:4}..{4:1}..{4:2}..{3:2}.."
-						   "{4:4}..{3:1}..{3:2}..{4:2}..{3:4}.."
-						   "{4:1}..{4:2}..{3:2}..{4:4}..{3:1}.."
-						   "{3:2}..........",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invanchor",
-		  "both",
-		  "Inverse Anchors",
-		  1,
-		  1,
-		  inBothHalves({ { "Key 1 repeats",
-						   1,
-						   "{1:2}..{2:14}..{1:2}..{3:6}..{1:2}.."
-						   "{4:14}..{1:2}..{3:6}..{1:2}.."
-						   "{2:14}..{1:2}..{3:6}..{1:2}.."
-						   "{4:14}..{1:2}.."
-						   "{3:6}..................",
-						   3 },
-						 { "Key 2 repeats",
-						   1,
-						   "{2:2}..{1:14}..{2:2}..{3:6}..{2:2}.."
-						   "{4:14}..{2:2}..{3:6}..{2:2}.."
-						   "{1:14}..{2:2}..{3:6}..{2:2}.."
-						   "{4:14}..{2:2}.."
-						   "{3:6}..................",
-						   3 },
-						 { "Key 4 repeats",
-						   1,
-						   "{4:2}..{3:14}..{4:2}..{2:6}..{4:2}.."
-						   "{1:14}..{4:2}..{2:6}..{4:2}.."
-						   "{3:14}..{4:2}..{2:6}..{4:2}.."
-						   "{1:14}..{4:2}.."
-						   "{2:6}..................",
-						   3 },
-						 { "Key 3 repeats",
-						   1,
-						   "{3:2}..{4:14}..{3:2}..{1:6}..{3:2}.."
-						   "{2:14}..{3:2}..{1:6}..{3:2}.."
-						   "{4:14}..{3:2}..{1:6}..{3:2}.."
-						   "{2:14}..{3:2}.."
-						   "{1:6}..................",
-						   3 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invbracket",
-		  "left",
-		  "Left Inverse Bracket",
-		  1,
-		  1,
-		  inBothHalves({ { "Anchored jump-singles",
-						   1,
-						   "{1:2}{2:1}..{2:1}..{1:1}{2:2}.."
-						   "{1:1}..{1:2}{2:1}..{2:1}.."
-						   "{1:1}{2:2}..{1:1}..{1:2}{2:1}.."
-						   "{2:1}..{1:1}{2:2}..{1:1}.."
-						   "{1:2}{2:1}..{2:1}..{1:1}{2:2}.."
-						   "{1:1}..",
-						   8 },
-						 { "Rolling brackets",
-						   1,
-						   "{1:1}{2:2}..{1:2}..{2:1}.."
-						   "{1:2}{2:1}..{2:2}..{1:1}.."
-						   "{1:1}{2:2}..{1:2}..{2:1}.."
-						   "{1:2}{2:1}..{2:2}..{1:1}.."
-						   "{1:1}{2:2}..{1:2}..{2:1}.."
-						   "{1:2}{2:1}..{2:2}..{1:1}......",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invbracket",
-		  "right",
-		  "Right Inverse Bracket",
-		  1,
-		  1,
-		  inBothHalves({ { "Anchored jump-singles",
-						   1,
-						   "{4:2}{3:1}..{3:1}..{4:1}{3:2}.."
-						   "{4:1}..{4:2}{3:1}..{3:1}.."
-						   "{4:1}{3:2}..{4:1}..{4:2}{3:1}.."
-						   "{3:1}..{4:1}{3:2}..{4:1}.."
-						   "{4:2}{3:1}..{3:1}..{4:1}{3:2}.."
-						   "{4:1}..",
-						   8 },
-						 { "Rolling brackets",
-						   1,
-						   "{4:1}{3:2}..{4:2}..{3:1}.."
-						   "{4:2}{3:1}..{3:2}..{4:1}.."
-						   "{4:1}{3:2}..{4:2}..{3:1}.."
-						   "{4:2}{3:1}..{3:2}..{4:1}.."
-						   "{4:1}{3:2}..{4:2}..{3:1}.."
-						   "{4:2}{3:1}..{3:2}..{4:1}......",
-						   10 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invjumptrill",
-		  "both",
-		  "Inverse Jumptrills",
-		  1,
-		  1,
-		  inBothHalves({ { "Hand against hand",
-						   1,
-						   "{1:2}{2:2}..{3:2}{4:2}..{1:2}{2:2}.."
-						   "{3:2}{4:2}..{1:2}{2:2}..{3:2}{4:2}.."
-						   "{1:2}{2:2}..{3:2}{4:2}..{1:2}{2:2}.."
-						   "{3:2}{4:2}..{1:2}{2:2}..{3:2}{4:2}.."
-						   "{1:2}{2:2}..{3:2}{4:2}..{1:2}{2:2}.."
-						   "{3:2}{4:2}..................",
-						   3 },
-						 { "Split",
-						   1,
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..................",
-						   3 },
-						 { "Outer against inner",
-						   1,
-						   "{1:2}{4:2}..{2:2}{3:2}..{1:2}{4:2}.."
-						   "{2:2}{3:2}..{1:2}{4:2}..{2:2}{3:2}.."
-						   "{1:2}{4:2}..{2:2}{3:2}..{1:2}{4:2}.."
-						   "{2:2}{3:2}..{1:2}{4:2}..{2:2}{3:2}.."
-						   "{1:2}{4:2}..{2:2}{3:2}..{1:2}{4:2}.."
-						   "{2:2}{3:2}..................",
-						   3 },
-						 { "Right hand first",
-						   1,
-						   "{3:2}{4:2}..{1:2}{2:2}..{3:2}{4:2}.."
-						   "{1:2}{2:2}..{3:2}{4:2}..{1:2}{2:2}.."
-						   "{3:2}{4:2}..{1:2}{2:2}..{3:2}{4:2}.."
-						   "{1:2}{2:2}..{3:2}{4:2}..{1:2}{2:2}.."
-						   "{3:2}{4:2}..{1:2}{2:2}..{3:2}{4:2}.."
-						   "{1:2}{2:2}..................",
-						   3 },
-						 { "Split, the other chord first",
-						   1,
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..................",
-						   3 },
-						 { "Outer against inner, the other chord first",
-						   1,
-						   "{2:2}{3:2}..{1:2}{4:2}..{2:2}{3:2}.."
-						   "{1:2}{4:2}..{2:2}{3:2}..{1:2}{4:2}.."
-						   "{2:2}{3:2}..{1:2}{4:2}..{2:2}{3:2}.."
-						   "{1:2}{4:2}..{2:2}{3:2}..{1:2}{4:2}.."
-						   "{2:2}{3:2}..{1:2}{4:2}..{2:2}{3:2}.."
-						   "{1:2}{4:2}..................",
-						   3 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invchordroll",
-		  "both",
-		  "Inverse Chord Rolls",
-		  1,
-		  1,
-		  inBothHalves({ { "Inverse Chord Rolls",
-						   1,
-						   "{1:1}{2:2}{3:4}{4:6}..{1:6}..{2:4}.."
-						   "{3:2}..{4:1}..{1:6}{2:4}{3:2}{4:1}.."
-						   "{4:6}..{3:4}..{2:2}..{1:1}.."
-						   "{1:1}{2:2}{3:4}{4:6}..{1:6}..{2:4}.."
-						   "{3:2}..{4:1}..{1:6}{2:4}{3:2}{4:1}.."
-						   "{4:6}..{3:4}..{2:2}..{1:1}..",
-						   15 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invchordjack",
-		  "both",
-		  "Inverse Chordjacks",
-		  1,
-		  1,
-		  inBothHalves({ { "Key 1 stays",
-						   1,
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}.."
-						   "{1:1}{4:4}..............",
-						   3 },
-						 { "Key 2 stays",
-						   1,
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}.."
-						   "{2:1}{4:4}..............",
-						   3 },
-						 { "Key 3 stays",
-						   1,
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}.."
-						   "{3:1}{4:4}..............",
-						   3 },
-						 { "Key 4 stays",
-						   1,
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}.."
-						   "{3:4}{4:1}..............",
-						   3 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invhandoff",
-		  "both",
-		  "Inverse Handoff Rolls",
-		  1,
-		  1,
-		  inBothHalves({ { "Forward roll",
-						   1,
-						   "{1:6}..{2:6}..{3:6}..{4:6}..{1:6}.."
-						   "{2:6}..{3:6}..{4:6}..{1:6}..{2:6}.."
-						   "{3:6}..{4:6}..{1:6}..{2:6}..{3:6}.."
-						   "{4:6}..................",
-						   3 },
-						 { "Split forward roll",
-						   1,
-						   "{1:6}..{2:6}..{4:6}..{3:6}..{1:6}.."
-						   "{2:6}..{4:6}..{3:6}..{1:6}..{2:6}.."
-						   "{4:6}..{3:6}..{1:6}..{2:6}..{4:6}.."
-						   "{3:6}..................",
-						   3 },
-						 { "Reverse roll",
-						   1,
-						   "{4:6}..{3:6}..{2:6}..{1:6}..{4:6}.."
-						   "{3:6}..{2:6}..{1:6}..{4:6}..{3:6}.."
-						   "{2:6}..{1:6}..{4:6}..{3:6}..{2:6}.."
-						   "{1:6}..................",
-						   3 },
-						 { "Split reverse roll",
-						   1,
-						   "{2:6}..{1:6}..{3:6}..{4:6}..{2:6}.."
-						   "{1:6}..{3:6}..{4:6}..{2:6}..{1:6}.."
-						   "{3:6}..{4:6}..{2:6}..{1:6}..{3:6}.."
-						   "{4:6}..................",
-						   3 } }),
-		  std::string(fourKeyModeId),
-		  "",
-		  timedReleases },
-		{ "holdandtap7k",
-		  "left",
-		  "Left Hold and Tap 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held",
-						   1,
-						   "{1:7}.2.3.....{1:7}.2.3.....{1:7}.2."
-						   "3.....{1:7}.2.3.....{1:7}.2.3....."
-						   "{1:7}.2.3.....{1:7}.2.3.....{1:7}.2."
-						   "3.....{1:7}.2.3.....{1:7}.2."
-						   "3...........",
-						   6 },
-						 { "Middle held",
-						   1,
-						   "{2:7}.1.3.....{2:7}.1.3.....{2:7}.1."
-						   "3.....{2:7}.1.3.....{2:7}.1.3....."
-						   "{2:7}.1.3.....{2:7}.1.3.....{2:7}.1."
-						   "3.....{2:7}.1.3.....{2:7}.1."
-						   "3...........",
-						   6 },
-						 { "Index held",
-						   1,
-						   "{3:7}.1.2.....{3:7}.1.2.....{3:7}.1."
-						   "2.....{3:7}.1.2.....{3:7}.1.2....."
-						   "{3:7}.1.2.....{3:7}.1.2.....{3:7}.1."
-						   "2.....{3:7}.1.2.....{3:7}.1."
-						   "2...........",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdandtap7k",
-		  "left",
-		  "Left Hold and Tap 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held",
-						   1,
-						   "{1:7}.2.3.4...{1:7}.2.3.4...{1:7}.2."
-						   "3.4...{1:7}.2.3.4...{1:7}.2.3.4..."
-						   "{1:7}.2.3.4...{1:7}.2.3.4....",
-						   4 },
-						 { "Middle held",
-						   1,
-						   "{2:7}.1.3.4...{2:7}.1.3.4...{2:7}.1."
-						   "3.4...{2:7}.1.3.4...{2:7}.1.3.4..."
-						   "{2:7}.1.3.4...{2:7}.1.3.4....",
-						   4 },
-						 { "Index held",
-						   1,
-						   "{3:7}.1.2.4...{3:7}.1.2.4...{3:7}.1."
-						   "2.4...{3:7}.1.2.4...{3:7}.1.2.4..."
-						   "{3:7}.1.2.4...{3:7}.1.2.4....",
-						   4 },
-						 { "Thumb held",
-						   1,
-						   "{4:7}.1.2.3...{4:7}.1.2.3...{4:7}.1."
-						   "2.3...{4:7}.1.2.3...{4:7}.1.2.3..."
-						   "{4:7}.1.2.3...{4:7}.1.2.3....",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdandtap7k",
-		  "right",
-		  "Right Hold and Tap 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held",
-						   1,
-						   "{7:7}.6.5.....{7:7}.6.5.....{7:7}.6."
-						   "5.....{7:7}.6.5.....{7:7}.6.5....."
-						   "{7:7}.6.5.....{7:7}.6.5.....{7:7}.6."
-						   "5.....{7:7}.6.5.....{7:7}.6."
-						   "5...........",
-						   6 },
-						 { "Middle held",
-						   1,
-						   "{6:7}.7.5.....{6:7}.7.5.....{6:7}.7."
-						   "5.....{6:7}.7.5.....{6:7}.7.5....."
-						   "{6:7}.7.5.....{6:7}.7.5.....{6:7}.7."
-						   "5.....{6:7}.7.5.....{6:7}.7."
-						   "5...........",
-						   6 },
-						 { "Index held",
-						   1,
-						   "{5:7}.7.6.....{5:7}.7.6.....{5:7}.7."
-						   "6.....{5:7}.7.6.....{5:7}.7.6....."
-						   "{5:7}.7.6.....{5:7}.7.6.....{5:7}.7."
-						   "6.....{5:7}.7.6.....{5:7}.7."
-						   "6...........",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdandtap7k",
-		  "right",
-		  "Right Hold and Tap 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held",
-						   1,
-						   "{7:7}.6.5.4...{7:7}.6.5.4...{7:7}.6."
-						   "5.4...{7:7}.6.5.4...{7:7}.6.5.4..."
-						   "{7:7}.6.5.4...{7:7}.6.5.4....",
-						   4 },
-						 { "Middle held",
-						   1,
-						   "{6:7}.7.5.4...{6:7}.7.5.4...{6:7}.7."
-						   "5.4...{6:7}.7.5.4...{6:7}.7.5.4..."
-						   "{6:7}.7.5.4...{6:7}.7.5.4....",
-						   4 },
-						 { "Index held",
-						   1,
-						   "{5:7}.7.6.4...{5:7}.7.6.4...{5:7}.7."
-						   "6.4...{5:7}.7.6.4...{5:7}.7.6.4..."
-						   "{5:7}.7.6.4...{5:7}.7.6.4....",
-						   4 },
-						 { "Thumb held",
-						   1,
-						   "{4:7}.7.6.5...{4:7}.7.6.5...{4:7}.7."
-						   "6.5...{4:7}.7.6.5...{4:7}.7.6.5..."
-						   "{4:7}.7.6.5...{4:7}.7.6.5....",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "chordonestays7k",
-		  "left",
-		  "Left Chord One Stays 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each staying in turn",
-						   1,
-						   "{1:4}2.......{2:4}1.......",
-						   6 },
-						 { "Middle and index, each staying in turn",
-						   1,
-						   "{2:4}3.......{3:4}2.......",
-						   6 },
-						 { "Ring and index, each staying in turn",
-						   1,
-						   "{1:4}3.......{3:4}1.......",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "chordonestays7k",
-		  "left",
-		  "Left Chord One Stays 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each staying in turn",
-						   1,
-						   "{1:4}2.......{2:4}1.......",
-						   3 },
-						 { "Middle and index, each staying in turn",
-						   1,
-						   "{2:4}3.......{3:4}2.......",
-						   3 },
-						 { "Ring and index, each staying in turn",
-						   1,
-						   "{1:4}3.......{3:4}1.......",
-						   3 },
-						 { "Index and thumb, each staying in turn",
-						   1,
-						   "{3:4}4.......{4:4}3.......",
-						   3 },
-						 { "Middle and thumb, each staying in turn",
-						   1,
-						   "{2:4}4.......{4:4}2.......",
-						   3 },
-						 { "Ring and thumb, each staying in turn",
-						   1,
-						   "{1:4}4.......{4:4}1.......",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "chordonestays7k",
-		  "right",
-		  "Right Chord One Stays 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each staying in turn",
-						   1,
-						   "{7:4}6.......{6:4}7.......",
-						   6 },
-						 { "Middle and index, each staying in turn",
-						   1,
-						   "{6:4}5.......{5:4}6.......",
-						   6 },
-						 { "Ring and index, each staying in turn",
-						   1,
-						   "{7:4}5.......{5:4}7.......",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "chordonestays7k",
-		  "right",
-		  "Right Chord One Stays 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each staying in turn",
-						   1,
-						   "{7:4}6.......{6:4}7.......",
-						   3 },
-						 { "Middle and index, each staying in turn",
-						   1,
-						   "{6:4}5.......{5:4}6.......",
-						   3 },
-						 { "Ring and index, each staying in turn",
-						   1,
-						   "{7:4}5.......{5:4}7.......",
-						   3 },
-						 { "Index and thumb, each staying in turn",
-						   1,
-						   "{5:4}4.......{4:4}5.......",
-						   3 },
-						 { "Middle and thumb, each staying in turn",
-						   1,
-						   "{6:4}4.......{4:4}6.......",
-						   3 },
-						 { "Ring and thumb, each staying in turn",
-						   1,
-						   "{7:4}4.......{4:4}7.......",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdonetrilltwo7k",
-		  "left",
-		  "Left Hold One Trill Two 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held",
-						   1,
-						   "{1:15}.23232323232323..{1:15}."
-						   "23232323232323..{1:15}."
-						   "23232323232323..{1:15}."
-						   "23232323232323..{1:15}."
-						   "23232323232323.............",
-						   6 },
-						 { "Middle held",
-						   1,
-						   "{2:15}.13131313131313..{2:15}."
-						   "13131313131313..{2:15}."
-						   "13131313131313..{2:15}."
-						   "13131313131313..{2:15}."
-						   "13131313131313.............",
-						   6 },
-						 { "Index held",
-						   1,
-						   "{3:15}.12121212121212..{3:15}."
-						   "12121212121212..{3:15}."
-						   "12121212121212..{3:15}."
-						   "12121212121212..{3:15}."
-						   "12121212121212.............",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdonetrilltwo7k",
-		  "left",
-		  "Left Hold One Trill Two 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held, a pair trilling",
-						   1,
-						   "{1:15}.23232323232323..{1:15}."
-						   "24242424242424..{1:15}."
-						   "34343434343434...............",
-						   4 },
-						 { "Middle held, a pair trilling",
-						   1,
-						   "{2:15}.13131313131313..{2:15}."
-						   "14141414141414..{2:15}."
-						   "34343434343434...............",
-						   4 },
-						 { "Index held, a pair trilling",
-						   1,
-						   "{3:15}.12121212121212..{3:15}."
-						   "14141414141414..{3:15}."
-						   "24242424242424...............",
-						   4 },
-						 { "Thumb held, a pair trilling",
-						   1,
-						   "{4:15}.12121212121212..{4:15}."
-						   "13131313131313..{4:15}."
-						   "23232323232323...............",
-						   4 },
-						 { "Ring held, three rolling",
-						   1,
-						   "{1:15}."
-						   "234234234234...................",
-						   2 },
-						 { "Middle held, three rolling",
-						   1,
-						   "{2:15}."
-						   "134134134134...................",
-						   2 },
-						 { "Index held, three rolling",
-						   1,
-						   "{3:15}."
-						   "124124124124...................",
-						   2 },
-						 { "Thumb held, three rolling",
-						   1,
-						   "{4:15}."
-						   "123123123123...................",
-						   2 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdonetrilltwo7k",
-		  "right",
-		  "Right Hold One Trill Two 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held",
-						   1,
-						   "{7:15}.65656565656565..{7:15}."
-						   "65656565656565..{7:15}."
-						   "65656565656565..{7:15}."
-						   "65656565656565..{7:15}."
-						   "65656565656565.............",
-						   6 },
-						 { "Middle held",
-						   1,
-						   "{6:15}.75757575757575..{6:15}."
-						   "75757575757575..{6:15}."
-						   "75757575757575..{6:15}."
-						   "75757575757575..{6:15}."
-						   "75757575757575.............",
-						   6 },
-						 { "Index held",
-						   1,
-						   "{5:15}.76767676767676..{5:15}."
-						   "76767676767676..{5:15}."
-						   "76767676767676..{5:15}."
-						   "76767676767676..{5:15}."
-						   "76767676767676.............",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdonetrilltwo7k",
-		  "right",
-		  "Right Hold One Trill Two 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring held, a pair trilling",
-						   1,
-						   "{7:15}.65656565656565..{7:15}."
-						   "64646464646464..{7:15}."
-						   "54545454545454...............",
-						   4 },
-						 { "Middle held, a pair trilling",
-						   1,
-						   "{6:15}.75757575757575..{6:15}."
-						   "74747474747474..{6:15}."
-						   "54545454545454...............",
-						   4 },
-						 { "Index held, a pair trilling",
-						   1,
-						   "{5:15}.76767676767676..{5:15}."
-						   "74747474747474..{5:15}."
-						   "64646464646464...............",
-						   4 },
-						 { "Thumb held, a pair trilling",
-						   1,
-						   "{4:15}.76767676767676..{4:15}."
-						   "75757575757575..{4:15}."
-						   "65656565656565...............",
-						   4 },
-						 { "Ring held, three rolling",
-						   1,
-						   "{7:15}."
-						   "654654654654...................",
-						   2 },
-						 { "Middle held, three rolling",
-						   1,
-						   "{6:15}."
-						   "754754754754...................",
-						   2 },
-						 { "Index held, three rolling",
-						   1,
-						   "{5:15}."
-						   "764764764764...................",
-						   2 },
-						 { "Thumb held, three rolling",
-						   1,
-						   "{4:15}."
-						   "765765765765...................",
-						   2 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdtwotapone7k",
-		  "left",
-		  "Left Hold Two Tap One 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and index held",
-						   1,
-						   "{1:7}{3:7}.2.2.2...{1:7}{3:7}.2.2."
-						   "2...{1:7}{3:7}.2.2.2...{1:7}{3:7}.2."
-						   "2.2...{1:7}{3:7}.2.2.2...{1:7}{3:7}."
-						   "2.2.2...{1:7}{3:7}.2.2.2..."
-						   "{1:7}{3:7}.2.2.2...{1:7}{3:7}.2.2."
-						   "2...{1:7}{3:7}.2.2.2.........",
-						   6 },
-						 { "Ring and middle held",
-						   1,
-						   "{1:7}{2:7}.3.3.3...{1:7}{2:7}.3.3."
-						   "3...{1:7}{2:7}.3.3.3...{1:7}{2:7}.3."
-						   "3.3...{1:7}{2:7}.3.3.3...{1:7}{2:7}."
-						   "3.3.3...{1:7}{2:7}.3.3.3..."
-						   "{1:7}{2:7}.3.3.3...{1:7}{2:7}.3.3."
-						   "3...{1:7}{2:7}.3.3.3.........",
-						   6 },
-						 { "Middle and index held",
-						   1,
-						   "{2:7}{3:7}.1.1.1...{2:7}{3:7}.1.1."
-						   "1...{2:7}{3:7}.1.1.1...{2:7}{3:7}.1."
-						   "1.1...{2:7}{3:7}.1.1.1...{2:7}{3:7}."
-						   "1.1.1...{2:7}{3:7}.1.1.1..."
-						   "{2:7}{3:7}.1.1.1...{2:7}{3:7}.1.1."
-						   "1...{2:7}{3:7}.1.1.1.........",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdtwotapone7k",
-		  "left",
-		  "Left Hold Two Tap One 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and index held",
-						   1,
-						   "{1:7}{3:7}.2.4.....{1:7}{3:7}.2."
-						   "4.....{1:7}{3:7}.2.4.....{1:7}{3:7}."
-						   "2.4.....{1:7}{3:7}.2.4........",
-						   3 },
-						 { "Middle and thumb held",
-						   1,
-						   "{2:7}{4:7}.1.3.....{2:7}{4:7}.1."
-						   "3.....{2:7}{4:7}.1.3.....{2:7}{4:7}."
-						   "1.3.....{2:7}{4:7}.1.3........",
-						   3 },
-						 { "Ring and middle held",
-						   1,
-						   "{1:7}{2:7}.3.4.....{1:7}{2:7}.3."
-						   "4.....{1:7}{2:7}.3.4.....{1:7}{2:7}."
-						   "3.4.....{1:7}{2:7}.3.4........",
-						   3 },
-						 { "Index and thumb held",
-						   1,
-						   "{3:7}{4:7}.1.2.....{3:7}{4:7}.1."
-						   "2.....{3:7}{4:7}.1.2.....{3:7}{4:7}."
-						   "1.2.....{3:7}{4:7}.1.2........",
-						   3 },
-						 { "Ring and thumb held",
-						   1,
-						   "{1:7}{4:7}.2.3.....{1:7}{4:7}.2."
-						   "3.....{1:7}{4:7}.2.3.....{1:7}{4:7}."
-						   "2.3.....{1:7}{4:7}.2.3........",
-						   3 },
-						 { "Middle and index held",
-						   1,
-						   "{2:7}{3:7}.1.4.....{2:7}{3:7}.1."
-						   "4.....{2:7}{3:7}.1.4.....{2:7}{3:7}."
-						   "1.4.....{2:7}{3:7}.1.4........",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdtwotapone7k",
-		  "right",
-		  "Right Hold Two Tap One 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and index held",
-						   1,
-						   "{7:7}{5:7}.6.6.6...{7:7}{5:7}.6.6."
-						   "6...{7:7}{5:7}.6.6.6...{7:7}{5:7}.6."
-						   "6.6...{7:7}{5:7}.6.6.6...{7:7}{5:7}."
-						   "6.6.6...{7:7}{5:7}.6.6.6..."
-						   "{7:7}{5:7}.6.6.6...{7:7}{5:7}.6.6."
-						   "6...{7:7}{5:7}.6.6.6.........",
-						   6 },
-						 { "Ring and middle held",
-						   1,
-						   "{7:7}{6:7}.5.5.5...{7:7}{6:7}.5.5."
-						   "5...{7:7}{6:7}.5.5.5...{7:7}{6:7}.5."
-						   "5.5...{7:7}{6:7}.5.5.5...{7:7}{6:7}."
-						   "5.5.5...{7:7}{6:7}.5.5.5..."
-						   "{7:7}{6:7}.5.5.5...{7:7}{6:7}.5.5."
-						   "5...{7:7}{6:7}.5.5.5.........",
-						   6 },
-						 { "Middle and index held",
-						   1,
-						   "{6:7}{5:7}.7.7.7...{6:7}{5:7}.7.7."
-						   "7...{6:7}{5:7}.7.7.7...{6:7}{5:7}.7."
-						   "7.7...{6:7}{5:7}.7.7.7...{6:7}{5:7}."
-						   "7.7.7...{6:7}{5:7}.7.7.7..."
-						   "{6:7}{5:7}.7.7.7...{6:7}{5:7}.7.7."
-						   "7...{6:7}{5:7}.7.7.7.........",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdtwotapone7k",
-		  "right",
-		  "Right Hold Two Tap One 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and index held",
-						   1,
-						   "{7:7}{5:7}.6.4.....{7:7}{5:7}.6."
-						   "4.....{7:7}{5:7}.6.4.....{7:7}{5:7}."
-						   "6.4.....{7:7}{5:7}.6.4........",
-						   3 },
-						 { "Middle and thumb held",
-						   1,
-						   "{6:7}{4:7}.7.5.....{6:7}{4:7}.7."
-						   "5.....{6:7}{4:7}.7.5.....{6:7}{4:7}."
-						   "7.5.....{6:7}{4:7}.7.5........",
-						   3 },
-						 { "Ring and middle held",
-						   1,
-						   "{7:7}{6:7}.5.4.....{7:7}{6:7}.5."
-						   "4.....{7:7}{6:7}.5.4.....{7:7}{6:7}."
-						   "5.4.....{7:7}{6:7}.5.4........",
-						   3 },
-						 { "Index and thumb held",
-						   1,
-						   "{5:7}{4:7}.7.6.....{5:7}{4:7}.7."
-						   "6.....{5:7}{4:7}.7.6.....{5:7}{4:7}."
-						   "7.6.....{5:7}{4:7}.7.6........",
-						   3 },
-						 { "Ring and thumb held",
-						   1,
-						   "{7:7}{4:7}.6.5.....{7:7}{4:7}.6."
-						   "5.....{7:7}{4:7}.6.5.....{7:7}{4:7}."
-						   "6.5.....{7:7}{4:7}.6.5........",
-						   3 },
-						 { "Middle and index held",
-						   1,
-						   "{6:7}{5:7}.7.4.....{6:7}{5:7}.7."
-						   "4.....{6:7}{5:7}.7.4.....{6:7}{5:7}."
-						   "7.4.....{6:7}{5:7}.7.4........",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdinsidehold7k",
-		  "left",
-		  "Left Hold Inside a Hold 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring outside",
-						   1,
-						   "{1:7}..{2:3}.......{1:7}.."
-						   "{3:3}.......{1:7}..{2:3}......."
-						   "{1:7}..{3:3}.......{1:7}.."
-						   "{2:3}.......{1:7}..{3:3}......."
-						   "{1:7}..{2:3}.......{1:7}.."
-						   "{3:3}.......{1:7}..{2:3}......."
-						   "{1:7}..{3:3}.............",
-						   6 },
-						 { "Middle outside",
-						   1,
-						   "{2:7}..{1:3}.......{2:7}.."
-						   "{3:3}.......{2:7}..{1:3}......."
-						   "{2:7}..{3:3}.......{2:7}.."
-						   "{1:3}.......{2:7}..{3:3}......."
-						   "{2:7}..{1:3}.......{2:7}.."
-						   "{3:3}.......{2:7}..{1:3}......."
-						   "{2:7}..{3:3}.............",
-						   6 },
-						 { "Index outside",
-						   1,
-						   "{3:7}..{1:3}.......{3:7}.."
-						   "{2:3}.......{3:7}..{1:3}......."
-						   "{3:7}..{2:3}.......{3:7}.."
-						   "{1:3}.......{3:7}..{2:3}......."
-						   "{3:7}..{1:3}.......{3:7}.."
-						   "{2:3}.......{3:7}..{1:3}......."
-						   "{3:7}..{2:3}.............",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdinsidehold7k",
-		  "left",
-		  "Left Hold Inside a Hold 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring outside",
-						   1,
-						   "{1:7}..{2:3}.......{1:7}.."
-						   "{3:3}.......{1:7}..{4:3}......."
-						   "{1:7}..{2:3}.......{1:7}.."
-						   "{3:3}.......{1:7}.."
-						   "{4:3}.................",
-						   4 },
-						 { "Middle outside",
-						   1,
-						   "{2:7}..{1:3}.......{2:7}.."
-						   "{3:3}.......{2:7}..{4:3}......."
-						   "{2:7}..{1:3}.......{2:7}.."
-						   "{3:3}.......{2:7}.."
-						   "{4:3}.................",
-						   4 },
-						 { "Index outside",
-						   1,
-						   "{3:7}..{1:3}.......{3:7}.."
-						   "{2:3}.......{3:7}..{4:3}......."
-						   "{3:7}..{1:3}.......{3:7}.."
-						   "{2:3}.......{3:7}.."
-						   "{4:3}.................",
-						   4 },
-						 { "Thumb outside",
-						   1,
-						   "{4:7}..{1:3}.......{4:7}.."
-						   "{2:3}.......{4:7}..{3:3}......."
-						   "{4:7}..{1:3}.......{4:7}.."
-						   "{2:3}.......{4:7}.."
-						   "{3:3}.................",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdinsidehold7k",
-		  "right",
-		  "Right Hold Inside a Hold 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring outside",
-						   1,
-						   "{7:7}..{6:3}.......{7:7}.."
-						   "{5:3}.......{7:7}..{6:3}......."
-						   "{7:7}..{5:3}.......{7:7}.."
-						   "{6:3}.......{7:7}..{5:3}......."
-						   "{7:7}..{6:3}.......{7:7}.."
-						   "{5:3}.......{7:7}..{6:3}......."
-						   "{7:7}..{5:3}.............",
-						   6 },
-						 { "Middle outside",
-						   1,
-						   "{6:7}..{7:3}.......{6:7}.."
-						   "{5:3}.......{6:7}..{7:3}......."
-						   "{6:7}..{5:3}.......{6:7}.."
-						   "{7:3}.......{6:7}..{5:3}......."
-						   "{6:7}..{7:3}.......{6:7}.."
-						   "{5:3}.......{6:7}..{7:3}......."
-						   "{6:7}..{5:3}.............",
-						   6 },
-						 { "Index outside",
-						   1,
-						   "{5:7}..{7:3}.......{5:7}.."
-						   "{6:3}.......{5:7}..{7:3}......."
-						   "{5:7}..{6:3}.......{5:7}.."
-						   "{7:3}.......{5:7}..{6:3}......."
-						   "{5:7}..{7:3}.......{5:7}.."
-						   "{6:3}.......{5:7}..{7:3}......."
-						   "{5:7}..{6:3}.............",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdinsidehold7k",
-		  "right",
-		  "Right Hold Inside a Hold 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring outside",
-						   1,
-						   "{7:7}..{6:3}.......{7:7}.."
-						   "{5:3}.......{7:7}..{4:3}......."
-						   "{7:7}..{6:3}.......{7:7}.."
-						   "{5:3}.......{7:7}.."
-						   "{4:3}.................",
-						   4 },
-						 { "Middle outside",
-						   1,
-						   "{6:7}..{7:3}.......{6:7}.."
-						   "{5:3}.......{6:7}..{4:3}......."
-						   "{6:7}..{7:3}.......{6:7}.."
-						   "{5:3}.......{6:7}.."
-						   "{4:3}.................",
-						   4 },
-						 { "Index outside",
-						   1,
-						   "{5:7}..{7:3}.......{5:7}.."
-						   "{6:3}.......{5:7}..{4:3}......."
-						   "{5:7}..{7:3}.......{5:7}.."
-						   "{6:3}.......{5:7}.."
-						   "{4:3}.................",
-						   4 },
-						 { "Thumb outside",
-						   1,
-						   "{4:7}..{7:3}.......{4:7}.."
-						   "{6:3}.......{4:7}..{5:3}......."
-						   "{4:7}..{7:3}.......{4:7}.."
-						   "{6:3}.......{4:7}.."
-						   "{5:3}.................",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "outerkeysheld7k",
-		  "both",
-		  "Outer Keys Held 7K Center Left",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring finger held, with each finger of the other hand",
-				1,
-				"{1:11}{5:11}.2.3.4.6.7..."
-				"{1:11}{6:11}.2.3.4.5.7..."
-				"{1:11}{7:11}.2.3.4.5.6............",
-				3 },
-			  { "Middle finger held, with each finger of the other hand",
-				1,
-				"{2:11}{5:11}.1.3.4.6.7..."
-				"{2:11}{6:11}.1.3.4.5.7..."
-				"{2:11}{7:11}.1.3.4.5.6............",
-				3 },
-			  { "Index finger held, with each finger of the other hand",
-				1,
-				"{3:11}{5:11}.1.2.4.6.7..."
-				"{3:11}{6:11}.1.2.4.5.7..."
-				"{3:11}{7:11}.1.2.4.5.6............",
-				3 },
-			  { "Thumb held, with each finger of the other hand",
-				1,
-				"{4:11}{5:11}.1.2.3.6.7..."
-				"{4:11}{6:11}.1.2.3.5.7..."
-				"{4:11}{7:11}.1.2.3.5.6............",
-				3 },
-			  { "The thumb held on its own",
-				1,
-				"{4:13}.1.2.3.5.6.7...{4:13}.1.2.3.5."
-				"6.7...{4:13}.1.2.3.5.6.7...{4:13}.1."
-				"2.3.5.6.7.......",
-				4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "outerkeysheld7k",
-		  "both",
-		  "Outer Keys Held 7K Center Right",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring finger held, with each finger of the other hand",
-				1,
-				"{1:11}{7:11}.2.3.4.5.6..."
-				"{2:11}{7:11}.1.3.4.5.6..."
-				"{3:11}{7:11}.1.2.4.5.6............",
-				3 },
-			  { "Middle finger held, with each finger of the other hand",
-				1,
-				"{1:11}{6:11}.2.3.4.5.7..."
-				"{2:11}{6:11}.1.3.4.5.7..."
-				"{3:11}{6:11}.1.2.4.5.7............",
-				3 },
-			  { "Index finger held, with each finger of the other hand",
-				1,
-				"{1:11}{5:11}.2.3.4.6.7..."
-				"{2:11}{5:11}.1.3.4.6.7..."
-				"{3:11}{5:11}.1.2.4.6.7............",
-				3 },
-			  { "Thumb held, with each finger of the other hand",
-				1,
-				"{1:11}{4:11}.2.3.5.6.7..."
-				"{2:11}{4:11}.1.3.5.6.7..."
-				"{3:11}{4:11}.1.2.5.6.7............",
-				3 },
-			  { "The thumb held on its own",
-				1,
-				"{4:13}.1.2.3.5.6.7...{4:13}.1.2.3.5."
-				"6.7...{4:13}.1.2.3.5.6.7...{4:13}.1."
-				"2.3.5.6.7.......",
-				4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "onehandholds7k",
-		  "both",
-		  "One Hand Holds 7K Center Left",
-		  1,
-		  1,
-		  inBothHalves({ { "Left hand holds, the other rolls up",
-						   1,
-						   "{1:15}{2:15}{3:15}{4:15}."
-						   "567567567567...."
-						   "{1:15}{2:15}{3:15}{4:15}."
-						   "567567567567...."
-						   "{1:15}{2:15}{3:15}{4:15}."
-						   "567567567567.................",
-						   4 },
-						 { "Left hand holds, the other rolls down",
-						   1,
-						   "{1:15}{2:15}{3:15}{4:15}."
-						   "765765765765...."
-						   "{1:15}{2:15}{3:15}{4:15}."
-						   "765765765765...."
-						   "{1:15}{2:15}{3:15}{4:15}."
-						   "765765765765.................",
-						   4 },
-						 { "Right hand holds, the other rolls up",
-						   1,
-						   "{5:15}{6:15}{7:15}.123412341234...."
-						   "{5:15}{6:15}{7:15}.123412341234...."
-						   "{5:15}{6:15}{7:15}."
-						   "123412341234.................",
-						   4 },
-						 { "Right hand holds, the other rolls down",
-						   1,
-						   "{5:15}{6:15}{7:15}.432143214321...."
-						   "{5:15}{6:15}{7:15}.432143214321...."
-						   "{5:15}{6:15}{7:15}."
-						   "432143214321.................",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "onehandholds7k",
-		  "both",
-		  "One Hand Holds 7K Center Right",
-		  1,
-		  1,
-		  inBothHalves({ { "Left hand holds, the other rolls up",
-						   1,
-						   "{1:15}{2:15}{3:15}.456745674567...."
-						   "{1:15}{2:15}{3:15}.456745674567...."
-						   "{1:15}{2:15}{3:15}."
-						   "456745674567.................",
-						   4 },
-						 { "Left hand holds, the other rolls down",
-						   1,
-						   "{1:15}{2:15}{3:15}.765476547654...."
-						   "{1:15}{2:15}{3:15}.765476547654...."
-						   "{1:15}{2:15}{3:15}."
-						   "765476547654.................",
-						   4 },
-						 { "Right hand holds, the other rolls up",
-						   1,
-						   "{4:15}{5:15}{6:15}{7:15}."
-						   "123123123123...."
-						   "{4:15}{5:15}{6:15}{7:15}."
-						   "123123123123...."
-						   "{4:15}{5:15}{6:15}{7:15}."
-						   "123123123123.................",
-						   4 },
-						 { "Right hand holds, the other rolls down",
-						   1,
-						   "{4:15}{5:15}{6:15}{7:15}."
-						   "321321321321...."
-						   "{4:15}{5:15}{6:15}{7:15}."
-						   "321321321321...."
-						   "{4:15}{5:15}{6:15}{7:15}."
-						   "321321321321.................",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdagain7k",
-		  "left",
-		  "Left Hold Again 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{1:3}.....", 5 },
-						 { "Middle finger", 1, "{2:3}.....", 5 },
-						 { "Index finger", 1, "{3:3}.....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdagain7k",
-		  "left",
-		  "Left Hold Again 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{1:3}.....", 5 },
-						 { "Middle finger", 1, "{2:3}.....", 5 },
-						 { "Index finger", 1, "{3:3}.....", 5 },
-						 { "Thumb", 1, "{4:3}.....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdagain7k",
-		  "right",
-		  "Right Hold Again 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{7:3}.....", 5 },
-						 { "Middle finger", 1, "{6:3}.....", 5 },
-						 { "Index finger", 1, "{5:3}.....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdagain7k",
-		  "right",
-		  "Right Hold Again 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{7:3}.....", 5 },
-						 { "Middle finger", 1, "{6:3}.....", 5 },
-						 { "Index finger", 1, "{5:3}.....", 5 },
-						 { "Thumb", 1, "{4:3}.....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "tapintohold7k",
-		  "left",
-		  "Left Tap into a Hold 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "1{1:2}....", 5 },
-						 { "Middle finger", 1, "2{2:2}....", 5 },
-						 { "Index finger", 1, "3{3:2}....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "tapintohold7k",
-		  "left",
-		  "Left Tap into a Hold 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "1{1:2}....", 5 },
-						 { "Middle finger", 1, "2{2:2}....", 5 },
-						 { "Index finger", 1, "3{3:2}....", 5 },
-						 { "Thumb", 1, "4{4:2}....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "tapintohold7k",
-		  "right",
-		  "Right Tap into a Hold 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "7{7:2}....", 5 },
-						 { "Middle finger", 1, "6{6:2}....", 5 },
-						 { "Index finger", 1, "5{5:2}....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "tapintohold7k",
-		  "right",
-		  "Right Tap into a Hold 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "7{7:2}....", 5 },
-						 { "Middle finger", 1, "6{6:2}....", 5 },
-						 { "Index finger", 1, "5{5:2}....", 5 },
-						 { "Thumb", 1, "4{4:2}....", 5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "tapafterhold7k",
-		  "left",
-		  "Left Tap after a Hold 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{1:2}...1....", 6 },
-						 { "Middle finger", 1, "{2:2}...2....", 6 },
-						 { "Index finger", 1, "{3:2}...3....", 6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "tapafterhold7k",
-		  "left",
-		  "Left Tap after a Hold 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{1:2}...1....", 4 },
-						 { "Middle finger", 1, "{2:2}...2....", 4 },
-						 { "Index finger", 1, "{3:2}...3....", 4 },
-						 { "Thumb", 1, "{4:2}...4....", 4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "tapafterhold7k",
-		  "right",
-		  "Right Tap after a Hold 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{7:2}...7....", 6 },
-						 { "Middle finger", 1, "{6:2}...6....", 6 },
-						 { "Index finger", 1, "{5:2}...5....", 6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "tapafterhold7k",
-		  "right",
-		  "Right Tap after a Hold 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring finger", 1, "{7:2}...7....", 4 },
-						 { "Middle finger", 1, "{6:2}...6....", 4 },
-						 { "Index finger", 1, "{5:2}...5....", 4 },
-						 { "Thumb", 1, "{4:2}...4....", 4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdhandoff7k",
-		  "left",
-		  "Left Hand-Off 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{1:4}....{2:4}....{1:4}...."
-						   "{2:4}........",
-						   5 },
-						 { "Middle and index",
-						   1,
-						   "{2:4}....{3:4}....{2:4}...."
-						   "{3:4}........",
-						   5 },
-						 { "Ring and index",
-						   1,
-						   "{1:4}....{3:4}....{1:4}...."
-						   "{3:4}........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "holdhandoff7k",
-		  "left",
-		  "Left Hand-Off 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{1:4}....{2:4}....{1:4}...."
-						   "{2:4}........{1:4}....{2:4}...."
-						   "{1:4}....{2:4}................",
-						   3 },
-						 { "Middle and index",
-						   1,
-						   "{2:4}....{3:4}....{2:4}...."
-						   "{3:4}........{2:4}....{3:4}...."
-						   "{2:4}....{3:4}................",
-						   3 },
-						 { "Ring and index",
-						   1,
-						   "{1:4}....{3:4}....{1:4}...."
-						   "{3:4}........{1:4}....{3:4}...."
-						   "{1:4}....{3:4}................",
-						   3 },
-						 { "Index and thumb",
-						   1,
-						   "{3:4}....{4:4}....{3:4}...."
-						   "{4:4}........{3:4}....{4:4}...."
-						   "{3:4}....{4:4}................",
-						   3 },
-						 { "Middle and thumb",
-						   1,
-						   "{2:4}....{4:4}....{2:4}...."
-						   "{4:4}........{2:4}....{4:4}...."
-						   "{2:4}....{4:4}................",
-						   3 },
-						 { "Ring and thumb",
-						   1,
-						   "{1:4}....{4:4}....{1:4}...."
-						   "{4:4}........{1:4}....{4:4}...."
-						   "{1:4}....{4:4}................",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdhandoff7k",
-		  "right",
-		  "Right Hand-Off 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{7:4}....{6:4}....{7:4}...."
-						   "{6:4}........",
-						   5 },
-						 { "Middle and index",
-						   1,
-						   "{6:4}....{5:4}....{6:4}...."
-						   "{5:4}........",
-						   5 },
-						 { "Ring and index",
-						   1,
-						   "{7:4}....{5:4}....{7:4}...."
-						   "{5:4}........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "holdhandoff7k",
-		  "right",
-		  "Right Hand-Off 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{7:4}....{6:4}....{7:4}...."
-						   "{6:4}........{7:4}....{6:4}...."
-						   "{7:4}....{6:4}................",
-						   3 },
-						 { "Middle and index",
-						   1,
-						   "{6:4}....{5:4}....{6:4}...."
-						   "{5:4}........{6:4}....{5:4}...."
-						   "{6:4}....{5:4}................",
-						   3 },
-						 { "Ring and index",
-						   1,
-						   "{7:4}....{5:4}....{7:4}...."
-						   "{5:4}........{7:4}....{5:4}...."
-						   "{7:4}....{5:4}................",
-						   3 },
-						 { "Index and thumb",
-						   1,
-						   "{5:4}....{4:4}....{5:4}...."
-						   "{4:4}........{5:4}....{4:4}...."
-						   "{5:4}....{4:4}................",
-						   3 },
-						 { "Middle and thumb",
-						   1,
-						   "{6:4}....{4:4}....{6:4}...."
-						   "{4:4}........{6:4}....{4:4}...."
-						   "{6:4}....{4:4}................",
-						   3 },
-						 { "Ring and thumb",
-						   1,
-						   "{7:4}....{4:4}....{7:4}...."
-						   "{4:4}........{7:4}....{4:4}...."
-						   "{7:4}....{4:4}................",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "taponrelease7k",
-		  "left",
-		  "Left Tap on the Release 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each letting go in turn",
-						   1,
-						   "{1:4}....2...{2:4}....1...",
-						   6 },
-						 { "Middle and index, each letting go in turn",
-						   1,
-						   "{2:4}....3...{3:4}....2...",
-						   6 },
-						 { "Ring and index, each letting go in turn",
-						   1,
-						   "{1:4}....3...{3:4}....1...",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "taponrelease7k",
-		  "left",
-		  "Left Tap on the Release 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each letting go in turn",
-						   1,
-						   "{1:4}....2...{2:4}....1...",
-						   3 },
-						 { "Middle and index, each letting go in turn",
-						   1,
-						   "{2:4}....3...{3:4}....2...",
-						   3 },
-						 { "Ring and index, each letting go in turn",
-						   1,
-						   "{1:4}....3...{3:4}....1...",
-						   3 },
-						 { "Index and thumb, each letting go in turn",
-						   1,
-						   "{3:4}....4...{4:4}....3...",
-						   3 },
-						 { "Middle and thumb, each letting go in turn",
-						   1,
-						   "{2:4}....4...{4:4}....2...",
-						   3 },
-						 { "Ring and thumb, each letting go in turn",
-						   1,
-						   "{1:4}....4...{4:4}....1...",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "taponrelease7k",
-		  "right",
-		  "Right Tap on the Release 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each letting go in turn",
-						   1,
-						   "{7:4}....6...{6:4}....7...",
-						   6 },
-						 { "Middle and index, each letting go in turn",
-						   1,
-						   "{6:4}....5...{5:4}....6...",
-						   6 },
-						 { "Ring and index, each letting go in turn",
-						   1,
-						   "{7:4}....5...{5:4}....7...",
-						   6 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "taponrelease7k",
-		  "right",
-		  "Right Tap on the Release 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, each letting go in turn",
-						   1,
-						   "{7:4}....6...{6:4}....7...",
-						   3 },
-						 { "Middle and index, each letting go in turn",
-						   1,
-						   "{6:4}....5...{5:4}....6...",
-						   3 },
-						 { "Ring and index, each letting go in turn",
-						   1,
-						   "{7:4}....5...{5:4}....7...",
-						   3 },
-						 { "Index and thumb, each letting go in turn",
-						   1,
-						   "{5:4}....4...{4:4}....5...",
-						   3 },
-						 { "Middle and thumb, each letting go in turn",
-						   1,
-						   "{6:4}....4...{4:4}....6...",
-						   3 },
-						 { "Ring and thumb, each letting go in turn",
-						   1,
-						   "{7:4}....4...{4:4}....7...",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "overlap7k",
-		  "left",
-		  "Left Overlap 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{1:6}....{2:6}....{1:6}...."
-						   "{2:6}........",
-						   5 },
-						 { "Middle and index",
-						   1,
-						   "{2:6}....{3:6}....{2:6}...."
-						   "{3:6}........",
-						   5 },
-						 { "Ring and index",
-						   1,
-						   "{1:6}....{3:6}....{1:6}...."
-						   "{3:6}........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "overlap7k",
-		  "left",
-		  "Left Overlap 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{1:6}....{2:6}....{1:6}...."
-						   "{2:6}........{1:6}....{2:6}...."
-						   "{1:6}....{2:6}................",
-						   3 },
-						 { "Middle and index",
-						   1,
-						   "{2:6}....{3:6}....{2:6}...."
-						   "{3:6}........{2:6}....{3:6}...."
-						   "{2:6}....{3:6}................",
-						   3 },
-						 { "Ring and index",
-						   1,
-						   "{1:6}....{3:6}....{1:6}...."
-						   "{3:6}........{1:6}....{3:6}...."
-						   "{1:6}....{3:6}................",
-						   3 },
-						 { "Index and thumb",
-						   1,
-						   "{3:6}....{4:6}....{3:6}...."
-						   "{4:6}........{3:6}....{4:6}...."
-						   "{3:6}....{4:6}................",
-						   3 },
-						 { "Middle and thumb",
-						   1,
-						   "{2:6}....{4:6}....{2:6}...."
-						   "{4:6}........{2:6}....{4:6}...."
-						   "{2:6}....{4:6}................",
-						   3 },
-						 { "Ring and thumb",
-						   1,
-						   "{1:6}....{4:6}....{1:6}...."
-						   "{4:6}........{1:6}....{4:6}...."
-						   "{1:6}....{4:6}................",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "overlap7k",
-		  "right",
-		  "Right Overlap 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{7:6}....{6:6}....{7:6}...."
-						   "{6:6}........",
-						   5 },
-						 { "Middle and index",
-						   1,
-						   "{6:6}....{5:6}....{6:6}...."
-						   "{5:6}........",
-						   5 },
-						 { "Ring and index",
-						   1,
-						   "{7:6}....{5:6}....{7:6}...."
-						   "{5:6}........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "overlap7k",
-		  "right",
-		  "Right Overlap 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle",
-						   1,
-						   "{7:6}....{6:6}....{7:6}...."
-						   "{6:6}........{7:6}....{6:6}...."
-						   "{7:6}....{6:6}................",
-						   3 },
-						 { "Middle and index",
-						   1,
-						   "{6:6}....{5:6}....{6:6}...."
-						   "{5:6}........{6:6}....{5:6}...."
-						   "{6:6}....{5:6}................",
-						   3 },
-						 { "Ring and index",
-						   1,
-						   "{7:6}....{5:6}....{7:6}...."
-						   "{5:6}........{7:6}....{5:6}...."
-						   "{7:6}....{5:6}................",
-						   3 },
-						 { "Index and thumb",
-						   1,
-						   "{5:6}....{4:6}....{5:6}...."
-						   "{4:6}........{5:6}....{4:6}...."
-						   "{5:6}....{4:6}................",
-						   3 },
-						 { "Middle and thumb",
-						   1,
-						   "{6:6}....{4:6}....{6:6}...."
-						   "{4:6}........{6:6}....{4:6}...."
-						   "{6:6}....{4:6}................",
-						   3 },
-						 { "Ring and thumb",
-						   1,
-						   "{7:6}....{4:6}....{7:6}...."
-						   "{4:6}........{7:6}....{4:6}...."
-						   "{7:6}....{4:6}................",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "overlaproll7k",
-		  "left",
-		  "Left Overlap Roll 7K",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring to index", 1, "{1:6}....{2:6}....{3:6}........", 8 },
-			  { "Index to ring", 1, "{3:6}....{2:6}....{1:6}........", 8 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "overlaproll7k",
-		  "left",
-		  "Left Overlap Roll 7K Center",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring to index", 1, "{1:6}....{2:6}....{3:6}........", 3 },
-			  { "Index to ring", 1, "{3:6}....{2:6}....{1:6}........", 3 },
-			  { "Middle to thumb", 1, "{2:6}....{3:6}....{4:6}........", 3 },
-			  { "Thumb to middle", 1, "{4:6}....{3:6}....{2:6}........", 3 },
-			  { "Ring to thumb",
-				1,
-				"{1:6}....{2:6}....{3:6}...."
-				"{4:6}........{1:6}....{2:6}...."
-				"{3:6}....{4:6}................",
-				3 },
-			  { "Thumb to ring",
-				1,
-				"{4:6}....{3:6}....{2:6}...."
-				"{1:6}........{4:6}....{3:6}...."
-				"{2:6}....{1:6}................",
-				3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "overlaproll7k",
-		  "right",
-		  "Right Overlap Roll 7K",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring to index", 1, "{7:6}....{6:6}....{5:6}........", 8 },
-			  { "Index to ring", 1, "{5:6}....{6:6}....{7:6}........", 8 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "overlaproll7k",
-		  "right",
-		  "Right Overlap Roll 7K Center",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Ring to index", 1, "{7:6}....{6:6}....{5:6}........", 3 },
-			  { "Index to ring", 1, "{5:6}....{6:6}....{7:6}........", 3 },
-			  { "Middle to thumb", 1, "{6:6}....{5:6}....{4:6}........", 3 },
-			  { "Thumb to middle", 1, "{4:6}....{5:6}....{6:6}........", 3 },
-			  { "Ring to thumb",
-				1,
-				"{7:6}....{6:6}....{5:6}...."
-				"{4:6}........{7:6}....{6:6}...."
-				"{5:6}....{4:6}................",
-				3 },
-			  { "Thumb to ring",
-				1,
-				"{4:6}....{5:6}....{6:6}...."
-				"{7:6}........{4:6}....{5:6}...."
-				"{6:6}....{7:6}................",
-				3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "lineacross7k",
-		  "both",
-		  "Line Across the Row 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Hand-off line",
-						   1,
-						   "{1:4}....{2:4}....{3:4}....{4:4}...."
-						   "{5:4}....{6:4}....{7:4}....{6:4}...."
-						   "{5:4}....{4:4}....{3:4}...."
-						   "{2:4}......{1:4}....{2:4}...."
-						   "{3:4}....{4:4}....{5:4}....{6:4}...."
-						   "{7:4}....{6:4}....{5:4}....{4:4}...."
-						   "{3:4}....{2:4}......................"
-						   "............",
-						   8 },
-						 { "Overlap line",
-						   1,
-						   "{1:5}....{2:5}....{3:5}....{4:5}...."
-						   "{5:5}....{6:5}....{7:5}....{6:5}...."
-						   "{5:5}....{4:5}....{3:5}...."
-						   "{2:5}.......{1:5}....{2:5}...."
-						   "{3:5}....{4:5}....{5:5}....{6:5}...."
-						   "{7:5}....{6:5}....{5:5}....{4:5}...."
-						   "{3:5}....{2:5}......................"
-						   "...........",
-						   8 } }),
-		  std::string(sevenKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invtrill7k",
-		  "left",
-		  "Left Inverse Trill 7K",
-		  1,
-		  1,
-		  { { "Ring and middle",
-			  1,
-			  "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-			  "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-			  "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-			  "{2:2}..........",
-			  5 },
-			{ "Middle and index",
-			  1,
-			  "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-			  "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-			  "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-			  "{3:2}..........",
-			  5 },
-			{ "Ring and index",
-			  1,
-			  "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-			  "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-			  "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-			  "{3:2}..........",
-			  5 },
-			{ "Ring and middle",
+		  "Jumptrills V3",
+		  1,
+		  1,
+		  { { "Hand against hand", 1, "[12][34]", 10 },
+			{ "Split", 1, "[13][24]", 10 },
+			{ "Outer against inner", 1, "[14][23]", 10 },
+			{ "Right hand first", 2, "[34][12]", 10 },
+			{ "Split, the other chord first", 2, "[24][13]", 10 },
+			{ "Outer against inner, the other chord first",
 			  2,
-			  "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-			  "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-			  "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-			  "{1:2}..........",
-			  5 },
-			{ "Middle and index",
-			  2,
-			  "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-			  "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-			  "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-			  "{2:2}..........",
-			  5 },
-			{ "Ring and index",
-			  2,
-			  "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-			  "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-			  "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-			  "{1:2}..........",
-			  5 } },
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invtrill7k",
-		  "left",
-		  "Left Inverse Trill 7K Center",
-		  1,
-		  1,
-		  { { "Ring and middle",
-			  1,
-			  "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-			  "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-			  "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-			  "{2:2}..................",
-			  3 },
-			{ "Middle and index",
-			  1,
-			  "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-			  "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-			  "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-			  "{3:2}..................",
-			  3 },
-			{ "Ring and index",
-			  1,
-			  "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-			  "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-			  "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-			  "{3:2}..................",
-			  3 },
-			{ "Index and thumb",
-			  1,
-			  "{3:2}..{4:2}..{3:2}..{4:2}..{3:2}.."
-			  "{4:2}..{3:2}..{4:2}..{3:2}..{4:2}.."
-			  "{3:2}..{4:2}..{3:2}..{4:2}..{3:2}.."
-			  "{4:2}..................",
-			  3 },
-			{ "Middle and thumb",
-			  1,
-			  "{2:2}..{4:2}..{2:2}..{4:2}..{2:2}.."
-			  "{4:2}..{2:2}..{4:2}..{2:2}..{4:2}.."
-			  "{2:2}..{4:2}..{2:2}..{4:2}..{2:2}.."
-			  "{4:2}..................",
-			  3 },
-			{ "Ring and thumb",
-			  1,
-			  "{1:2}..{4:2}..{1:2}..{4:2}..{1:2}.."
-			  "{4:2}..{1:2}..{4:2}..{1:2}..{4:2}.."
-			  "{1:2}..{4:2}..{1:2}..{4:2}..{1:2}.."
-			  "{4:2}..................",
-			  3 },
-			{ "Ring and middle",
-			  2,
-			  "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-			  "{1:2}..{2:2}..{1:2}..{2:2}..{1:2}.."
-			  "{2:2}..{1:2}..{2:2}..{1:2}..{2:2}.."
-			  "{1:2}..................",
-			  3 },
-			{ "Middle and index",
-			  2,
-			  "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-			  "{2:2}..{3:2}..{2:2}..{3:2}..{2:2}.."
-			  "{3:2}..{2:2}..{3:2}..{2:2}..{3:2}.."
-			  "{2:2}..................",
-			  3 },
-			{ "Ring and index",
-			  2,
-			  "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-			  "{1:2}..{3:2}..{1:2}..{3:2}..{1:2}.."
-			  "{3:2}..{1:2}..{3:2}..{1:2}..{3:2}.."
-			  "{1:2}..................",
-			  3 },
-			{ "Index and thumb",
-			  2,
-			  "{4:2}..{3:2}..{4:2}..{3:2}..{4:2}.."
-			  "{3:2}..{4:2}..{3:2}..{4:2}..{3:2}.."
-			  "{4:2}..{3:2}..{4:2}..{3:2}..{4:2}.."
-			  "{3:2}..................",
-			  3 },
-			{ "Middle and thumb",
-			  2,
-			  "{4:2}..{2:2}..{4:2}..{2:2}..{4:2}.."
-			  "{2:2}..{4:2}..{2:2}..{4:2}..{2:2}.."
-			  "{4:2}..{2:2}..{4:2}..{2:2}..{4:2}.."
-			  "{2:2}..................",
-			  3 },
-			{ "Ring and thumb",
-			  2,
-			  "{4:2}..{1:2}..{4:2}..{1:2}..{4:2}.."
-			  "{1:2}..{4:2}..{1:2}..{4:2}..{1:2}.."
-			  "{4:2}..{1:2}..{4:2}..{1:2}..{4:2}.."
-			  "{1:2}..................",
-			  3 } },
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invtrill7k",
-		  "right",
-		  "Right Inverse Trill 7K",
-		  1,
-		  1,
-		  { { "Ring and middle",
-			  1,
-			  "{7:2}..{6:2}..{7:2}..{6:2}..{7:2}.."
-			  "{6:2}..{7:2}..{6:2}..{7:2}..{6:2}.."
-			  "{7:2}..{6:2}..{7:2}..{6:2}..{7:2}.."
-			  "{6:2}..........",
-			  5 },
-			{ "Middle and index",
-			  1,
-			  "{6:2}..{5:2}..{6:2}..{5:2}..{6:2}.."
-			  "{5:2}..{6:2}..{5:2}..{6:2}..{5:2}.."
-			  "{6:2}..{5:2}..{6:2}..{5:2}..{6:2}.."
-			  "{5:2}..........",
-			  5 },
-			{ "Ring and index",
-			  1,
-			  "{7:2}..{5:2}..{7:2}..{5:2}..{7:2}.."
-			  "{5:2}..{7:2}..{5:2}..{7:2}..{5:2}.."
-			  "{7:2}..{5:2}..{7:2}..{5:2}..{7:2}.."
-			  "{5:2}..........",
-			  5 },
-			{ "Ring and middle",
-			  2,
-			  "{6:2}..{7:2}..{6:2}..{7:2}..{6:2}.."
-			  "{7:2}..{6:2}..{7:2}..{6:2}..{7:2}.."
-			  "{6:2}..{7:2}..{6:2}..{7:2}..{6:2}.."
-			  "{7:2}..........",
-			  5 },
-			{ "Middle and index",
-			  2,
-			  "{5:2}..{6:2}..{5:2}..{6:2}..{5:2}.."
-			  "{6:2}..{5:2}..{6:2}..{5:2}..{6:2}.."
-			  "{5:2}..{6:2}..{5:2}..{6:2}..{5:2}.."
-			  "{6:2}..........",
-			  5 },
-			{ "Ring and index",
-			  2,
-			  "{5:2}..{7:2}..{5:2}..{7:2}..{5:2}.."
-			  "{7:2}..{5:2}..{7:2}..{5:2}..{7:2}.."
-			  "{5:2}..{7:2}..{5:2}..{7:2}..{5:2}.."
-			  "{7:2}..........",
-			  5 } },
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invtrill7k",
-		  "right",
-		  "Right Inverse Trill 7K Center",
-		  1,
-		  1,
-		  { { "Ring and middle",
-			  1,
-			  "{7:2}..{6:2}..{7:2}..{6:2}..{7:2}.."
-			  "{6:2}..{7:2}..{6:2}..{7:2}..{6:2}.."
-			  "{7:2}..{6:2}..{7:2}..{6:2}..{7:2}.."
-			  "{6:2}..................",
-			  3 },
-			{ "Middle and index",
-			  1,
-			  "{6:2}..{5:2}..{6:2}..{5:2}..{6:2}.."
-			  "{5:2}..{6:2}..{5:2}..{6:2}..{5:2}.."
-			  "{6:2}..{5:2}..{6:2}..{5:2}..{6:2}.."
-			  "{5:2}..................",
-			  3 },
-			{ "Ring and index",
-			  1,
-			  "{7:2}..{5:2}..{7:2}..{5:2}..{7:2}.."
-			  "{5:2}..{7:2}..{5:2}..{7:2}..{5:2}.."
-			  "{7:2}..{5:2}..{7:2}..{5:2}..{7:2}.."
-			  "{5:2}..................",
-			  3 },
-			{ "Index and thumb",
-			  1,
-			  "{5:2}..{4:2}..{5:2}..{4:2}..{5:2}.."
-			  "{4:2}..{5:2}..{4:2}..{5:2}..{4:2}.."
-			  "{5:2}..{4:2}..{5:2}..{4:2}..{5:2}.."
-			  "{4:2}..................",
-			  3 },
-			{ "Middle and thumb",
-			  1,
-			  "{6:2}..{4:2}..{6:2}..{4:2}..{6:2}.."
-			  "{4:2}..{6:2}..{4:2}..{6:2}..{4:2}.."
-			  "{6:2}..{4:2}..{6:2}..{4:2}..{6:2}.."
-			  "{4:2}..................",
-			  3 },
-			{ "Ring and thumb",
-			  1,
-			  "{7:2}..{4:2}..{7:2}..{4:2}..{7:2}.."
-			  "{4:2}..{7:2}..{4:2}..{7:2}..{4:2}.."
-			  "{7:2}..{4:2}..{7:2}..{4:2}..{7:2}.."
-			  "{4:2}..................",
-			  3 },
-			{ "Ring and middle",
-			  2,
-			  "{6:2}..{7:2}..{6:2}..{7:2}..{6:2}.."
-			  "{7:2}..{6:2}..{7:2}..{6:2}..{7:2}.."
-			  "{6:2}..{7:2}..{6:2}..{7:2}..{6:2}.."
-			  "{7:2}..................",
-			  3 },
-			{ "Middle and index",
-			  2,
-			  "{5:2}..{6:2}..{5:2}..{6:2}..{5:2}.."
-			  "{6:2}..{5:2}..{6:2}..{5:2}..{6:2}.."
-			  "{5:2}..{6:2}..{5:2}..{6:2}..{5:2}.."
-			  "{6:2}..................",
-			  3 },
-			{ "Ring and index",
-			  2,
-			  "{5:2}..{7:2}..{5:2}..{7:2}..{5:2}.."
-			  "{7:2}..{5:2}..{7:2}..{5:2}..{7:2}.."
-			  "{5:2}..{7:2}..{5:2}..{7:2}..{5:2}.."
-			  "{7:2}..................",
-			  3 },
-			{ "Index and thumb",
-			  2,
-			  "{4:2}..{5:2}..{4:2}..{5:2}..{4:2}.."
-			  "{5:2}..{4:2}..{5:2}..{4:2}..{5:2}.."
-			  "{4:2}..{5:2}..{4:2}..{5:2}..{4:2}.."
-			  "{5:2}..................",
-			  3 },
-			{ "Middle and thumb",
-			  2,
-			  "{4:2}..{6:2}..{4:2}..{6:2}..{4:2}.."
-			  "{6:2}..{4:2}..{6:2}..{4:2}..{6:2}.."
-			  "{4:2}..{6:2}..{4:2}..{6:2}..{4:2}.."
-			  "{6:2}..................",
-			  3 },
-			{ "Ring and thumb",
-			  2,
-			  "{4:2}..{7:2}..{4:2}..{7:2}..{4:2}.."
-			  "{7:2}..{4:2}..{7:2}..{4:2}..{7:2}.."
-			  "{4:2}..{7:2}..{4:2}..{7:2}..{4:2}.."
-			  "{7:2}..................",
-			  3 } },
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invtwohandtrill7k",
+			  "[23][14]",
+			  10 } },
+		  std::string(fourKeyModeId),
+		  "",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  3 },
+		{ "chordroll",
 		  "both",
-		  "Inverse Two-Hand Trills 7K Center Left",
+		  "Chord Rolls V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Round 1 of 3, left hand first",
-						   1,
-						   "{1:2}..{5:2}..{1:26}..{5:10}.."
-						   "{2:2}..{6:2}..{2:26}..{6:26}.."
-						   "{4:2}..{5:2}..{4:26}..{5:10}.."
-						   "{3:2}..{7:2}..{3:26}..{7:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 2 of 3, left hand first",
-						   1,
-						   "{1:2}..{6:2}..{1:26}..{6:10}.."
-						   "{2:2}..{7:2}..{2:26}..{7:26}.."
-						   "{4:2}..{6:2}..{4:26}..{6:10}.."
-						   "{3:2}..{5:2}..{3:26}..{5:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 3 of 3, left hand first",
-						   1,
-						   "{1:2}..{7:2}..{1:26}..{7:10}.."
-						   "{2:2}..{5:2}..{2:26}..{5:26}.."
-						   "{4:2}..{7:2}..{4:26}..{7:10}.."
-						   "{3:2}..{6:2}..{3:26}..{6:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 1 of 3, right hand first",
-						   1,
-						   "{5:2}..{1:2}..{5:10}..{1:26}.."
-						   "{6:2}..{2:2}..{6:26}..{2:26}.."
-						   "{5:2}..{4:2}..{5:10}..{4:26}.."
-						   "{7:2}..{3:2}..{7:26}..{3:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 2 of 3, right hand first",
-						   1,
-						   "{6:2}..{1:2}..{6:10}..{1:26}.."
-						   "{7:2}..{2:2}..{7:26}..{2:26}.."
-						   "{6:2}..{4:2}..{6:10}..{4:26}.."
-						   "{5:2}..{3:2}..{5:26}..{3:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 3 of 3, right hand first",
-						   1,
-						   "{7:2}..{1:2}..{7:10}..{1:26}.."
-						   "{5:2}..{2:2}..{5:26}..{2:26}.."
-						   "{7:2}..{4:2}..{7:10}..{4:26}.."
-						   "{6:2}..{3:2}..{6:26}..{3:26}........"
-						   "..........................",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invtwohandtrill7k",
+		  { { "Chord Rolls", 1, "[1234]1234[1234]4321", 32 },
+			{ "Top lead", 2, "[1234]4321[1234]1234", 32 } },
+		  std::string(fourKeyModeId),
+		  "",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "chordjack",
 		  "both",
-		  "Inverse Two-Hand Trills 7K Center Right",
+		  "Chordjacks V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Round 1 of 3, left hand first",
-						   1,
-						   "{1:2}..{5:2}..{1:10}..{5:26}.."
-						   "{2:2}..{6:2}..{2:26}..{6:26}.."
-						   "{1:2}..{4:2}..{1:10}..{4:26}.."
-						   "{3:2}..{7:2}..{3:26}..{7:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 2 of 3, left hand first",
-						   1,
-						   "{1:2}..{6:2}..{1:26}..{6:26}.."
-						   "{2:2}..{7:2}..{2:10}..{7:26}.."
-						   "{3:2}..{5:2}..{3:26}..{5:26}.."
-						   "{2:2}..{4:2}..{2:10}..{4:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 3 of 3, left hand first",
-						   1,
-						   "{1:2}..{7:2}..{1:26}..{7:26}.."
-						   "{3:2}..{6:2}..{3:10}..{6:26}.."
-						   "{2:2}..{5:2}..{2:26}..{5:26}.."
-						   "{3:2}..{4:2}..{3:10}..{4:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 1 of 3, right hand first",
-						   1,
-						   "{5:2}..{1:2}..{5:26}..{1:10}.."
-						   "{6:2}..{2:2}..{6:26}..{2:26}.."
-						   "{4:2}..{1:2}..{4:26}..{1:10}.."
-						   "{7:2}..{3:2}..{7:26}..{3:26}........"
-						   "..........................",
-						   4 },
-						 { "Round 2 of 3, right hand first",
-						   1,
-						   "{6:2}..{1:2}..{6:26}..{1:26}.."
-						   "{7:2}..{2:2}..{7:26}..{2:10}.."
-						   "{5:2}..{3:2}..{5:26}..{3:26}.."
-						   "{4:2}..{2:2}..{4:26}..{2:10}........"
-						   "..........................",
-						   4 },
-						 { "Round 3 of 3, right hand first",
-						   1,
-						   "{7:2}..{1:2}..{7:26}..{1:26}.."
-						   "{6:2}..{3:2}..{6:26}..{3:10}.."
-						   "{5:2}..{2:2}..{5:26}..{2:26}.."
-						   "{4:2}..{3:2}..{4:26}..{3:10}........"
-						   "..........................",
-						   4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invsplitjumptrill7k",
+		  { { "Key 1 stays", 1, "[12][13][14]", 8 },
+			{ "Key 2 stays", 1, "[12][23][24]", 8 },
+			{ "Key 3 stays", 1, "[13][23][34]", 8 },
+			{ "Key 4 stays", 1, "[14][24][34]", 8 },
+			{ "Key 1 stays", 2, "[12][13][14]", 8 },
+			{ "Key 2 stays", 2, "[12][23][24]", 8 },
+			{ "Key 3 stays", 2, "[13][23][34]", 8 },
+			{ "Key 4 stays", 2, "[14][24][34]", 8 } },
+		  std::string(fourKeyModeId),
+		  "",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "twohandtrill7k",
 		  "both",
-		  "Inverse Split Jumptrills 7K Center Left",
+		  "Two-Hand Trills 7K Center Left V2",
 		  1,
 		  1,
-		  { { "Round 1 of 3, first way round",
-			  1,
-			  "{1:2}{5:2}..{2:2}{6:2}.."
-			  "{1:10}{5:10}..{2:2}{6:2}.."
-			  "{3:2}{7:2}..{2:2}{6:2}..{3:4}{7:4}.."
-			  "{2:16}{6:8}..{1:2}{5:2}.."
-			  "{3:2}{7:2}..{1:18}{5:4}.."
-			  "{3:2}{7:10}..{4:2}{6:2}.."
-			  "{3:2}{5:2}..{4:4}{6:2}.."
-			  "{3:24}{5:8}..{2:2}{6:2}.."
-			  "{4:2}{7:2}..{2:12}{6:12}.."
-			  "{4:2}{7:2}..{1:2}{5:2}..{4:2}{7:2}.."
-			  "{1:2}{5:2}..{4:24}{7:8}............."
-			  ".....................",
-			  5 },
-			{ "Round 2 of 3, first way round",
-			  1,
-			  "{1:2}{6:2}..{2:2}{7:2}..{1:2}{6:4}.."
-			  "{2:8}{7:10}..{1:2}{5:2}.."
-			  "{3:2}{6:2}..{1:10}{5:2}.."
-			  "{3:2}{6:10}..{2:2}{5:2}.."
-			  "{3:2}{7:2}..{2:10}{5:2}.."
-			  "{3:16}{7:10}..{1:2}{5:2}.."
-			  "{4:2}{6:2}..{1:18}{5:2}.."
-			  "{4:2}{6:8}..{2:2}{5:2}..{4:2}{7:2}.."
-			  "{2:12}{5:18}..{4:2}{7:2}.."
-			  "{3:2}{6:2}..{4:2}{7:2}.."
-			  "{3:12}{6:2}..{4:26}{7:2}............"
-			  "......................",
-			  5 },
-			{ "Round 3 of 3, first way round",
-			  1,
-			  "{1:2}{5:2}..{2:2}{7:2}.."
-			  "{1:10}{5:4}..{2:2}{7:10}.."
-			  "{3:2}{6:2}..{2:2}{5:2}..{3:4}{6:2}.."
-			  "{2:8}{5:8}..{1:2}{6:2}..{3:2}{7:2}.."
-			  "{1:18}{6:4}..{3:8}{7:10}.."
-			  "{2:2}{5:2}..{4:2}{6:2}.."
-			  "{2:20}{5:2}..{4:2}{6:8}.."
-			  "{3:2}{5:2}..{4:2}{7:2}.."
-			  "{3:18}{5:10}..{4:2}{7:2}.."
-			  "{1:2}{6:2}..{4:2}{7:2}.."
-			  "{1:2}{6:10}..{4:26}{7:2}............"
-			  "......................",
-			  5 },
-			{ "Round 1 of 3, second way round",
-			  1,
-			  "{1:2}{6:2}..{2:2}{5:2}.."
-			  "{1:12}{6:2}..{2:2}{5:8}.."
-			  "{3:2}{6:2}..{2:2}{7:2}.."
-			  "{3:2}{6:10}..{2:16}{7:2}.."
-			  "{3:2}{5:2}..{1:2}{7:2}..{3:2}{5:4}.."
-			  "{1:16}{7:8}..{3:2}{6:2}.."
-			  "{4:2}{5:2}..{3:26}{6:4}.."
-			  "{4:2}{5:10}..{2:2}{7:2}.."
-			  "{4:2}{6:2}..{2:12}{7:2}.."
-			  "{4:2}{6:8}..{1:2}{7:2}..{4:2}{5:2}.."
-			  "{1:2}{7:12}..{4:26}{5:2}............"
-			  "......................",
-			  5 },
-			{ "Round 2 of 3, second way round",
-			  1,
-			  "{1:2}{7:2}..{2:2}{6:2}.."
-			  "{1:10}{7:4}..{2:2}{6:8}.."
-			  "{3:2}{5:2}..{2:2}{7:2}..{3:4}{5:4}.."
-			  "{2:18}{7:10}..{1:2}{6:2}.."
-			  "{3:2}{5:2}..{1:18}{6:2}.."
-			  "{3:2}{5:8}..{4:2}{6:2}..{3:2}{7:2}.."
-			  "{4:2}{6:10}..{3:24}{7:2}.."
-			  "{4:2}{5:2}..{2:2}{7:2}..{4:4}{5:4}.."
-			  "{2:10}{7:8}..{1:2}{6:2}.."
-			  "{4:2}{5:2}..{1:2}{6:4}..{4:24}{5:8}."
-			  ".................................",
-			  5 },
-			{ "Round 3 of 3, second way round",
-			  1,
-			  "{1:2}{7:2}..{2:2}{5:2}..{1:2}{7:2}.."
-			  "{2:16}{5:8}..{1:2}{7:2}.."
-			  "{3:2}{6:2}..{1:26}{7:4}.."
-			  "{3:2}{6:8}..{4:2}{5:2}..{3:2}{7:2}.."
-			  "{4:12}{5:4}..{3:2}{7:16}.."
-			  "{2:2}{6:2}..{3:2}{5:2}..{2:2}{6:2}.."
-			  "{3:26}{5:2}..{2:2}{6:2}.."
-			  "{4:2}{5:2}..{2:12}{6:4}.."
-			  "{4:2}{5:10}..{1:2}{7:2}.."
-			  "{4:2}{6:2}..{1:2}{7:2}.."
-			  "{4:16}{6:10}..................",
-			  4 },
-			{ "Round 1 of 3, first way round",
-			  2,
-			  "{2:2}{6:2}..{1:2}{5:2}..{2:2}{6:2}.."
-			  "{1:10}{5:10}..{2:2}{6:2}.."
-			  "{3:2}{7:2}..{2:20}{6:12}.."
-			  "{3:1}{7:1}..{3:2}{7:2}..{1:2}{5:2}.."
-			  "{3:2}{7:10}..{1:18}{5:1}.."
-			  "{3:2}{5:2}..{4:2}{6:2}.."
-			  "{3:28}{5:12}..{4:1}{6:2}.."
-			  "{4:2}{7:2}..{2:2}{6:2}..{4:2}{7:2}.."
-			  "{2:8}{6:8}..{4:2}{7:2}..{1:2}{5:2}.."
-			  "{4:28}{7:12}..{1:2}{5:2}............"
-			  "......................",
-			  5 },
-			{ "Round 2 of 3, first way round",
-			  2,
-			  "{2:2}{7:2}..{1:2}{6:2}.."
-			  "{2:12}{7:10}..{1:2}{6:1}.."
-			  "{3:2}{6:2}..{1:2}{5:2}.."
-			  "{3:2}{6:10}..{1:10}{5:2}.."
-			  "{3:2}{7:2}..{2:2}{5:2}.."
-			  "{3:20}{7:10}..{2:10}{5:2}.."
-			  "{4:2}{6:2}..{1:2}{5:2}.."
-			  "{4:2}{6:12}..{1:18}{5:2}.."
-			  "{4:2}{7:2}..{2:2}{5:2}..{4:2}{7:2}.."
-			  "{2:8}{5:18}..{4:2}{7:2}.."
-			  "{3:2}{6:2}..{4:26}{7:2}..{3:8}{6:2}."
-			  ".................................",
-			  5 },
-			{ "Round 3 of 3, first way round",
-			  2,
-			  "{2:2}{7:2}..{1:2}{5:2}.."
-			  "{2:2}{7:10}..{1:10}{5:1}.."
-			  "{2:2}{5:2}..{3:2}{6:2}.."
-			  "{2:12}{5:12}..{3:1}{6:2}.."
-			  "{3:2}{7:2}..{1:2}{6:2}.."
-			  "{3:12}{7:10}..{1:18}{6:1}.."
-			  "{4:2}{6:2}..{2:2}{5:2}.."
-			  "{4:2}{6:12}..{2:16}{5:2}.."
-			  "{4:2}{7:2}..{3:2}{5:2}..{4:2}{7:2}.."
-			  "{3:18}{5:10}..{4:2}{7:2}.."
-			  "{1:2}{6:2}..{4:26}{7:2}..{1:2}{6:10}"
-			  "..................................",
-			  5 },
-			{ "Round 1 of 3, second way round",
-			  2,
-			  "{2:2}{5:2}..{1:2}{6:2}.."
-			  "{2:2}{5:12}..{1:8}{6:2}.."
-			  "{2:2}{7:2}..{3:2}{6:2}.."
-			  "{2:20}{7:2}..{3:2}{6:10}.."
-			  "{1:2}{7:2}..{3:2}{5:2}.."
-			  "{1:20}{7:12}..{3:2}{5:1}.."
-			  "{4:2}{5:2}..{3:2}{6:2}.."
-			  "{4:2}{5:10}..{3:26}{6:1}.."
-			  "{4:2}{6:2}..{2:2}{7:2}.."
-			  "{4:2}{6:12}..{2:8}{7:2}.."
-			  "{4:2}{5:2}..{1:2}{7:2}.."
-			  "{4:26}{5:2}..{1:2}{7:8}............."
-			  ".....................",
-			  5 },
-			{ "Round 2 of 3, second way round",
-			  2,
-			  "{2:2}{6:2}..{1:2}{7:2}.."
-			  "{2:2}{6:12}..{1:10}{7:1}.."
-			  "{2:2}{7:2}..{3:2}{5:2}.."
-			  "{2:18}{7:10}..{3:1}{5:1}.."
-			  "{3:2}{5:2}..{1:2}{6:2}.."
-			  "{3:2}{5:12}..{1:18}{6:2}.."
-			  "{3:2}{7:2}..{4:2}{6:2}.."
-			  "{3:28}{7:2}..{4:2}{6:10}.."
-			  "{2:2}{7:2}..{4:2}{5:2}.."
-			  "{2:10}{7:12}..{4:1}{5:1}.."
-			  "{4:2}{5:2}..{1:2}{6:2}.."
-			  "{4:28}{5:12}..{1:2}{6:1}............"
-			  "......................",
-			  5 },
-			{ "Round 3 of 3, second way round",
-			  2,
-			  "{2:2}{5:2}..{1:2}{7:2}.."
-			  "{2:20}{5:12}..{1:2}{7:2}.."
-			  "{3:2}{6:2}..{1:2}{7:2}.."
-			  "{3:2}{6:12}..{1:26}{7:1}.."
-			  "{3:2}{7:2}..{4:2}{5:2}.."
-			  "{3:2}{7:20}..{4:8}{5:1}.."
-			  "{3:2}{5:2}..{2:2}{6:2}.."
-			  "{3:26}{5:2}..{2:2}{6:2}.."
-			  "{4:2}{5:2}..{2:2}{6:2}.."
-			  "{4:2}{5:10}..{2:8}{6:1}.."
-			  "{4:2}{6:2}..{1:2}{7:2}.."
-			  "{4:20}{6:10}..{1:2}{7:2}............"
-			  "......................",
-			  5 } },
+		  { { "Round 1 of 3, left hand first", 1, "1515262645453737", 10 },
+			{ "Round 2 of 3, left hand first", 1, "1616272746463535", 10 },
+			{ "Round 3 of 3, left hand first", 1, "1717252547473636", 10 },
+			{ "Round 1 of 3, right hand first", 2, "5151626254547373", 10 },
+			{ "Round 2 of 3, right hand first", 2, "6161727264645353", 10 },
+			{ "Round 3 of 3, right hand first", 2, "7171525274746363", 10 } },
 		  std::string(sevenKeyModeId),
 		  "left",
-		  timedReleases },
-		{ "invsplitjumptrill7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "twohandtrill7k",
 		  "both",
-		  "Inverse Split Jumptrills 7K Center Right",
+		  "Two-Hand Trills 7K Center Right V2",
 		  1,
 		  1,
-		  { { "Round 1 of 3, first way round",
-			  1,
-			  "{1:2}{5:2}..{2:2}{6:2}.."
-			  "{1:10}{5:10}..{2:2}{6:2}.."
-			  "{3:2}{7:2}..{2:2}{6:2}..{3:4}{7:4}.."
-			  "{2:10}{6:26}..{1:2}{5:2}.."
-			  "{3:2}{7:2}..{1:2}{5:4}.."
-			  "{3:10}{7:10}..{1:2}{4:2}.."
-			  "{2:2}{5:2}..{1:2}{4:2}.."
-			  "{2:8}{5:16}..{1:2}{4:2}.."
-			  "{3:2}{7:2}..{1:10}{4:2}.."
-			  "{3:2}{7:16}..{2:2}{4:2}.."
-			  "{3:2}{6:2}..{2:4}{4:26}..{3:8}{6:2}."
-			  ".................................",
-			  5 },
-			{ "Round 2 of 3, first way round",
-			  1,
-			  "{1:2}{6:2}..{2:2}{7:2}..{1:2}{6:4}.."
-			  "{2:8}{7:10}..{1:2}{5:2}.."
-			  "{3:2}{6:2}..{1:18}{5:2}.."
-			  "{3:2}{6:18}..{2:2}{5:2}.."
-			  "{3:2}{7:2}..{2:2}{5:4}.."
-			  "{3:2}{7:18}..{2:2}{4:2}.."
-			  "{3:2}{5:2}..{2:12}{4:2}.."
-			  "{3:2}{5:24}..{1:2}{4:2}.."
-			  "{3:2}{6:2}..{1:2}{4:2}.."
-			  "{3:18}{6:8}..{1:2}{4:2}.."
-			  "{2:2}{7:2}..{1:2}{4:26}..{2:2}{7:2}."
-			  ".................................",
-			  5 },
-			{ "Round 3 of 3, first way round",
-			  1,
-			  "{1:2}{5:2}..{2:2}{7:2}.."
-			  "{1:10}{5:4}..{2:2}{7:10}.."
-			  "{3:2}{6:2}..{2:2}{5:2}..{3:4}{6:2}.."
-			  "{2:18}{5:10}..{1:2}{6:2}.."
-			  "{3:2}{7:2}..{1:2}{6:12}.."
-			  "{3:2}{7:16}..{1:2}{4:2}.."
-			  "{3:2}{5:2}..{1:2}{4:2}.."
-			  "{3:8}{5:16}..{1:2}{4:2}.."
-			  "{2:2}{6:2}..{1:10}{4:4}.."
-			  "{2:2}{6:16}..{3:2}{7:2}.."
-			  "{2:2}{4:2}..{3:10}{7:4}..{2:2}{4:24}"
-			  "..................................",
-			  5 },
-			{ "Round 1 of 3, second way round",
-			  1,
-			  "{1:2}{6:2}..{2:2}{5:2}.."
-			  "{1:12}{6:2}..{2:2}{5:8}.."
-			  "{3:2}{6:2}..{2:2}{7:2}.."
-			  "{3:2}{6:18}..{2:8}{7:2}.."
-			  "{3:2}{5:2}..{1:2}{7:2}.."
-			  "{3:12}{5:4}..{1:2}{7:16}.."
-			  "{2:2}{4:2}..{1:2}{5:2}..{2:2}{4:4}.."
-			  "{1:8}{5:18}..{2:2}{6:2}.."
-			  "{3:2}{4:2}..{2:12}{6:10}.."
-			  "{3:2}{4:2}..{1:2}{7:2}..{3:2}{4:2}.."
-			  "{1:2}{7:12}..{3:8}{4:24}............"
-			  "......................",
-			  5 },
-			{ "Round 2 of 3, second way round",
-			  1,
-			  "{1:2}{7:2}..{2:2}{6:2}.."
-			  "{1:10}{7:4}..{2:2}{6:8}.."
-			  "{3:2}{5:2}..{2:2}{7:2}..{3:4}{5:4}.."
-			  "{2:16}{7:24}..{1:2}{6:2}.."
-			  "{3:2}{5:2}..{1:2}{6:2}..{3:2}{5:8}.."
-			  "{1:2}{6:2}..{3:2}{4:2}.."
-			  "{1:10}{6:20}..{3:2}{4:2}.."
-			  "{2:2}{5:2}..{3:2}{4:2}.."
-			  "{2:4}{5:18}..{3:16}{4:2}.."
-			  "{1:2}{7:2}..{2:2}{4:2}..{1:2}{7:2}.."
-			  "{2:2}{4:26}........................."
-			  ".........",
-			  5 },
-			{ "Round 3 of 3, second way round",
-			  1,
-			  "{1:2}{7:2}..{2:2}{5:2}..{1:2}{7:2}.."
-			  "{2:16}{5:8}..{1:2}{7:2}.."
-			  "{3:2}{6:2}..{1:2}{7:26}.."
-			  "{3:2}{6:8}..{1:2}{5:2}..{3:2}{4:2}.."
-			  "{1:12}{5:4}..{3:2}{4:8}.."
-			  "{2:2}{6:2}..{3:2}{5:2}..{2:2}{6:4}.."
-			  "{3:10}{5:18}..{2:2}{4:2}.."
-			  "{1:2}{6:2}..{2:2}{4:4}.."
-			  "{1:8}{6:18}..{2:2}{7:2}.."
-			  "{3:2}{4:2}..{2:4}{7:2}..{3:10}{4:18}"
-			  "..................................",
-			  5 },
-			{ "Round 1 of 3, first way round",
-			  2,
-			  "{2:2}{6:2}..{1:2}{5:2}..{2:2}{6:2}.."
-			  "{1:10}{5:10}..{2:2}{6:2}.."
-			  "{3:2}{7:2}..{2:10}{6:26}.."
-			  "{3:1}{7:1}..{3:2}{7:2}..{1:2}{5:2}.."
-			  "{3:10}{7:10}..{1:2}{5:1}.."
-			  "{2:2}{5:2}..{1:2}{4:2}.."
-			  "{2:12}{5:20}..{1:2}{4:2}.."
-			  "{3:2}{7:2}..{1:2}{4:2}.."
-			  "{3:2}{7:20}..{1:10}{4:2}.."
-			  "{3:2}{6:2}..{2:2}{4:2}.."
-			  "{3:12}{6:2}..{2:1}{4:26}............"
-			  "......................",
-			  5 },
-			{ "Round 2 of 3, first way round",
-			  2,
-			  "{2:2}{7:2}..{1:2}{6:2}.."
-			  "{2:12}{7:10}..{1:2}{6:1}.."
-			  "{3:2}{6:2}..{1:2}{5:2}.."
-			  "{3:2}{6:18}..{1:18}{5:2}.."
-			  "{3:2}{7:2}..{2:2}{5:2}.."
-			  "{3:2}{7:18}..{2:2}{5:1}.."
-			  "{3:2}{5:2}..{2:2}{4:2}.."
-			  "{3:2}{5:28}..{2:8}{4:2}.."
-			  "{3:2}{6:2}..{1:2}{4:2}.."
-			  "{3:18}{6:12}..{1:2}{4:2}.."
-			  "{2:2}{7:2}..{1:2}{4:2}..{2:2}{7:2}.."
-			  "{1:2}{4:26}........................."
-			  ".........",
-			  5 },
-			{ "Round 3 of 3, first way round",
-			  2,
-			  "{2:2}{7:2}..{1:2}{5:2}.."
-			  "{2:2}{7:10}..{1:10}{5:1}.."
-			  "{2:2}{5:2}..{3:2}{6:2}.."
-			  "{2:18}{5:10}..{3:1}{6:2}.."
-			  "{3:2}{7:2}..{1:2}{6:2}.."
-			  "{3:2}{7:20}..{1:2}{6:8}.."
-			  "{3:2}{5:2}..{1:2}{4:2}.."
-			  "{3:12}{5:20}..{1:2}{4:2}.."
-			  "{2:2}{6:2}..{1:2}{4:2}.."
-			  "{2:2}{6:20}..{1:10}{4:1}.."
-			  "{2:2}{4:2}..{3:2}{7:2}.."
-			  "{2:2}{4:28}..{3:10}{7:1}............"
-			  "......................",
-			  5 },
-			{ "Round 1 of 3, second way round",
-			  2,
-			  "{2:2}{5:2}..{1:2}{6:2}.."
-			  "{2:2}{5:12}..{1:8}{6:2}.."
-			  "{2:2}{7:2}..{3:2}{6:2}.."
-			  "{2:12}{7:2}..{3:2}{6:18}.."
-			  "{1:2}{7:2}..{3:2}{5:2}.."
-			  "{1:2}{7:20}..{3:8}{5:1}.."
-			  "{1:2}{5:2}..{2:2}{4:2}.."
-			  "{1:12}{5:18}..{2:2}{4:1}.."
-			  "{3:2}{4:2}..{2:2}{6:2}..{3:2}{4:2}.."
-			  "{2:8}{6:10}..{3:2}{4:2}.."
-			  "{1:2}{7:2}..{3:12}{4:28}..{1:2}{7:8}"
-			  "..................................",
-			  5 },
-			{ "Round 2 of 3, second way round",
-			  2,
-			  "{2:2}{6:2}..{1:2}{7:2}.."
-			  "{2:2}{6:12}..{1:10}{7:1}.."
-			  "{2:2}{7:2}..{3:2}{5:2}.."
-			  "{2:20}{7:28}..{3:1}{5:1}.."
-			  "{3:2}{5:2}..{1:2}{6:2}.."
-			  "{3:2}{5:12}..{1:2}{6:2}.."
-			  "{3:2}{4:2}..{1:2}{6:2}..{3:2}{4:2}.."
-			  "{1:10}{6:16}..{3:2}{4:2}.."
-			  "{2:2}{5:2}..{3:20}{4:2}.."
-			  "{2:1}{5:18}..{2:2}{4:2}.."
-			  "{1:2}{7:2}..{2:2}{4:26}..{1:2}{7:2}."
-			  ".................................",
-			  5 },
-			{ "Round 3 of 3, second way round",
-			  2,
-			  "{2:2}{5:2}..{1:2}{7:2}.."
-			  "{2:20}{5:12}..{1:2}{7:2}.."
-			  "{3:2}{6:2}..{1:2}{7:2}.."
-			  "{3:2}{6:12}..{1:2}{7:26}.."
-			  "{3:2}{4:2}..{1:2}{5:2}.."
-			  "{3:2}{4:12}..{1:8}{5:1}.."
-			  "{3:2}{5:2}..{2:2}{6:2}.."
-			  "{3:10}{5:18}..{2:2}{6:1}.."
-			  "{1:2}{6:2}..{2:2}{4:2}.."
-			  "{1:12}{6:18}..{2:2}{4:1}.."
-			  "{3:2}{4:2}..{2:2}{7:2}.."
-			  "{3:10}{4:18}.."
-			  "{2:1}{7:2}..................",
-			  4 } },
+		  { { "Round 1 of 3, left hand first", 1, "1515262614143737", 10 },
+			{ "Round 2 of 3, left hand first", 1, "1616272735352424", 10 },
+			{ "Round 3 of 3, left hand first", 1, "1717363625253434", 10 },
+			{ "Round 1 of 3, right hand first", 2, "5151626241417373", 10 },
+			{ "Round 2 of 3, right hand first", 2, "6161727253534242", 10 },
+			{ "Round 3 of 3, right hand first", 2, "7171636352524343", 10 } },
 		  std::string(sevenKeyModeId),
 		  "right",
-		  timedReleases },
-		{ "invrotatinganchor7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "rotatinganchor7k",
 		  "left",
-		  "Left Inverse Rotating Anchor 7K",
+		  "Left Rotating Anchor 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "The ring finger keeps coming back",
-						   1,
-						   "{1:2}..{2:6}..{1:2}..{3:6}..{1:2}.."
-						   "{2:6}..{1:2}..{3:6}..{1:2}..{2:6}.."
-						   "{1:2}..{3:6}..{1:2}..{2:6}..{1:2}.."
-						   "{3:6}..........",
-						   5 },
-						 { "The middle finger keeps coming back",
-						   1,
-						   "{2:2}..{1:6}..{2:2}..{3:6}..{2:2}.."
-						   "{1:6}..{2:2}..{3:6}..{2:2}..{1:6}.."
-						   "{2:2}..{3:6}..{2:2}..{1:6}..{2:2}.."
-						   "{3:6}..........",
-						   5 },
-						 { "The index finger keeps coming back",
-						   1,
-						   "{3:2}..{1:6}..{3:2}..{2:6}..{3:2}.."
-						   "{1:6}..{3:2}..{2:6}..{3:2}..{1:6}.."
-						   "{3:2}..{2:6}..{3:2}..{1:6}..{3:2}.."
-						   "{2:6}..........",
-						   5 } }),
+		  { { "The ring finger keeps coming back", 1, "1213", 10 },
+			{ "The middle finger keeps coming back", 1, "2123", 10 },
+			{ "The index finger keeps coming back", 1, "3132", 10 },
+			{ "The ring finger keeps coming back", 2, "1213", 10 },
+			{ "The middle finger keeps coming back", 2, "2123", 10 },
+			{ "The index finger keeps coming back", 2, "3132", 10 } },
 		  std::string(sevenKeyModeId),
 		  "right",
-		  timedReleases },
-		{ "invrotatinganchor7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "rotatinganchor7k",
 		  "left",
-		  "Left Inverse Rotating Anchor 7K Center",
+		  "Left Rotating Anchor 7K Center V2",
 		  1,
 		  1,
-		  inBothHalves({ { "The ring finger keeps coming back",
-						   1,
-						   "{1:2}..{2:10}..{1:2}..{3:10}.."
-						   "{1:2}..{4:10}..{1:2}..{2:10}.."
-						   "{1:2}..{3:10}..{1:2}..{4:10}.."
-						   "{1:2}..{2:10}..{1:2}..{3:10}.."
-						   "{1:2}..{4:10}..............",
-						   3 },
-						 { "The middle finger keeps coming back",
-						   1,
-						   "{2:2}..{1:10}..{2:2}..{3:10}.."
-						   "{2:2}..{4:10}..{2:2}..{1:10}.."
-						   "{2:2}..{3:10}..{2:2}..{4:10}.."
-						   "{2:2}..{1:10}..{2:2}..{3:10}.."
-						   "{2:2}..{4:10}..............",
-						   3 },
-						 { "The index finger keeps coming back",
-						   1,
-						   "{3:2}..{1:10}..{3:2}..{2:10}.."
-						   "{3:2}..{4:10}..{3:2}..{1:10}.."
-						   "{3:2}..{2:10}..{3:2}..{4:10}.."
-						   "{3:2}..{1:10}..{3:2}..{2:10}.."
-						   "{3:2}..{4:10}..............",
-						   3 },
-						 { "The thumb keeps coming back",
-						   1,
-						   "{4:2}..{1:10}..{4:2}..{2:10}.."
-						   "{4:2}..{3:10}..{4:2}..{1:10}.."
-						   "{4:2}..{2:10}..{4:2}..{3:10}.."
-						   "{4:2}..{1:10}..{4:2}..{2:10}.."
-						   "{4:2}..{3:10}..............",
-						   3 } }),
+		  { { "The ring finger keeps coming back", 1, "121314", 8 },
+			{ "The middle finger keeps coming back", 1, "212324", 8 },
+			{ "The index finger keeps coming back", 1, "313234", 8 },
+			{ "The thumb keeps coming back", 1, "414243", 8 },
+			{ "The ring finger keeps coming back", 2, "121314", 8 },
+			{ "The middle finger keeps coming back", 2, "212324", 8 },
+			{ "The index finger keeps coming back", 2, "313234", 8 },
+			{ "The thumb keeps coming back", 2, "414243", 8 } },
 		  std::string(sevenKeyModeId),
 		  "left",
-		  timedReleases },
-		{ "invrotatinganchor7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "rotatinganchor7k",
 		  "right",
-		  "Right Inverse Rotating Anchor 7K",
+		  "Right Rotating Anchor 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "The ring finger keeps coming back",
-						   1,
-						   "{7:2}..{6:6}..{7:2}..{5:6}..{7:2}.."
-						   "{6:6}..{7:2}..{5:6}..{7:2}..{6:6}.."
-						   "{7:2}..{5:6}..{7:2}..{6:6}..{7:2}.."
-						   "{5:6}..........",
-						   5 },
-						 { "The middle finger keeps coming back",
-						   1,
-						   "{6:2}..{7:6}..{6:2}..{5:6}..{6:2}.."
-						   "{7:6}..{6:2}..{5:6}..{6:2}..{7:6}.."
-						   "{6:2}..{5:6}..{6:2}..{7:6}..{6:2}.."
-						   "{5:6}..........",
-						   5 },
-						 { "The index finger keeps coming back",
-						   1,
-						   "{5:2}..{7:6}..{5:2}..{6:6}..{5:2}.."
-						   "{7:6}..{5:2}..{6:6}..{5:2}..{7:6}.."
-						   "{5:2}..{6:6}..{5:2}..{7:6}..{5:2}.."
-						   "{6:6}..........",
-						   5 } }),
+		  { { "The ring finger keeps coming back", 1, "7675", 10 },
+			{ "The middle finger keeps coming back", 1, "6765", 10 },
+			{ "The index finger keeps coming back", 1, "5756", 10 },
+			{ "The ring finger keeps coming back", 2, "7675", 10 },
+			{ "The middle finger keeps coming back", 2, "6765", 10 },
+			{ "The index finger keeps coming back", 2, "5756", 10 } },
 		  std::string(sevenKeyModeId),
 		  "left",
-		  timedReleases },
-		{ "invrotatinganchor7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "rotatinganchor7k",
 		  "right",
-		  "Right Inverse Rotating Anchor 7K Center",
+		  "Right Rotating Anchor 7K Center V2",
 		  1,
 		  1,
-		  inBothHalves({ { "The ring finger keeps coming back",
-						   1,
-						   "{7:2}..{6:10}..{7:2}..{5:10}.."
-						   "{7:2}..{4:10}..{7:2}..{6:10}.."
-						   "{7:2}..{5:10}..{7:2}..{4:10}.."
-						   "{7:2}..{6:10}..{7:2}..{5:10}.."
-						   "{7:2}..{4:10}..............",
-						   3 },
-						 { "The middle finger keeps coming back",
-						   1,
-						   "{6:2}..{7:10}..{6:2}..{5:10}.."
-						   "{6:2}..{4:10}..{6:2}..{7:10}.."
-						   "{6:2}..{5:10}..{6:2}..{4:10}.."
-						   "{6:2}..{7:10}..{6:2}..{5:10}.."
-						   "{6:2}..{4:10}..............",
-						   3 },
-						 { "The index finger keeps coming back",
-						   1,
-						   "{5:2}..{7:10}..{5:2}..{6:10}.."
-						   "{5:2}..{4:10}..{5:2}..{7:10}.."
-						   "{5:2}..{6:10}..{5:2}..{4:10}.."
-						   "{5:2}..{7:10}..{5:2}..{6:10}.."
-						   "{5:2}..{4:10}..............",
-						   3 },
-						 { "The thumb keeps coming back",
-						   1,
-						   "{4:2}..{7:10}..{4:2}..{6:10}.."
-						   "{4:2}..{5:10}..{4:2}..{7:10}.."
-						   "{4:2}..{6:10}..{4:2}..{5:10}.."
-						   "{4:2}..{7:10}..{4:2}..{6:10}.."
-						   "{4:2}..{5:10}..............",
-						   3 } }),
+		  { { "The ring finger keeps coming back", 1, "767574", 8 },
+			{ "The middle finger keeps coming back", 1, "676564", 8 },
+			{ "The index finger keeps coming back", 1, "575654", 8 },
+			{ "The thumb keeps coming back", 1, "474645", 8 },
+			{ "The ring finger keeps coming back", 2, "767574", 8 },
+			{ "The middle finger keeps coming back", 2, "676564", 8 },
+			{ "The index finger keeps coming back", 2, "575654", 8 },
+			{ "The thumb keeps coming back", 2, "474645", 8 } },
 		  std::string(sevenKeyModeId),
 		  "right",
-		  timedReleases },
-		{ "invthumbanchor7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "thumbanchor7k",
 		  "both",
-		  "Inverse Thumb Anchors 7K",
+		  "Thumb Anchors 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Round 1 of 3, left finger first",
-						   1,
-						   "{1:22}..{4:2}..{5:22}..{4:2}.."
-						   "{2:22}..{4:2}..{6:22}..{4:2}.."
-						   "{3:22}..{4:2}..{7:22}..{4:2}.."
-						   "{1:22}..{4:2}..{5:22}..{4:2}.."
-						   "{2:22}..{4:2}..{6:22}..{4:2}.."
-						   "{3:22}..{4:2}..{7:22}..{4:2}........"
-						   "..........................",
-						   5 },
-						 { "Round 2 of 3, left finger first",
-						   1,
-						   "{1:22}..{4:2}..{6:22}..{4:2}.."
-						   "{2:22}..{4:2}..{7:22}..{4:2}.."
-						   "{3:22}..{4:2}..{5:22}..{4:2}.."
-						   "{1:22}..{4:2}..{6:22}..{4:2}.."
-						   "{2:22}..{4:2}..{7:22}..{4:2}.."
-						   "{3:22}..{4:2}..{5:22}..{4:2}........"
-						   "..........................",
-						   5 },
-						 { "Round 3 of 3, left finger first",
-						   1,
-						   "{1:22}..{4:2}..{7:22}..{4:2}.."
-						   "{2:22}..{4:2}..{5:22}..{4:2}.."
-						   "{3:22}..{4:2}..{6:22}..{4:2}.."
-						   "{1:22}..{4:2}..{7:22}..{4:2}.."
-						   "{2:22}..{4:2}..{5:22}..{4:2}.."
-						   "{3:22}..{4:2}..{6:22}..{4:2}........"
-						   "..........................",
-						   5 },
-						 { "Round 1 of 3, right finger first",
-						   1,
-						   "{5:22}..{4:2}..{1:22}..{4:2}.."
-						   "{6:22}..{4:2}..{2:22}..{4:2}.."
-						   "{7:22}..{4:2}..{3:22}..{4:2}.."
-						   "{5:22}..{4:2}..{1:22}..{4:2}.."
-						   "{6:22}..{4:2}..{2:22}..{4:2}.."
-						   "{7:22}..{4:2}..{3:22}..{4:2}........"
-						   "..........................",
-						   5 },
-						 { "Round 2 of 3, right finger first",
-						   1,
-						   "{6:22}..{4:2}..{1:22}..{4:2}.."
-						   "{7:22}..{4:2}..{2:22}..{4:2}.."
-						   "{5:22}..{4:2}..{3:22}..{4:2}.."
-						   "{6:22}..{4:2}..{1:22}..{4:2}.."
-						   "{7:22}..{4:2}..{2:22}..{4:2}.."
-						   "{5:22}..{4:2}..{3:22}..{4:2}........"
-						   "..........................",
-						   5 },
-						 { "Round 3 of 3, right finger first",
-						   1,
-						   "{7:22}..{4:2}..{1:22}..{4:2}.."
-						   "{5:22}..{4:2}..{2:22}..{4:2}.."
-						   "{6:22}..{4:2}..{3:22}..{4:2}.."
-						   "{7:22}..{4:2}..{1:22}..{4:2}.."
-						   "{5:22}..{4:2}..{2:22}..{4:2}.."
-						   "{6:22}..{4:2}..{3:22}..{4:2}........"
-						   "..........................",
-						   5 } }),
+		  { { "Round 1 of 3, left finger first", 1, "145424643474", 10 },
+			{ "Round 2 of 3, left finger first", 1, "146424743454", 10 },
+			{ "Round 3 of 3, left finger first", 1, "147424543464", 10 },
+			{ "Round 1 of 3, right finger first", 2, "541464247434", 10 },
+			{ "Round 2 of 3, right finger first", 2, "641474245434", 10 },
+			{ "Round 3 of 3, right finger first", 2, "741454246434", 10 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invbracket7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "bracketother7k",
 		  "left",
-		  "Left Inverse Bracket 7K",
+		  "Left Bracket Shape 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Odd keys first",
-						   1,
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..{1:2}{3:2}..{2:2}.."
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..{1:2}{3:2}..{2:2}.."
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..........",
-						   10 },
-						 { "Even keys first",
-						   1,
-						   "{2:2}..{1:2}{3:2}..{2:2}.."
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..{1:2}{3:2}..{2:2}.."
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..{1:2}{3:2}..{2:2}.."
-						   "{1:2}{3:2}..........",
-						   10 } }),
+		  { { "Ring and middle, then index", 1, "[12]3", 10 },
+			{ "Ring and index, then middle", 1, "[13]2", 10 },
+			{ "Middle and index, then ring", 1, "[23]1", 10 },
+			{ "Ring and middle, then index", 2, "[12]3", 10 },
+			{ "Ring and index, then middle", 2, "[13]2", 10 },
+			{ "Middle and index, then ring", 2, "[23]1", 10 } },
 		  std::string(sevenKeyModeId),
 		  "right",
-		  timedReleases },
-		{ "invbracket7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "bracketother7k",
 		  "left",
-		  "Left Inverse Bracket 7K Center",
+		  "Left Bracket Shape 7K Center V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Odd keys first",
-						   1,
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..........",
-						   10 },
-						 { "Even keys first",
-						   1,
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..{2:2}{4:2}..{1:2}{3:2}.."
-						   "{2:2}{4:2}..{1:2}{3:2}..{2:2}{4:2}.."
-						   "{1:2}{3:2}..........",
-						   10 } }),
+		  { { "Round 1 of 3", 1, "[12]3[12]4[13]4[23]4", 4 },
+			{ "Round 2 of 3", 1, "[13]2[14]3[24]3[14]2", 4 },
+			{ "Round 3 of 3", 1, "[23]1[24]1[34]2[34]1", 4 },
+			{ "Ring, middle and index, then thumb", 1, "[123]4", 4 },
+			{ "Ring, middle and thumb, then index", 1, "[124]3", 4 },
+			{ "Ring, index and thumb, then middle", 1, "[134]2", 4 },
+			{ "Middle, index and thumb, then ring", 1, "[234]1", 4 },
+			{ "Round 1 of 3", 2, "[12]3[12]4[13]4[23]4", 4 },
+			{ "Round 2 of 3", 2, "[13]2[14]3[24]3[14]2", 4 },
+			{ "Round 3 of 3", 2, "[23]1[24]1[34]2[34]1", 4 },
+			{ "Ring, middle and index, then thumb", 2, "[123]4", 4 },
+			{ "Ring, middle and thumb, then index", 2, "[124]3", 4 },
+			{ "Ring, index and thumb, then middle", 2, "[134]2", 4 },
+			{ "Middle, index and thumb, then ring", 2, "[234]1", 4 } },
 		  std::string(sevenKeyModeId),
 		  "left",
-		  timedReleases },
-		{ "invbracket7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "bracketother7k",
 		  "right",
-		  "Right Inverse Bracket 7K",
+		  "Right Bracket Shape 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Odd keys first",
-						   1,
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..{7:2}{5:2}..{6:2}.."
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..{7:2}{5:2}..{6:2}.."
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..........",
-						   10 },
-						 { "Even keys first",
-						   1,
-						   "{6:2}..{7:2}{5:2}..{6:2}.."
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..{7:2}{5:2}..{6:2}.."
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..{7:2}{5:2}..{6:2}.."
-						   "{7:2}{5:2}..........",
-						   10 } }),
+		  { { "Ring and middle, then index", 1, "[76]5", 10 },
+			{ "Ring and index, then middle", 1, "[75]6", 10 },
+			{ "Middle and index, then ring", 1, "[65]7", 10 },
+			{ "Ring and middle, then index", 2, "[76]5", 10 },
+			{ "Ring and index, then middle", 2, "[75]6", 10 },
+			{ "Middle and index, then ring", 2, "[65]7", 10 } },
 		  std::string(sevenKeyModeId),
 		  "left",
-		  timedReleases },
-		{ "invbracket7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "bracketother7k",
 		  "right",
-		  "Right Inverse Bracket 7K Center",
+		  "Right Bracket Shape 7K Center V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Odd keys first",
-						   1,
-						   "{7:2}{5:2}..{6:2}{4:2}..{7:2}{5:2}.."
-						   "{6:2}{4:2}..{7:2}{5:2}..{6:2}{4:2}.."
-						   "{7:2}{5:2}..{6:2}{4:2}..{7:2}{5:2}.."
-						   "{6:2}{4:2}..{7:2}{5:2}..{6:2}{4:2}.."
-						   "{7:2}{5:2}..{6:2}{4:2}..{7:2}{5:2}.."
-						   "{6:2}{4:2}..........",
-						   10 },
-						 { "Even keys first",
-						   1,
-						   "{6:2}{4:2}..{7:2}{5:2}..{6:2}{4:2}.."
-						   "{7:2}{5:2}..{6:2}{4:2}..{7:2}{5:2}.."
-						   "{6:2}{4:2}..{7:2}{5:2}..{6:2}{4:2}.."
-						   "{7:2}{5:2}..{6:2}{4:2}..{7:2}{5:2}.."
-						   "{6:2}{4:2}..{7:2}{5:2}..{6:2}{4:2}.."
-						   "{7:2}{5:2}..........",
-						   10 } }),
+		  { { "Round 1 of 3", 1, "[76]5[76]4[75]4[65]4", 4 },
+			{ "Round 2 of 3", 1, "[75]6[74]5[64]5[74]6", 4 },
+			{ "Round 3 of 3", 1, "[65]7[64]7[54]6[54]7", 4 },
+			{ "Ring, middle and index, then thumb", 1, "[765]4", 4 },
+			{ "Ring, middle and thumb, then index", 1, "[764]5", 4 },
+			{ "Ring, index and thumb, then middle", 1, "[754]6", 4 },
+			{ "Middle, index and thumb, then ring", 1, "[654]7", 4 },
+			{ "Round 1 of 3", 2, "[76]5[76]4[75]4[65]4", 4 },
+			{ "Round 2 of 3", 2, "[75]6[74]5[64]5[74]6", 4 },
+			{ "Round 3 of 3", 2, "[65]7[64]7[54]6[54]7", 4 },
+			{ "Ring, middle and index, then thumb", 2, "[765]4", 4 },
+			{ "Ring, middle and thumb, then index", 2, "[764]5", 4 },
+			{ "Ring, index and thumb, then middle", 2, "[754]6", 4 },
+			{ "Middle, index and thumb, then ring", 2, "[654]7", 4 } },
 		  std::string(sevenKeyModeId),
 		  "right",
-		  timedReleases },
-		{ "invtwohandbracket7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackstays7k",
+		  "left",
+		  "Left Chordjack Stays 7K V2",
+		  1,
+		  1,
+		  { { "The ring finger stays", 1, "[13][12]", 10 },
+			{ "The middle finger stays", 1, "[12][23]", 10 },
+			{ "The index finger stays", 1, "[13][23]", 10 },
+			{ "The ring finger stays", 2, "[13][12]", 10 },
+			{ "The middle finger stays", 2, "[12][23]", 10 },
+			{ "The index finger stays", 2, "[13][23]", 10 } },
+		  std::string(sevenKeyModeId),
+		  "right",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackstays7k",
+		  "left",
+		  "Left Chordjack Stays 7K Center V2",
+		  1,
+		  1,
+		  { { "The ring finger stays", 1, "[12][13][14]", 8 },
+			{ "The middle finger stays", 1, "[12][23][24]", 8 },
+			{ "The index finger stays", 1, "[13][23][34]", 8 },
+			{ "The thumb stays", 1, "[14][24][34]", 8 },
+			{ "The ring finger stays", 2, "[12][13][14]", 8 },
+			{ "The middle finger stays", 2, "[12][23][24]", 8 },
+			{ "The index finger stays", 2, "[13][23][34]", 8 },
+			{ "The thumb stays", 2, "[14][24][34]", 8 } },
+		  std::string(sevenKeyModeId),
+		  "left",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackstays7k",
+		  "right",
+		  "Right Chordjack Stays 7K V2",
+		  1,
+		  1,
+		  { { "The ring finger stays", 1, "[75][76]", 10 },
+			{ "The middle finger stays", 1, "[76][65]", 10 },
+			{ "The index finger stays", 1, "[75][65]", 10 },
+			{ "The ring finger stays", 2, "[75][76]", 10 },
+			{ "The middle finger stays", 2, "[76][65]", 10 },
+			{ "The index finger stays", 2, "[75][65]", 10 } },
+		  std::string(sevenKeyModeId),
+		  "left",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackstays7k",
+		  "right",
+		  "Right Chordjack Stays 7K Center V2",
+		  1,
+		  1,
+		  { { "The ring finger stays", 1, "[76][75][74]", 8 },
+			{ "The middle finger stays", 1, "[76][65][64]", 8 },
+			{ "The index finger stays", 1, "[75][65][54]", 8 },
+			{ "The thumb stays", 1, "[74][64][54]", 8 },
+			{ "The ring finger stays", 2, "[76][75][74]", 8 },
+			{ "The middle finger stays", 2, "[76][65][64]", 8 },
+			{ "The index finger stays", 2, "[75][65][54]", 8 },
+			{ "The thumb stays", 2, "[74][64][54]", 8 } },
+		  std::string(sevenKeyModeId),
+		  "right",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackpairs7k",
+		  "left",
+		  "Left Chordjack Pairs 7K V2",
+		  1,
+		  1,
+		  { { "Rolling through the pairs", 1, "[13][23][12]", 32 },
+			{ "Rolling through the pairs, the other way round",
+			  2,
+			  "[12][23][13]",
+			  32 } },
+		  std::string(sevenKeyModeId),
+		  "right",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackpairs7k",
+		  "left",
+		  "Left Chordjack Pairs 7K Center V2",
+		  1,
+		  1,
+		  { { "Rolling through the pairs", 1, "[12][23][34][14]", 10 },
+			{ "Rolling through every pair of chords",
+			  1,
+			  "[12][13][23][34][13][14][24][34][14]"
+			  "[12][23][24]",
+			  10 },
+			{ "Rolling through every pair of chords, the other way round",
+			  1,
+			  "[24][23][12][14][34][24][14][13][34]"
+			  "[23][13][12]",
+			  10 },
+			{ "Rolling through the pairs", 2, "[12][23][34][14]", 10 },
+			{ "Rolling through every pair of chords",
+			  2,
+			  "[12][13][23][34][13][14][24][34][14]"
+			  "[12][23][24]",
+			  10 },
+			{ "Rolling through every pair of chords, the other way round",
+			  2,
+			  "[24][23][12][14][34][24][14][13][34]"
+			  "[23][13][12]",
+			  10 } },
+		  std::string(sevenKeyModeId),
+		  "left",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackpairs7k",
+		  "right",
+		  "Right Chordjack Pairs 7K V2",
+		  1,
+		  1,
+		  { { "Rolling through the pairs", 1, "[75][65][76]", 32 },
+			{ "Rolling through the pairs, the other way round",
+			  2,
+			  "[76][65][75]",
+			  32 } },
+		  std::string(sevenKeyModeId),
+		  "left",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jackpairs7k",
+		  "right",
+		  "Right Chordjack Pairs 7K Center V2",
+		  1,
+		  1,
+		  { { "Rolling through the pairs", 1, "[76][65][54][74]", 10 },
+			{ "Rolling through every pair of chords",
+			  1,
+			  "[76][75][65][54][75][74][64][54][74]"
+			  "[76][65][64]",
+			  10 },
+			{ "Rolling through every pair of chords, the other way round",
+			  1,
+			  "[64][65][76][74][54][64][74][75][54]"
+			  "[65][75][76]",
+			  10 },
+			{ "Rolling through the pairs", 2, "[76][65][54][74]", 10 },
+			{ "Rolling through every pair of chords",
+			  2,
+			  "[76][75][65][54][75][74][64][54][74]"
+			  "[76][65][64]",
+			  10 },
+			{ "Rolling through every pair of chords, the other way round",
+			  2,
+			  "[64][65][76][74][54][64][74][75][54]"
+			  "[65][75][76]",
+			  10 } },
+		  std::string(sevenKeyModeId),
+		  "right",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "chordladder7k",
 		  "both",
-		  "Inverse Two-Hand Bracket 7K",
+		  "Chord Ladder 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Odd keys first",
-						   1,
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}..........",
-						   10 },
-						 { "Even keys first",
-						   1,
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}.."
-						   "{2:2}{4:2}{6:2}.."
-						   "{1:2}{3:2}{5:2}{7:2}..........",
-						   10 } }),
+		  { { "Up and down the row",
+			  1,
+			  "[1234][2345][3456][4567][1567][1267]"
+			  "[1237]",
+			  10 },
+			{ "One key walks, from the left",
+			  1,
+			  "[1235][1236][1367][3467][4567][2457]"
+			  "[1245]",
+			  10 },
+			{ "One key walks, from the right",
+			  1,
+			  "[3567][2567][1257][1245][1234][1346]"
+			  "[3467]",
+			  10 },
+			{ "Up and down the row",
+			  2,
+			  "[1234][2345][3456][4567][1567][1267]"
+			  "[1237]",
+			  10 },
+			{ "One key walks, from the left",
+			  2,
+			  "[1235][1236][1367][3467][4567][2457]"
+			  "[1245]",
+			  10 },
+			{ "One key walks, from the right",
+			  2,
+			  "[3567][2567][1257][1245][1234][1346]"
+			  "[3467]",
+			  10 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invbracketother7k",
-		  "left",
-		  "Left Inverse Bracket Shape 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, then index",
-						   1,
-						   "{1:2}{2:2}..{3:2}..{1:2}{2:2}.."
-						   "{3:2}..{1:2}{2:2}..{3:2}.."
-						   "{1:2}{2:2}..{3:2}..{1:2}{2:2}.."
-						   "{3:2}..{1:2}{2:2}..{3:2}.."
-						   "{1:2}{2:2}..{3:2}..{1:2}{2:2}.."
-						   "{3:2}..........",
-						   5 },
-						 { "Ring and index, then middle",
-						   1,
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..{1:2}{3:2}..{2:2}.."
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..{1:2}{3:2}..{2:2}.."
-						   "{1:2}{3:2}..{2:2}..{1:2}{3:2}.."
-						   "{2:2}..........",
-						   5 },
-						 { "Middle and index, then ring",
-						   1,
-						   "{2:2}{3:2}..{1:2}..{2:2}{3:2}.."
-						   "{1:2}..{2:2}{3:2}..{1:2}.."
-						   "{2:2}{3:2}..{1:2}..{2:2}{3:2}.."
-						   "{1:2}..{2:2}{3:2}..{1:2}.."
-						   "{2:2}{3:2}..{1:2}..{2:2}{3:2}.."
-						   "{1:2}..........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invbracketother7k",
-		  "left",
-		  "Left Inverse Bracket Shape 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Round 1 of 3",
-						   1,
-						   "{1:2}{2:2}..{3:4}..{1:2}{2:6}.."
-						   "{4:2}..{1:6}{3:2}..{4:2}.."
-						   "{2:2}{3:4}..{4:6}..{1:2}{2:2}.."
-						   "{3:4}..{1:2}{2:6}..{4:2}.."
-						   "{1:6}{3:2}..{4:2}..{2:2}{3:4}.."
-						   "{4:6}..................",
-						   3 },
-						 { "Round 2 of 3",
-						   1,
-						   "{1:2}{3:4}..{2:4}..{1:6}{4:2}.."
-						   "{3:2}..{2:4}{4:2}..{3:4}.."
-						   "{1:2}{4:6}..{2:2}..{1:2}{3:4}.."
-						   "{2:4}..{1:6}{4:2}..{3:2}.."
-						   "{2:4}{4:2}..{3:4}..{1:2}{4:6}.."
-						   "{2:2}..................",
-						   3 },
-						 { "Round 3 of 3",
-						   1,
-						   "{2:2}{3:6}..{1:2}..{2:4}{4:2}.."
-						   "{1:6}..{3:2}{4:2}..{2:4}.."
-						   "{3:2}{4:6}..{1:2}..{2:2}{3:6}.."
-						   "{1:2}..{2:4}{4:2}..{1:6}.."
-						   "{3:2}{4:2}..{2:4}..{3:2}{4:6}.."
-						   "{1:2}..................",
-						   3 },
-						 { "Ring, middle and index, then thumb",
-						   1,
-						   "{1:2}{2:2}{3:2}..{4:2}.."
-						   "{1:2}{2:2}{3:2}..{4:2}.."
-						   "{1:2}{2:2}{3:2}..{4:2}.."
-						   "{1:2}{2:2}{3:2}..{4:2}.."
-						   "{1:2}{2:2}{3:2}..{4:2}.."
-						   "{1:2}{2:2}{3:2}..{4:2}.."
-						   "{1:2}{2:2}{3:2}..{4:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}..................",
-						   3 },
-						 { "Ring, middle and thumb, then index",
-						   1,
-						   "{1:2}{2:2}{4:2}..{3:2}.."
-						   "{1:2}{2:2}{4:2}..{3:2}.."
-						   "{1:2}{2:2}{4:2}..{3:2}.."
-						   "{1:2}{2:2}{4:2}..{3:2}.."
-						   "{1:2}{2:2}{4:2}..{3:2}.."
-						   "{1:2}{2:2}{4:2}..{3:2}.."
-						   "{1:2}{2:2}{4:2}..{3:2}.."
-						   "{1:2}{2:2}{4:2}.."
-						   "{3:2}..................",
-						   3 },
-						 { "Ring, index and thumb, then middle",
-						   1,
-						   "{1:2}{3:2}{4:2}..{2:2}.."
-						   "{1:2}{3:2}{4:2}..{2:2}.."
-						   "{1:2}{3:2}{4:2}..{2:2}.."
-						   "{1:2}{3:2}{4:2}..{2:2}.."
-						   "{1:2}{3:2}{4:2}..{2:2}.."
-						   "{1:2}{3:2}{4:2}..{2:2}.."
-						   "{1:2}{3:2}{4:2}..{2:2}.."
-						   "{1:2}{3:2}{4:2}.."
-						   "{2:2}..................",
-						   3 },
-						 { "Middle, index and thumb, then ring",
-						   1,
-						   "{2:2}{3:2}{4:2}..{1:2}.."
-						   "{2:2}{3:2}{4:2}..{1:2}.."
-						   "{2:2}{3:2}{4:2}..{1:2}.."
-						   "{2:2}{3:2}{4:2}..{1:2}.."
-						   "{2:2}{3:2}{4:2}..{1:2}.."
-						   "{2:2}{3:2}{4:2}..{1:2}.."
-						   "{2:2}{3:2}{4:2}..{1:2}.."
-						   "{2:2}{3:2}{4:2}.."
-						   "{1:2}..................",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invbracketother7k",
-		  "right",
-		  "Right Inverse Bracket Shape 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Ring and middle, then index",
-						   1,
-						   "{7:2}{6:2}..{5:2}..{7:2}{6:2}.."
-						   "{5:2}..{7:2}{6:2}..{5:2}.."
-						   "{7:2}{6:2}..{5:2}..{7:2}{6:2}.."
-						   "{5:2}..{7:2}{6:2}..{5:2}.."
-						   "{7:2}{6:2}..{5:2}..{7:2}{6:2}.."
-						   "{5:2}..........",
-						   5 },
-						 { "Ring and index, then middle",
-						   1,
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..{7:2}{5:2}..{6:2}.."
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..{7:2}{5:2}..{6:2}.."
-						   "{7:2}{5:2}..{6:2}..{7:2}{5:2}.."
-						   "{6:2}..........",
-						   5 },
-						 { "Middle and index, then ring",
-						   1,
-						   "{6:2}{5:2}..{7:2}..{6:2}{5:2}.."
-						   "{7:2}..{6:2}{5:2}..{7:2}.."
-						   "{6:2}{5:2}..{7:2}..{6:2}{5:2}.."
-						   "{7:2}..{6:2}{5:2}..{7:2}.."
-						   "{6:2}{5:2}..{7:2}..{6:2}{5:2}.."
-						   "{7:2}..........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invbracketother7k",
-		  "right",
-		  "Right Inverse Bracket Shape 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "Round 1 of 3",
-						   1,
-						   "{7:2}{6:2}..{5:4}..{7:2}{6:6}.."
-						   "{4:2}..{7:6}{5:2}..{4:2}.."
-						   "{6:2}{5:4}..{4:6}..{7:2}{6:2}.."
-						   "{5:4}..{7:2}{6:6}..{4:2}.."
-						   "{7:6}{5:2}..{4:2}..{6:2}{5:4}.."
-						   "{4:6}..................",
-						   3 },
-						 { "Round 2 of 3",
-						   1,
-						   "{7:2}{5:4}..{6:4}..{7:6}{4:2}.."
-						   "{5:2}..{6:4}{4:2}..{5:4}.."
-						   "{7:2}{4:6}..{6:2}..{7:2}{5:4}.."
-						   "{6:4}..{7:6}{4:2}..{5:2}.."
-						   "{6:4}{4:2}..{5:4}..{7:2}{4:6}.."
-						   "{6:2}..................",
-						   3 },
-						 { "Round 3 of 3",
-						   1,
-						   "{6:2}{5:6}..{7:2}..{6:4}{4:2}.."
-						   "{7:6}..{5:2}{4:2}..{6:4}.."
-						   "{5:2}{4:6}..{7:2}..{6:2}{5:6}.."
-						   "{7:2}..{6:4}{4:2}..{7:6}.."
-						   "{5:2}{4:2}..{6:4}..{5:2}{4:6}.."
-						   "{7:2}..................",
-						   3 },
-						 { "Ring, middle and index, then thumb",
-						   1,
-						   "{7:2}{6:2}{5:2}..{4:2}.."
-						   "{7:2}{6:2}{5:2}..{4:2}.."
-						   "{7:2}{6:2}{5:2}..{4:2}.."
-						   "{7:2}{6:2}{5:2}..{4:2}.."
-						   "{7:2}{6:2}{5:2}..{4:2}.."
-						   "{7:2}{6:2}{5:2}..{4:2}.."
-						   "{7:2}{6:2}{5:2}..{4:2}.."
-						   "{7:2}{6:2}{5:2}.."
-						   "{4:2}..................",
-						   3 },
-						 { "Ring, middle and thumb, then index",
-						   1,
-						   "{7:2}{6:2}{4:2}..{5:2}.."
-						   "{7:2}{6:2}{4:2}..{5:2}.."
-						   "{7:2}{6:2}{4:2}..{5:2}.."
-						   "{7:2}{6:2}{4:2}..{5:2}.."
-						   "{7:2}{6:2}{4:2}..{5:2}.."
-						   "{7:2}{6:2}{4:2}..{5:2}.."
-						   "{7:2}{6:2}{4:2}..{5:2}.."
-						   "{7:2}{6:2}{4:2}.."
-						   "{5:2}..................",
-						   3 },
-						 { "Ring, index and thumb, then middle",
-						   1,
-						   "{7:2}{5:2}{4:2}..{6:2}.."
-						   "{7:2}{5:2}{4:2}..{6:2}.."
-						   "{7:2}{5:2}{4:2}..{6:2}.."
-						   "{7:2}{5:2}{4:2}..{6:2}.."
-						   "{7:2}{5:2}{4:2}..{6:2}.."
-						   "{7:2}{5:2}{4:2}..{6:2}.."
-						   "{7:2}{5:2}{4:2}..{6:2}.."
-						   "{7:2}{5:2}{4:2}.."
-						   "{6:2}..................",
-						   3 },
-						 { "Middle, index and thumb, then ring",
-						   1,
-						   "{6:2}{5:2}{4:2}..{7:2}.."
-						   "{6:2}{5:2}{4:2}..{7:2}.."
-						   "{6:2}{5:2}{4:2}..{7:2}.."
-						   "{6:2}{5:2}{4:2}..{7:2}.."
-						   "{6:2}{5:2}{4:2}..{7:2}.."
-						   "{6:2}{5:2}{4:2}..{7:2}.."
-						   "{6:2}{5:2}{4:2}..{7:2}.."
-						   "{6:2}{5:2}{4:2}.."
-						   "{7:2}..................",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invjackstays7k",
-		  "left",
-		  "Left Inverse Chordjack Stays 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "The ring finger stays",
-						   1,
-						   "{1:1}{3:2}..{1:1}{2:2}..{1:1}{3:2}.."
-						   "{1:1}{2:2}..{1:1}{3:2}..{1:1}{2:2}.."
-						   "{1:1}{3:2}..{1:1}{2:2}..{1:1}{3:2}.."
-						   "{1:1}{2:2}..{1:1}{3:2}..{1:1}{2:2}.."
-						   "{1:1}{3:2}..{1:1}{2:2}..{1:1}{3:2}.."
-						   "{1:1}{2:2}..........",
-						   5 },
-						 { "The middle finger stays",
-						   1,
-						   "{1:2}{2:1}..{2:1}{3:2}..{1:2}{2:1}.."
-						   "{2:1}{3:2}..{1:2}{2:1}..{2:1}{3:2}.."
-						   "{1:2}{2:1}..{2:1}{3:2}..{1:2}{2:1}.."
-						   "{2:1}{3:2}..{1:2}{2:1}..{2:1}{3:2}.."
-						   "{1:2}{2:1}..{2:1}{3:2}..{1:2}{2:1}.."
-						   "{2:1}{3:2}..........",
-						   5 },
-						 { "The index finger stays",
-						   1,
-						   "{1:2}{3:1}..{2:2}{3:1}..{1:2}{3:1}.."
-						   "{2:2}{3:1}..{1:2}{3:1}..{2:2}{3:1}.."
-						   "{1:2}{3:1}..{2:2}{3:1}..{1:2}{3:1}.."
-						   "{2:2}{3:1}..{1:2}{3:1}..{2:2}{3:1}.."
-						   "{1:2}{3:1}..{2:2}{3:1}..{1:2}{3:1}.."
-						   "{2:2}{3:1}..........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invjackstays7k",
-		  "left",
-		  "Left Inverse Chordjack Stays 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "The ring finger stays",
-						   1,
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}..{1:1}{4:4}.."
-						   "{1:1}{2:4}..{1:1}{3:4}.."
-						   "{1:1}{4:4}..............",
-						   3 },
-						 { "The middle finger stays",
-						   1,
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:4}.."
-						   "{1:4}{2:1}..{2:1}{3:4}.."
-						   "{2:1}{4:4}..............",
-						   3 },
-						 { "The index finger stays",
-						   1,
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}..{3:1}{4:4}.."
-						   "{1:4}{3:1}..{2:4}{3:1}.."
-						   "{3:1}{4:4}..............",
-						   3 },
-						 { "The thumb stays",
-						   1,
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}..{3:4}{4:1}.."
-						   "{1:4}{4:1}..{2:4}{4:1}.."
-						   "{3:4}{4:1}..............",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invjackstays7k",
-		  "right",
-		  "Right Inverse Chordjack Stays 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "The ring finger stays",
-						   1,
-						   "{7:1}{5:2}..{7:1}{6:2}..{7:1}{5:2}.."
-						   "{7:1}{6:2}..{7:1}{5:2}..{7:1}{6:2}.."
-						   "{7:1}{5:2}..{7:1}{6:2}..{7:1}{5:2}.."
-						   "{7:1}{6:2}..{7:1}{5:2}..{7:1}{6:2}.."
-						   "{7:1}{5:2}..{7:1}{6:2}..{7:1}{5:2}.."
-						   "{7:1}{6:2}..........",
-						   5 },
-						 { "The middle finger stays",
-						   1,
-						   "{7:2}{6:1}..{6:1}{5:2}..{7:2}{6:1}.."
-						   "{6:1}{5:2}..{7:2}{6:1}..{6:1}{5:2}.."
-						   "{7:2}{6:1}..{6:1}{5:2}..{7:2}{6:1}.."
-						   "{6:1}{5:2}..{7:2}{6:1}..{6:1}{5:2}.."
-						   "{7:2}{6:1}..{6:1}{5:2}..{7:2}{6:1}.."
-						   "{6:1}{5:2}..........",
-						   5 },
-						 { "The index finger stays",
-						   1,
-						   "{7:2}{5:1}..{6:2}{5:1}..{7:2}{5:1}.."
-						   "{6:2}{5:1}..{7:2}{5:1}..{6:2}{5:1}.."
-						   "{7:2}{5:1}..{6:2}{5:1}..{7:2}{5:1}.."
-						   "{6:2}{5:1}..{7:2}{5:1}..{6:2}{5:1}.."
-						   "{7:2}{5:1}..{6:2}{5:1}..{7:2}{5:1}.."
-						   "{6:2}{5:1}..........",
-						   5 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invjackstays7k",
-		  "right",
-		  "Right Inverse Chordjack Stays 7K Center",
-		  1,
-		  1,
-		  inBothHalves({ { "The ring finger stays",
-						   1,
-						   "{7:1}{6:4}..{7:1}{5:4}..{7:1}{4:4}.."
-						   "{7:1}{6:4}..{7:1}{5:4}..{7:1}{4:4}.."
-						   "{7:1}{6:4}..{7:1}{5:4}..{7:1}{4:4}.."
-						   "{7:1}{6:4}..{7:1}{5:4}..{7:1}{4:4}.."
-						   "{7:1}{6:4}..{7:1}{5:4}..{7:1}{4:4}.."
-						   "{7:1}{6:4}..{7:1}{5:4}.."
-						   "{7:1}{4:4}..............",
-						   3 },
-						 { "The middle finger stays",
-						   1,
-						   "{7:4}{6:1}..{6:1}{5:4}..{6:1}{4:4}.."
-						   "{7:4}{6:1}..{6:1}{5:4}..{6:1}{4:4}.."
-						   "{7:4}{6:1}..{6:1}{5:4}..{6:1}{4:4}.."
-						   "{7:4}{6:1}..{6:1}{5:4}..{6:1}{4:4}.."
-						   "{7:4}{6:1}..{6:1}{5:4}..{6:1}{4:4}.."
-						   "{7:4}{6:1}..{6:1}{5:4}.."
-						   "{6:1}{4:4}..............",
-						   3 },
-						 { "The index finger stays",
-						   1,
-						   "{7:4}{5:1}..{6:4}{5:1}..{5:1}{4:4}.."
-						   "{7:4}{5:1}..{6:4}{5:1}..{5:1}{4:4}.."
-						   "{7:4}{5:1}..{6:4}{5:1}..{5:1}{4:4}.."
-						   "{7:4}{5:1}..{6:4}{5:1}..{5:1}{4:4}.."
-						   "{7:4}{5:1}..{6:4}{5:1}..{5:1}{4:4}.."
-						   "{7:4}{5:1}..{6:4}{5:1}.."
-						   "{5:1}{4:4}..............",
-						   3 },
-						 { "The thumb stays",
-						   1,
-						   "{7:4}{4:1}..{6:4}{4:1}..{5:4}{4:1}.."
-						   "{7:4}{4:1}..{6:4}{4:1}..{5:4}{4:1}.."
-						   "{7:4}{4:1}..{6:4}{4:1}..{5:4}{4:1}.."
-						   "{7:4}{4:1}..{6:4}{4:1}..{5:4}{4:1}.."
-						   "{7:4}{4:1}..{6:4}{4:1}..{5:4}{4:1}.."
-						   "{7:4}{4:1}..{6:4}{4:1}.."
-						   "{5:4}{4:1}..............",
-						   3 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invjackpairs7k",
-		  "left",
-		  "Left Inverse Chordjack Pairs 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Rolling through the pairs",
-						   1,
-						   "{1:2}{3:1}..{2:1}{3:2}..{1:1}{2:2}.."
-						   "{1:2}{3:1}..{2:1}{3:2}..{1:1}{2:2}.."
-						   "{1:2}{3:1}..{2:1}{3:2}..{1:1}{2:2}.."
-						   "{1:2}{3:1}..{2:1}{3:2}..{1:1}{2:2}.."
-						   "{1:2}{3:1}..{2:1}{3:2}..{1:1}{2:2}.."
-						   "{1:2}{3:1}..{2:1}{3:2}.."
-						   "{1:1}{2:2}......",
-						   10 },
-						 { "Rolling through the pairs, the other way round",
-						   1,
-						   "{1:2}{2:1}..{2:2}{3:1}..{1:1}{3:2}.."
-						   "{1:2}{2:1}..{2:2}{3:1}..{1:1}{3:2}.."
-						   "{1:2}{2:1}..{2:2}{3:1}..{1:1}{3:2}.."
-						   "{1:2}{2:1}..{2:2}{3:1}..{1:1}{3:2}.."
-						   "{1:2}{2:1}..{2:2}{3:1}..{1:1}{3:2}.."
-						   "{1:2}{2:1}..{2:2}{3:1}.."
-						   "{1:1}{3:2}......",
-						   10 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invjackpairs7k",
-		  "left",
-		  "Left Inverse Chordjack Pairs 7K Center",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Rolling through the pairs",
-				1,
-				"{1:4}{2:1}..{2:4}{3:1}..{3:4}{4:1}.."
-				"{1:1}{4:4}..{1:4}{2:1}..{2:4}{3:1}.."
-				"{3:4}{4:1}..{1:1}{4:4}..{1:4}{2:1}.."
-				"{2:4}{3:1}..{3:4}{4:1}..{1:1}{4:4}.."
-				"{1:4}{2:1}..{2:4}{3:1}..{3:4}{4:1}.."
-				"{1:1}{4:4}..........",
-				5 },
-			  { "Rolling through every pair of chords",
-				1,
-				"{1:1}{2:2}..{1:4}{3:1}..{2:6}{3:1}.."
-				"{3:1}{4:2}..{1:1}{3:4}..{1:4}{4:1}.."
-				"{2:4}{4:1}..{3:4}{4:1}..{1:1}{4:4}.."
-				"{1:4}{2:1}..{2:1}{3:4}..{2:1}{4:6}.."
-				"{1:1}{2:2}..{1:4}{3:1}..{2:6}{3:1}.."
-				"{3:1}{4:2}..{1:1}{3:4}..{1:4}{4:1}.."
-				"{2:4}{4:1}..{3:4}{4:1}..{1:1}{4:4}.."
-				"{1:4}{2:1}..{2:1}{3:4}.."
-				"{2:1}{4:6}..................",
-				4 },
-			  { "Rolling through every pair of chords, the other way round",
-				1,
-				"{2:1}{4:4}..{2:1}{3:4}..{1:1}{2:4}.."
-				"{1:4}{4:1}..{3:4}{4:1}..{2:6}{4:1}.."
-				"{1:1}{4:2}..{1:4}{3:1}..{3:1}{4:6}.."
-				"{2:2}{3:1}..{1:1}{3:4}..{1:4}{2:1}.."
-				"{2:1}{4:4}..{2:1}{3:4}..{1:1}{2:4}.."
-				"{1:4}{4:1}..{3:4}{4:1}..{2:6}{4:1}.."
-				"{1:1}{4:2}..{1:4}{3:1}..{3:1}{4:6}.."
-				"{2:2}{3:1}..{1:1}{3:4}.."
-				"{1:4}{2:1}..................",
-				4 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invjackpairs7k",
-		  "right",
-		  "Right Inverse Chordjack Pairs 7K",
-		  1,
-		  1,
-		  inBothHalves({ { "Rolling through the pairs",
-						   1,
-						   "{7:2}{5:1}..{6:1}{5:2}..{7:1}{6:2}.."
-						   "{7:2}{5:1}..{6:1}{5:2}..{7:1}{6:2}.."
-						   "{7:2}{5:1}..{6:1}{5:2}..{7:1}{6:2}.."
-						   "{7:2}{5:1}..{6:1}{5:2}..{7:1}{6:2}.."
-						   "{7:2}{5:1}..{6:1}{5:2}..{7:1}{6:2}.."
-						   "{7:2}{5:1}..{6:1}{5:2}.."
-						   "{7:1}{6:2}......",
-						   10 },
-						 { "Rolling through the pairs, the other way round",
-						   1,
-						   "{7:2}{6:1}..{6:2}{5:1}..{7:1}{5:2}.."
-						   "{7:2}{6:1}..{6:2}{5:1}..{7:1}{5:2}.."
-						   "{7:2}{6:1}..{6:2}{5:1}..{7:1}{5:2}.."
-						   "{7:2}{6:1}..{6:2}{5:1}..{7:1}{5:2}.."
-						   "{7:2}{6:1}..{6:2}{5:1}..{7:1}{5:2}.."
-						   "{7:2}{6:1}..{6:2}{5:1}.."
-						   "{7:1}{5:2}......",
-						   10 } }),
-		  std::string(sevenKeyModeId),
-		  "left",
-		  timedReleases },
-		{ "invjackpairs7k",
-		  "right",
-		  "Right Inverse Chordjack Pairs 7K Center",
-		  1,
-		  1,
-		  inBothHalves(
-			{ { "Rolling through the pairs",
-				1,
-				"{7:4}{6:1}..{6:4}{5:1}..{5:4}{4:1}.."
-				"{7:1}{4:4}..{7:4}{6:1}..{6:4}{5:1}.."
-				"{5:4}{4:1}..{7:1}{4:4}..{7:4}{6:1}.."
-				"{6:4}{5:1}..{5:4}{4:1}..{7:1}{4:4}.."
-				"{7:4}{6:1}..{6:4}{5:1}..{5:4}{4:1}.."
-				"{7:1}{4:4}..........",
-				5 },
-			  { "Rolling through every pair of chords",
-				1,
-				"{7:1}{6:2}..{7:4}{5:1}..{6:6}{5:1}.."
-				"{5:1}{4:2}..{7:1}{5:4}..{7:4}{4:1}.."
-				"{6:4}{4:1}..{5:4}{4:1}..{7:1}{4:4}.."
-				"{7:4}{6:1}..{6:1}{5:4}..{6:1}{4:6}.."
-				"{7:1}{6:2}..{7:4}{5:1}..{6:6}{5:1}.."
-				"{5:1}{4:2}..{7:1}{5:4}..{7:4}{4:1}.."
-				"{6:4}{4:1}..{5:4}{4:1}..{7:1}{4:4}.."
-				"{7:4}{6:1}..{6:1}{5:4}.."
-				"{6:1}{4:6}..................",
-				4 },
-			  { "Rolling through every pair of chords, the other way round",
-				1,
-				"{6:1}{4:4}..{6:1}{5:4}..{7:1}{6:4}.."
-				"{7:4}{4:1}..{5:4}{4:1}..{6:6}{4:1}.."
-				"{7:1}{4:2}..{7:4}{5:1}..{5:1}{4:6}.."
-				"{6:2}{5:1}..{7:1}{5:4}..{7:4}{6:1}.."
-				"{6:1}{4:4}..{6:1}{5:4}..{7:1}{6:4}.."
-				"{7:4}{4:1}..{5:4}{4:1}..{6:6}{4:1}.."
-				"{7:1}{4:2}..{7:4}{5:1}..{5:1}{4:6}.."
-				"{6:2}{5:1}..{7:1}{5:4}.."
-				"{7:4}{6:1}..................",
-				4 } }),
-		  std::string(sevenKeyModeId),
-		  "right",
-		  timedReleases },
-		{ "invchordladder7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "threekeyslide7k",
 		  "both",
-		  "Inverse Chord Ladder 7K",
+		  "Three-Key Slide 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Up and down the row",
-						   1,
-						   "{1:6}{2:1}{3:1}{4:1}.."
-						   "{2:6}{3:1}{4:1}{5:1}.."
-						   "{3:6}{4:1}{5:1}{6:1}.."
-						   "{4:6}{5:1}{6:1}{7:1}.."
-						   "{1:1}{5:6}{6:1}{7:1}.."
-						   "{1:1}{2:1}{6:6}{7:1}.."
-						   "{1:1}{2:1}{3:1}{7:6}.."
-						   "{1:6}{2:1}{3:1}{4:1}.."
-						   "{2:6}{3:1}{4:1}{5:1}.."
-						   "{3:6}{4:1}{5:1}{6:1}.."
-						   "{4:6}{5:1}{6:1}{7:1}.."
-						   "{1:1}{5:6}{6:1}{7:1}.."
-						   "{1:1}{2:1}{6:6}{7:1}.."
-						   "{1:1}{2:1}{3:1}{7:6}.."
-						   "{1:6}{2:1}{3:1}{4:1}.."
-						   "{2:6}{3:1}{4:1}{5:1}.."
-						   "{3:6}{4:1}{5:1}{6:1}.."
-						   "{4:6}{5:1}{6:1}{7:1}.."
-						   "{1:1}{5:6}{6:1}{7:1}.."
-						   "{1:1}{2:1}{6:6}{7:1}.."
-						   "{1:1}{2:1}{3:1}{7:6}........",
-						   6 },
-						 { "One key walks, from the left",
-						   1,
-						   "{1:1}{2:1}{3:1}{5:6}.."
-						   "{1:1}{2:6}{3:1}{6:1}.."
-						   "{1:6}{3:1}{6:1}{7:1}.."
-						   "{3:6}{4:1}{6:1}{7:1}.."
-						   "{4:1}{5:1}{6:6}{7:1}.."
-						   "{2:1}{4:1}{5:1}{7:6}.."
-						   "{1:1}{2:1}{4:6}{5:1}.."
-						   "{1:1}{2:1}{3:1}{5:6}.."
-						   "{1:1}{2:6}{3:1}{6:1}.."
-						   "{1:6}{3:1}{6:1}{7:1}.."
-						   "{3:6}{4:1}{6:1}{7:1}.."
-						   "{4:1}{5:1}{6:6}{7:1}.."
-						   "{2:1}{4:1}{5:1}{7:6}.."
-						   "{1:1}{2:1}{4:6}{5:1}.."
-						   "{1:1}{2:1}{3:1}{5:6}.."
-						   "{1:1}{2:6}{3:1}{6:1}.."
-						   "{1:6}{3:1}{6:1}{7:1}.."
-						   "{3:6}{4:1}{6:1}{7:1}.."
-						   "{4:1}{5:1}{6:6}{7:1}.."
-						   "{2:1}{4:1}{5:1}{7:6}.."
-						   "{1:1}{2:1}{4:6}{5:1}........",
-						   6 },
-						 { "One key walks, from the right",
-						   1,
-						   "{3:6}{5:1}{6:1}{7:1}.."
-						   "{2:1}{5:1}{6:6}{7:1}.."
-						   "{1:1}{2:1}{5:1}{7:6}.."
-						   "{1:1}{2:1}{4:1}{5:6}.."
-						   "{1:1}{2:6}{3:1}{4:1}.."
-						   "{1:6}{3:1}{4:1}{6:1}.."
-						   "{3:1}{4:6}{6:1}{7:1}.."
-						   "{3:6}{5:1}{6:1}{7:1}.."
-						   "{2:1}{5:1}{6:6}{7:1}.."
-						   "{1:1}{2:1}{5:1}{7:6}.."
-						   "{1:1}{2:1}{4:1}{5:6}.."
-						   "{1:1}{2:6}{3:1}{4:1}.."
-						   "{1:6}{3:1}{4:1}{6:1}.."
-						   "{3:1}{4:6}{6:1}{7:1}.."
-						   "{3:6}{5:1}{6:1}{7:1}.."
-						   "{2:1}{5:1}{6:6}{7:1}.."
-						   "{1:1}{2:1}{5:1}{7:6}.."
-						   "{1:1}{2:1}{4:1}{5:6}.."
-						   "{1:1}{2:6}{3:1}{4:1}.."
-						   "{1:6}{3:1}{4:1}{6:1}.."
-						   "{3:1}{4:6}{6:1}{7:1}........",
-						   6 } }),
+		  { { "Up and down the row",
+			  1,
+			  "[134][135][235][257][267][467][146]",
+			  32 },
+			{ "Wider shapes, at both ends",
+			  2,
+			  "[127][137][136][356][456][245][247]",
+			  32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invthreekeyslide7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "thumbblocks7k",
 		  "both",
-		  "Inverse Three-Key Slide 7K",
+		  "Thumb Blocks 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Up and down the row",
-						   1,
-						   "{1:1}{3:1}{4:8}..{1:8}{3:1}{5:1}.."
-						   "{2:1}{3:8}{5:1}..{2:1}{5:8}{7:1}.."
-						   "{2:8}{6:1}{7:1}..{4:1}{6:1}{7:8}.."
-						   "{1:1}{4:1}{6:8}..{1:1}{3:1}{4:8}.."
-						   "{1:8}{3:1}{5:1}..{2:1}{3:8}{5:1}.."
-						   "{2:1}{5:8}{7:1}..{2:8}{6:1}{7:1}.."
-						   "{4:1}{6:1}{7:8}..{1:1}{4:1}{6:8}.."
-						   "{1:1}{3:1}{4:8}..{1:8}{3:1}{5:1}.."
-						   "{2:1}{3:8}{5:1}..{2:1}{5:8}{7:1}.."
-						   "{2:8}{6:1}{7:1}..{4:1}{6:1}{7:8}.."
-						   "{1:1}{4:1}{6:8}................",
-						   7 },
-						 { "Wider shapes, at both ends",
-						   1,
-						   "{1:1}{2:8}{7:1}..{1:1}{3:1}{7:8}.."
-						   "{1:8}{3:1}{6:1}..{3:8}{5:1}{6:1}.."
-						   "{4:1}{5:1}{6:8}..{2:1}{4:1}{5:8}.."
-						   "{2:1}{4:8}{7:1}..{1:1}{2:8}{7:1}.."
-						   "{1:1}{3:1}{7:8}..{1:8}{3:1}{6:1}.."
-						   "{3:8}{5:1}{6:1}..{4:1}{5:1}{6:8}.."
-						   "{2:1}{4:1}{5:8}..{2:1}{4:8}{7:1}.."
-						   "{1:1}{2:8}{7:1}..{1:1}{3:1}{7:8}.."
-						   "{1:8}{3:1}{6:1}..{3:8}{5:1}{6:1}.."
-						   "{4:1}{5:1}{6:8}..{2:1}{4:1}{5:8}.."
-						   "{2:1}{4:8}{7:1}................",
-						   7 } }),
+		  { { "Right block first", 1, "[4567][1234]", 32 },
+			{ "Left block first", 2, "[1234][4567]", 32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invthumbblocks7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "pairsalone7k",
 		  "both",
-		  "Inverse Thumb Blocks 7K",
+		  "Pairs with One Key Alone 7K Center Left V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Right block first",
-						   1,
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}..........",
-						   10 },
-						 { "Left block first",
-						   1,
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:1}.."
-						   "{4:1}{5:2}{6:2}{7:2}..........",
-						   10 } }),
-		  std::string(sevenKeyModeId),
-		  "",
-		  timedReleases },
-		{ "invpairsalone7k",
-		  "both",
-		  "Inverse Pairs with One Key Alone 7K Center Left",
-		  1,
-		  1,
-		  inBothHalves({ { "Three pairs of matching fingers",
-						   1,
-						   "{1:1}{7:2}..{1:1}..{1:18}{7:1}.."
-						   "{7:16}..{2:1}{6:2}..{2:1}.."
-						   "{2:18}{6:1}..{6:16}..{3:1}{5:2}.."
-						   "{3:1}..{3:18}{5:1}..{5:16}.."
-						   "{1:1}{7:2}..{1:1}..{1:18}{7:1}.."
-						   "{7:16}..{2:1}{6:2}..{2:1}.."
-						   "{2:18}{6:1}..{6:16}..{3:1}{5:2}.."
-						   "{3:1}..{3:18}{5:1}.."
-						   "{5:16}..................",
-						   8 },
-						 { "The thumb and its neighbour",
-						   1,
-						   "{4:1}{5:2}..{4:1}..{4:2}{5:1}.."
-						   "{5:1}..{4:1}{5:2}..{4:1}.."
-						   "{4:2}{5:1}..{5:1}..{4:1}{5:2}.."
-						   "{4:1}..{4:2}{5:1}..{5:1}.."
-						   "{4:1}{5:2}..{4:1}..{4:2}{5:1}.."
-						   "{5:1}..",
-						   8 } }),
+		  { { "Three pairs of matching fingers",
+			  1,
+			  "[17]1[17]7[26]2[26]6[35]3[35]5",
+			  32 },
+			{ "The thumb and its neighbour", 2, "[45]4[45]5", 32 } },
 		  std::string(sevenKeyModeId),
 		  "left",
-		  timedReleases },
-		{ "invpairsalone7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "pairsalone7k",
 		  "both",
-		  "Inverse Pairs with One Key Alone 7K Center Right",
+		  "Pairs with One Key Alone 7K Center Right V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Three pairs of matching fingers",
-						   1,
-						   "{1:1}{7:2}..{1:1}..{1:18}{7:1}.."
-						   "{7:16}..{2:1}{6:2}..{2:1}.."
-						   "{2:18}{6:1}..{6:16}..{3:1}{5:2}.."
-						   "{3:1}..{3:18}{5:1}..{5:16}.."
-						   "{1:1}{7:2}..{1:1}..{1:18}{7:1}.."
-						   "{7:16}..{2:1}{6:2}..{2:1}.."
-						   "{2:18}{6:1}..{6:16}..{3:1}{5:2}.."
-						   "{3:1}..{3:18}{5:1}.."
-						   "{5:16}..................",
-						   8 },
-						 { "The thumb and its neighbour",
-						   1,
-						   "{3:2}{4:1}..{4:1}..{3:1}{4:2}.."
-						   "{3:1}..{3:2}{4:1}..{4:1}.."
-						   "{3:1}{4:2}..{3:1}..{3:2}{4:1}.."
-						   "{4:1}..{3:1}{4:2}..{3:1}.."
-						   "{3:2}{4:1}..{4:1}..{3:1}{4:2}.."
-						   "{3:1}..",
-						   8 } }),
+		  { { "Three pairs of matching fingers",
+			  1,
+			  "[17]1[17]7[26]2[26]6[35]3[35]5",
+			  32 },
+			{ "The thumb and its neighbour", 2, "[34]4[34]3", 32 } },
 		  std::string(sevenKeyModeId),
 		  "right",
-		  timedReleases },
-		{ "invroll7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "roll7k",
 		  "both",
-		  "Inverse Rolls 7K",
+		  "Rolls 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Up",
-						   1,
-						   "{1:12}..{2:12}..{3:12}..{4:12}.."
-						   "{5:12}..{6:12}..{7:12}..{1:12}.."
-						   "{2:12}..{3:12}..{4:12}..{5:12}.."
-						   "{6:12}..{7:12}..{1:12}..{2:12}.."
-						   "{3:12}..{4:12}..{5:12}..{6:12}.."
-						   "{7:12}................",
-						   7 },
-						 { "Down",
-						   1,
-						   "{7:12}..{6:12}..{5:12}..{4:12}.."
-						   "{3:12}..{2:12}..{1:12}..{7:12}.."
-						   "{6:12}..{5:12}..{4:12}..{3:12}.."
-						   "{2:12}..{1:12}..{7:12}..{6:12}.."
-						   "{5:12}..{4:12}..{3:12}..{2:12}.."
-						   "{1:12}................",
-						   7 } }),
+		  { { "Up", 1, "1234567", 32 }, { "Down", 2, "7654321", 32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invrolleveryother7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "rolleveryother7k",
 		  "both",
-		  "Inverse Every-Other-Key Rolls 7K",
+		  "Every-Other-Key Rolls 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Every other key, up",
-						   1,
-						   "{1:12}..{3:12}..{5:12}..{7:12}.."
-						   "{2:12}..{4:12}..{6:12}..{1:12}.."
-						   "{3:12}..{5:12}..{7:12}..{2:12}.."
-						   "{4:12}..{6:12}..{1:12}..{3:12}.."
-						   "{5:12}..{7:12}..{2:12}..{4:12}.."
-						   "{6:12}................",
-						   7 },
-						 { "Every other key, down",
-						   1,
-						   "{6:12}..{4:12}..{2:12}..{7:12}.."
-						   "{5:12}..{3:12}..{1:12}..{6:12}.."
-						   "{4:12}..{2:12}..{7:12}..{5:12}.."
-						   "{3:12}..{1:12}..{6:12}..{4:12}.."
-						   "{2:12}..{7:12}..{5:12}..{3:12}.."
-						   "{1:12}................",
-						   7 } }),
+		  { { "Every other key, up", 1, "1357246", 32 },
+			{ "Every other key, down", 2, "6427531", 32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invfullstair7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "fullstair7k",
 		  "both",
-		  "Inverse Full Stair 7K",
+		  "Full Stair 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "The full stair",
-						   1,
-						   "{1:22}..{2:18}..{3:14}..{4:10}.."
-						   "{5:6}..{6:2}..{7:22}..{6:18}.."
-						   "{5:14}..{4:10}..{3:6}..{2:2}.."
-						   "{1:22}..{2:18}..{3:14}..{4:10}.."
-						   "{5:6}..{6:2}..{7:22}..{6:18}.."
-						   "{5:14}..{4:10}..{3:6}.."
-						   "{2:2}..................",
-						   16 } }),
+		  { { "The full stair", 1, "123456765432", 32 },
+			{ "Top lead", 2, "765432123456", 32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invchordroll7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "chordroll7k",
 		  "both",
-		  "Inverse Chord Rolls 7K",
+		  "Chord Rolls 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "First half",
-						   1,
-						   "{1:1}{3:2}{5:4}{7:6}..{1:6}..{3:4}.."
-						   "{5:2}..{7:1}..{1:6}{3:4}{5:2}{7:1}.."
-						   "{7:6}..{5:4}..{3:2}..{1:1}.."
-						   "{1:1}{3:2}{5:4}{7:6}..{1:6}..{3:4}.."
-						   "{5:2}..{7:1}..{1:6}{3:4}{5:2}{7:1}.."
-						   "{7:6}..{5:4}..{3:2}..{1:1}..",
-						   10 },
-						 { "Second half",
-						   1,
-						   "{2:1}{4:2}{6:4}..{2:4}..{4:2}.."
-						   "{6:1}..{2:4}{4:2}{6:1}..{6:4}.."
-						   "{4:2}..{2:1}..{2:1}{4:2}{6:4}.."
-						   "{2:4}..{4:2}..{6:1}.."
-						   "{2:4}{4:2}{6:1}..{6:4}..{4:2}.."
-						   "{2:1}..",
-						   8 } }),
+		  { { "First half", 1, "[1357]1357[1357]7531", 32 },
+			{ "Second half", 2, "[246]246[246]642", 32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invjumphands7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jumphands7k",
 		  "both",
-		  "Inverse Jumptrills Hand Against Hand 7K Center Left",
+		  "Jumptrills Hand Against Hand 7K Center Left V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Left hand first",
-						   1,
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}..........",
-						   10 },
-						 { "Right hand first",
-						   1,
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}.."
-						   "{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}{4:2}..........",
-						   10 } }),
+		  { { "Left hand first", 1, "[1234][567]", 32 },
+			{ "Right hand first", 2, "[567][1234]", 32 } },
 		  std::string(sevenKeyModeId),
 		  "left",
-		  timedReleases },
-		{ "invjumphands7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jumphands7k",
 		  "both",
-		  "Inverse Jumptrills Hand Against Hand 7K Center Right",
+		  "Jumptrills Hand Against Hand 7K Center Right V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Left hand first",
-						   1,
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}..........",
-						   10 },
-						 { "Right hand first",
-						   1,
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}.."
-						   "{4:2}{5:2}{6:2}{7:2}.."
-						   "{1:2}{2:2}{3:2}..........",
-						   10 } }),
+		  { { "Left hand first", 1, "[123][4567]", 32 },
+			{ "Right hand first", 2, "[4567][123]", 32 } },
 		  std::string(sevenKeyModeId),
 		  "right",
-		  timedReleases },
-		{ "invjumpouter7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jumpouter7k",
 		  "both",
-		  "Inverse Jumptrills Outer Against Inner 7K",
+		  "Jumptrills Outer Against Inner 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Outer first",
-						   1,
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}..........",
-						   10 },
-						 { "Inner first",
-						   1,
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}.."
-						   "{3:2}{4:2}{5:2}.."
-						   "{1:2}{2:2}{6:2}{7:2}..........",
-						   10 } }),
+		  { { "Outer first", 1, "[1267][345]", 32 },
+			{ "Inner first", 2, "[345][1267]", 32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
-		{ "invjumpstream7k",
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
+		{ "jumpstream7k",
 		  "both",
-		  "Inverse Jumpstreams 7K",
+		  "Jumpstreams 7K V2",
 		  1,
 		  1,
-		  inBothHalves({ { "Every key takes the single note, from the left",
-						   1,
-						   "{1:4}{2:2}..{3:4}..{2:4}{4:12}.."
-						   "{1:8}..{3:6}{5:2}..{2:16}.."
-						   "{5:8}{7:6}..{6:4}..{1:10}{3:12}.."
-						   "{4:4}..{6:2}{7:4}..{5:12}.."
-						   "{4:6}{6:16}..{7:12}..{1:4}{2:2}.."
-						   "{3:4}..{2:4}{4:12}..{1:8}.."
-						   "{3:6}{5:2}..{2:16}..{5:8}{7:6}.."
-						   "{6:4}..{1:10}{3:12}..{4:4}.."
-						   "{6:2}{7:4}..{5:12}..{4:6}{6:16}.."
-						   "{7:12}..........................",
-						   5 },
-						 { "Every key takes the single note, from the right",
-						   1,
-						   "{6:2}{7:4}..{5:4}..{4:12}{6:4}.."
-						   "{7:8}..{3:2}{5:6}..{6:16}.."
-						   "{1:6}{3:8}..{2:4}..{5:12}{7:10}.."
-						   "{4:4}..{1:4}{2:2}..{3:12}.."
-						   "{2:16}{4:6}..{1:12}..{6:2}{7:4}.."
-						   "{5:4}..{4:12}{6:4}..{7:8}.."
-						   "{3:2}{5:6}..{6:16}..{1:6}{3:8}.."
-						   "{2:4}..{5:12}{7:10}..{4:4}.."
-						   "{1:4}{2:2}..{3:12}..{2:16}{4:6}.."
-						   "{1:12}..........................",
-						   5 } }),
+		  { { "Every key takes the single note, from the left",
+			  1,
+			  "[12]3[24]1[35]2[57]6[13]4[67]5[46]7",
+			  32 },
+			{ "Every key takes the single note, from the right",
+			  2,
+			  "[67]5[46]7[35]6[13]2[57]4[12]3[24]1",
+			  32 } },
 		  std::string(sevenKeyModeId),
 		  "",
-		  timedReleases },
+		  RulesetEngine::Family::OsuManiaLazer,
+		  2 },
 	};
 	return table;
 }
