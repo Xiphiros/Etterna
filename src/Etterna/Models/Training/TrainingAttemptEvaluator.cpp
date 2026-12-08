@@ -412,7 +412,8 @@ judgeHalf(const std::vector<Benchmark::NotePos>& notes,
 		  const std::vector<RulesetEngine::InputSample>& inputs,
 		  const Benchmark::Chart& chart,
 		  const NoteClock& clock,
-		  double rate) -> HalfPoints
+		  double rate,
+		  int judge) -> HalfPoints
 {
 	if (notes.empty()) {
 		return {};
@@ -429,7 +430,7 @@ judgeHalf(const std::vector<Benchmark::NotePos>& notes,
 							   : chartNote.head_sec;
 		chartNotes.push_back(chartNote);
 	}
-	const auto spec = trainingPlayScoring(chart.scoring);
+	const auto spec = trainingPlayScoring(chart.scoring, judge);
 	const auto result =
 	  RulesetEngine::EvaluateReplay(chartNotes, inputs, rate, spec.od, spec);
 	if (!result.valid) {
@@ -474,7 +475,8 @@ timedReleasePercents(const Benchmark::Chart& chart,
 					 const std::vector<Benchmark::NotePos>& handNotes,
 					 const std::vector<int>& active,
 					 const Replay& replay,
-					 double rate) -> std::optional<TimedReleasePercents>
+					 double rate,
+					 int judge) -> std::optional<TimedReleasePercents>
 {
 	if (chart.bpm <= 0) {
 		return std::nullopt;
@@ -513,8 +515,10 @@ timedReleasePercents(const Benchmark::Chart& chart,
 		return std::nullopt;
 	}
 
-	const auto half1 = judgeHalf(half1Notes, half1Inputs, chart, clock, rate);
-	const auto half2 = judgeHalf(half2Notes, half2Inputs, chart, clock, rate);
+	const auto half1 =
+	  judgeHalf(half1Notes, half1Inputs, chart, clock, rate, judge);
+	const auto half2 =
+	  judgeHalf(half2Notes, half2Inputs, chart, clock, rate, judge);
 	const double points = half1.points + half2.points;
 	const double maxPoints = half1.maxPoints + half2.maxPoints;
 	return TimedReleasePercents{ percentOfPoints(points, maxPoints),
@@ -560,9 +564,7 @@ auto
 isCountedPlay(const PlayFacts& facts) -> bool
 {
 	const auto judgeOk =
-	  std::isfinite(facts.judgeScale) &&
-	  (facts.judgeScale == 0.0 ||
-	   std::fabs(facts.judgeScale - 1.0) <= judgeScaleTolerance);
+	  trackForJudgeScale(facts.judgeScale, judgeScaleTolerance) != nullptr;
 	return withinOneOf(facts.groupRate, rateTolerance) &&
 		   withinOneOf(facts.rate, rateTolerance) && judgeOk &&
 		   std::isfinite(facts.wifeScore) && !facts.scoreKey.empty();
@@ -665,8 +667,12 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.dateTime = facts.dateTime;
 	attempt.overallWife = savedWife;
 	attempt.xmlWife = savedWife;
+	const auto* matchedTrack =
+	  trackForJudgeScale(facts.judgeScale, judgeScaleTolerance);
+	const auto& track = matchedTrack != nullptr ? *matchedTrack : tracks[0];
 	attempt.rate = facts.rate;
 	attempt.judgeScale = facts.judgeScale;
+	attempt.trackId = std::string(track.id);
 	attempt.etternaValid = facts.valid;
 	attempt.grade = facts.grade;
 	attempt.hasReplay = replay.has_value() && handNoteCount > 0;
@@ -720,7 +726,8 @@ evaluateHandAttempt(const PlayFacts& facts,
 		if (found != claims.hits.end()) {
 			const auto& hit = found->second;
 			const double points =
-			  pointsFn(static_cast<float>(hit.offsetSeconds), 1.F);
+			  pointsFn(static_cast<float>(hit.offsetSeconds),
+					   static_cast<float>(track.judgeScale));
 			overallPoints += points;
 			++judged;
 			if (note.half == 2) {
@@ -762,7 +769,7 @@ evaluateHandAttempt(const PlayFacts& facts,
 	// percents; every other measure below stays measured from presses.
 	if (timedReleases) {
 		if (const auto percents = timedReleasePercents(
-			  chart, handNotes, active, *replay, facts.rate)) {
+			  chart, handNotes, active, *replay, facts.rate, track.judge)) {
 			attempt.overallWife = percents->overall;
 			attempt.half1.wifePercent = percents->half1;
 			attempt.half2.wifePercent = percents->half2;
