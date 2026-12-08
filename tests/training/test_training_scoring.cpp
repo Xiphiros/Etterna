@@ -2,15 +2,18 @@
 // sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 // sources: src/Etterna/RulesetEngine/RulesetEngine.cpp
 //
-// Standalone test of the scoring tracks and play scoring: six shipped Wife
-// judge tracks (J4..J9), Wife and Wife3Ln family specs per judge, and judge
-// scale matching with tolerance 0.005 (0 -> J4, unshipped scales rejected).
+// Standalone test of the osu! Lazer scoring tracks and play scoring: three
+// shipped tracks (OD 9 1.0x, HR, 0.5x), exact tap windows and tier weights
+// matching RulesetEngine, legacy track normalization, and rate-only counting.
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "Etterna/Models/Training/TrainingAttemptEvaluator.h"
 #include "Etterna/Models/Training/TrainingScoring.h"
 
+#include <array>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -27,8 +30,17 @@ check(bool ok, const std::string& what)
 	}
 }
 
-/** A play at rate 1.0 with a finite accuracy, saved with the given judge
- * scale. */
+void
+checkWindows(const std::array<double, 6>& got,
+			 const std::array<double, 6>& want,
+			 const std::string& label)
+{
+	for (std::size_t i = 0; i < 6; ++i) {
+		check(std::fabs(got[i] - want[i]) <= 1e-9,
+			  label + " w" + std::to_string(i));
+	}
+}
+
 auto
 playSavedAtScale(double judgeScale) -> Training::PlayFacts
 {
@@ -42,39 +54,33 @@ playSavedAtScale(double judgeScale) -> Training::PlayFacts
 }
 
 void
-testScoringIsWifeJudgeFour()
+testDefaultAndFamilyScoring()
 {
 	const auto spec = Training::trainingPlayScoring();
-	check(spec.family == RulesetEngine::Family::Wife3,
-		  "scoring family is Wife3");
-	check(spec.judge == 4, "scoring judge is 4");
-}
+	check(spec.family == RulesetEngine::Family::OsuManiaLazer,
+		  "default scoring family is OsuManiaLazer");
+	check(spec.od == 9.0, "default scoring OD is 9.0");
+	check(!spec.auto_od, "default scoring disables auto_od");
+	check(std::fabs(spec.window_scale - 1.0) <= 1e-12,
+		  "default scoring window_scale is 1.0");
 
-// The scoring of a family keeps the judge and every other field of the
-// no-argument form and changes only the family.
-void
-testScoringOfAFamily()
-{
-	const auto plain = Training::trainingPlayScoring();
+	const auto hr = Training::trainingPlayScoring(
+	  RulesetEngine::Family::OsuManiaLazer, "osu_lazer:od9:hr", false);
+	check(hr.od == 9.0 && std::fabs(hr.window_scale - (1.0 / 1.4)) <= 1e-12,
+		  "HR track uses OD 9 and 1/1.4 scale");
+
+	const auto x05Ln = Training::trainingPlayScoring(
+	  RulesetEngine::Family::OsuManiaLazer, "osu_lazer:od9:x05", true);
+	check(x05Ln.od == 5.0 && std::fabs(x05Ln.window_scale - 0.5) <= 1e-12,
+		  "LN flag selects track.lnOd (OD 5) with 0.5 scale");
+
 	for (const auto family :
 		 { RulesetEngine::Family::Wife3, RulesetEngine::Family::Wife3Ln }) {
-		const auto spec = Training::trainingPlayScoring(family);
-		const std::string name(RulesetEngine::FamilyToString(family));
-		check(spec.family == family, "the scoring names the family " + name);
-		check(spec.judge == 4, "the scoring of " + name + " is judge 4");
-		check(spec.od == plain.od && spec.auto_od == plain.auto_od,
-			  "the scoring of " + name + " keeps the other defaults");
-		check(RulesetEngine::Wife3TimingScale(spec.judge) == 1.0,
-			  name + " has timing scale 1.0 at its judge");
-		check(Training::isCountedPlay(
-				playSavedAtScale(RulesetEngine::Wife3TimingScale(spec.judge))),
-			  "a play saved with the scoring of " + name + " is counted");
+		const auto explicitSpec = Training::trainingPlayScoring(family);
+		check(explicitSpec.family == family && explicitSpec.judge == 4,
+			  "explicit Wife family retains judge 4");
 	}
-	check(Training::trainingPlayScoring(RulesetEngine::Family::Wife3).family ==
-			plain.family,
-		  "the Wife3 family gives the no-argument scoring");
 
-	// The scoring of a chart is the one its family names.
 	Benchmark::FamilyDef family;
 	family.pillarId = "held";
 	family.hand = "left";
@@ -84,73 +90,82 @@ testScoringOfAFamily()
 	  std::make_shared<const Benchmark::Layout>(Benchmark::buildLayout(family));
 	check(Training::trainingPlayScoring(
 			Benchmark::buildChart(family, layout, 120, {}).scoring)
-			  .family == RulesetEngine::Family::Wife3,
-		  "a chart of a default family scores as Wife3");
+			  .family == RulesetEngine::Family::OsuManiaLazer,
+		  "default catalog family scores as OsuManiaLazer");
 	family.scoring = RulesetEngine::Family::Wife3Ln;
 	check(Training::trainingPlayScoring(
 			Benchmark::buildChart(family, layout, 120, {}).scoring)
 			  .family == RulesetEngine::Family::Wife3Ln,
-		  "a chart of a long note family scores as Wife3Ln");
+		  "explicit Wife3Ln family scores as Wife3Ln");
 }
 
 void
-testScoringIsCounted()
+testWindowsAndWeights()
 {
-	const auto spec = Training::trainingPlayScoring();
-	const auto scale = RulesetEngine::Wife3TimingScale(spec.judge);
-	check(scale == 1.0, "judge 4 has timing scale 1.0");
-	check(Training::isCountedPlay(playSavedAtScale(scale)),
-		  "a play saved with the training scoring is counted");
+	const auto wOd9 = Training::lazerTapWindowsMs(9.0, 1.0);
+	const auto wOd9Hr = Training::lazerTapWindowsMs(9.0, 1.0 / 1.4);
+	const auto wOd9X05 = Training::lazerTapWindowsMs(9.0, 0.5);
+	checkWindows(wOd9, { 14.5, 37.5, 70.5, 100.5, 124.5, 161.5 }, "OD9 1.0x");
+	checkWindows(wOd9Hr, { 10.5, 26.5, 50.5, 71.5, 88.5, 161.5 }, "OD9 HR");
+	checkWindows(wOd9X05, { 7.5, 18.5, 35.5, 50.5, 62.5, 161.5 }, "OD9 0.5x");
+
+	checkWindows(Training::lazerTapWindowsMs(5.0, 1.0),
+				 { 19.5, 49.5, 82.5, 112.5, 136.5, 173.5 },
+				 "OD5 1.0x");
+	checkWindows(Training::lazerTapWindowsMs(5.0, 1.0 / 1.4),
+				 { 13.5, 35.5, 58.5, 80.5, 97.5, 173.5 },
+				 "OD5 HR");
+	checkWindows(Training::lazerTapWindowsMs(5.0, 0.5),
+				 { 9.5, 24.5, 41.5, 56.5, 68.5, 173.5 },
+				 "OD5 0.5x");
+
+	check(Training::lazerTapWeight(0.0145, wOd9) == 305.0, "OD9 14.5ms = 305");
+	check(Training::lazerTapWeight(-0.0145, wOd9) == 305.0,
+		  "OD9 -14.5ms = 305");
+	check(Training::lazerTapWeight(0.0146, wOd9) == 300.0, "OD9 14.6ms = 300");
+	check(Training::lazerTapWeight(0.0105, wOd9Hr) == 305.0, "HR 10.5ms = 305");
+	check(Training::lazerTapWeight(0.0106, wOd9Hr) == 300.0, "HR 10.6ms = 300");
+	check(Training::lazerTapWeight(0.0075, wOd9X05) == 305.0,
+		  "0.5x 7.5ms = 305");
+	check(Training::lazerTapWeight(0.0076, wOd9X05) == 300.0,
+		  "0.5x 7.6ms = 300");
+	check(Training::lazerTapWeight(0.020, wOd9X05) == 200.0,
+		  "0.5x 20ms = 200");
+	check(Training::lazerTapWeight(0.150, wOd9) == 0.0, "150ms = miss 0");
+	check(Training::lazerTapWeight(std::numeric_limits<double>::quiet_NaN(),
+								   wOd9) == 0.0,
+		  "NaN offset = 0");
 }
 
 void
-testTracksTableAndLookup()
+testTracksTableAndCounting()
 {
-	check(Training::tracks.size() == 6, "six shipped judge tracks");
-	check(Training::defaultTrackId == "wife3:j4", "default track is wife3:j4");
+	check(Training::tracks.size() == 3, "three shipped Lazer tracks");
+	check(Training::defaultTrackId == "osu_lazer:od9",
+		  "default track is osu_lazer:od9");
+	const std::array<std::string_view, 3> expectedIds = {
+		"osu_lazer:od9", "osu_lazer:od9:hr", "osu_lazer:od9:x05"
+	};
 	for (std::size_t i = 0; i < Training::tracks.size(); ++i) {
 		const auto& track = Training::tracks[i];
-		const int expectedJudge = static_cast<int>(4 + i);
-		const std::string expectedId =
-		  "wife3:j" + std::to_string(expectedJudge);
-		check(track.id == expectedId, "track id " + expectedId);
-		check(track.judge == expectedJudge, "track judge " + expectedId);
-		check(track.judgeScale == RulesetEngine::Wife3TimingScale(track.judge),
-			  "track scale matches RulesetEngine for " + expectedId);
-		check(Training::findTrack(track.id) == &track,
-			  "findTrack finds " + expectedId);
-		check(Training::validTrackId(track.id) == expectedId,
-			  "validTrackId keeps " + expectedId);
-		check(Training::trackForJudgeScale(track.judgeScale) == &track,
-			  "trackForJudgeScale matches " + expectedId);
-		check(Training::isCountedPlay(playSavedAtScale(track.judgeScale)),
-			  "isCountedPlay accepts " + expectedId);
-		for (const auto family :
-			 { RulesetEngine::Family::Wife3, RulesetEngine::Family::Wife3Ln }) {
-			const auto spec =
-			  Training::trainingPlayScoring(family, track.judge);
-			check(spec.family == family && spec.judge == track.judge,
-				  "trainingPlayScoring carries family and judge for " +
-					expectedId);
-		}
+		check(track.id == expectedIds[i],
+			  "track id " + std::string(expectedIds[i]));
+		check(track.od == 9.0 && track.lnOd == 5.0, "track OD 9 / LN OD 5");
+		check(Training::findTrack(track.id) == &track, "findTrack exact match");
+		check(Training::validTrackId(track.id) == track.id,
+			  "validTrackId keeps shipped id");
 	}
-	check(Training::findTrack("wife3:j3") == nullptr, "j3 is unknown");
-	check(Training::findTrack("wife3:j10") == nullptr, "j10 is unknown");
-	check(Training::validTrackId("bogus") == "wife3:j4",
-		  "unknown track falls back to wife3:j4");
-	check(Training::trackForJudgeScale(0.0) == &Training::tracks[0],
-		  "judge scale 0 maps to wife3:j4");
-	check(Training::trackForJudgeScale(0.75) == nullptr,
-		  "unshipped judge scale 0.75 maps to null");
-	check(!Training::isCountedPlay(playSavedAtScale(0.75)),
-		  "unshipped judge scale 0.75 is not counted");
-	check(
-	  Training::trainingPlayScoring(RulesetEngine::Family::Wife3, 2).judge == 4,
-	  "judge below 4 clamps to 4");
-	check(
-	  Training::trainingPlayScoring(RulesetEngine::Family::Wife3, 12).judge ==
-		9,
-	  "judge above 9 clamps to 9");
+	for (const char* legacy :
+		 { "wife3:j4", "wife3:j5", "wife3:j7", "wife3:j9", "bogus", "" }) {
+		check(Training::findTrack(legacy) == nullptr,
+			  std::string("legacy/unknown not in table: ") + legacy);
+		check(Training::validTrackId(legacy) == "osu_lazer:od9",
+			  std::string("legacy/unknown falls back to default: ") + legacy);
+	}
+	for (const double scale : { 0.0, 0.4, 0.75, 1.0, 1.5 }) {
+		check(Training::isCountedPlay(playSavedAtScale(scale)),
+			  "1.0x play counts regardless of saved judgeScale");
+	}
 }
 
 } // namespace
@@ -158,10 +173,9 @@ testTracksTableAndLookup()
 int
 main()
 {
-	testScoringIsWifeJudgeFour();
-	testScoringOfAFamily();
-	testScoringIsCounted();
-	testTracksTableAndLookup();
+	testDefaultAndFamilyScoring();
+	testWindowsAndWeights();
+	testTracksTableAndCounting();
 
 	if (failures != 0) {
 		std::printf("%d check(s) failed\n", failures);
