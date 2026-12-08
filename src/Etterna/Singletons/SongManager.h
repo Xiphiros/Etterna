@@ -8,6 +8,8 @@
 #include "RageUtil/Utils/RageUtil.h"
 #include "Etterna/Models/Misc/ThemeMetric.h"
 
+#include <cstdint>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -17,6 +19,7 @@ class Style;
 class Steps;
 class PlayerOptions;
 class Calc;
+struct StepsModRatingCache;
 struct lua_State;
 struct GoalsForChart;
 
@@ -34,6 +37,20 @@ class SongManager
 
 	void InitSongsFromDisk(LoadingWindow* ld);
 	void BackfillMultiKeyRatings(LoadingWindow* ld = nullptr);
+	void EnqueueModRatingCompute(const Steps* steps,
+								 uint32_t modMask,
+								 bool highPriority = false);
+	[[nodiscard]] auto TryGetCompletedModRating(const std::string& chartkey,
+												uint32_t modMask) const
+	  -> std::shared_ptr<const StepsModRatingCache>;
+	void StoreCompletedModRating(
+	  const std::string& chartkey,
+	  uint32_t modMask,
+	  std::shared_ptr<const StepsModRatingCache> cache);
+	void PumpModRatings();
+	void StopModRatingWorker();
+	[[nodiscard]] auto GetModRatingsGeneration() const -> uint64_t;
+	[[nodiscard]] auto GetSongListGeneration() const -> uint64_t;
 	void CalcTestStuff();
 	void FreeSongs();
 	void Cleanup();
@@ -272,6 +289,10 @@ class SongManager
 
 	ThemeMetric<int> NUM_SONG_GROUP_COLORS;
 	ThemeMetric1D<RageColor> SONG_GROUP_COLOR;
+
+	struct ModRatingWorkerState;
+	static void RunModRatingWorker(ModRatingWorkerState* w);
+	std::unique_ptr<ModRatingWorkerState> m_ModRatingWorker;
 };
 
 extern SongManager*
