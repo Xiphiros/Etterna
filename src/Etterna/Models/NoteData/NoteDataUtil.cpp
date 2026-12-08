@@ -13,6 +13,7 @@
 #include <utility>
 #include <numeric>
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <unordered_map>
 
@@ -2426,6 +2427,75 @@ NoteDataUtil::Twister(NoteData& inout, int iStartIndex, int iEndIndex)
 	ConvertTapsToHolds(inout, 3, iStartIndex, iEndIndex);
 }
 void
+NoteDataUtil::Inverse(NoteData& inout,
+					  TimingData const& timing_data,
+					  int iStartIndex,
+					  int iEndIndex)
+{
+	// Apply the standard mania inverse rule independently per column: each
+	// tap or hold head becomes a hold ending a quarter beat before the next
+	// note (floored at half the span), and each column's final note is dropped.
+	if (iStartIndex > iEndIndex) {
+		return;
+	}
+	const int startBound = std::max(0, iStartIndex);
+	for (auto t = 0; t < inout.GetNumTracks(); ++t) {
+		std::vector<std::pair<int, int>> notes;
+		for (auto it = inout.lower_bound(t, startBound);
+			 it != inout.end(t) && it->first <= iEndIndex;
+			 ++it) {
+			const auto type = it->second.type;
+			if (type == TapNoteType_Tap || type == TapNoteType_HoldHead) {
+				notes.emplace_back(it->first, it->second.iKeysoundIndex);
+			}
+		}
+		// Clear original taps and holds first so AddHoldNote never merges with
+		// existing holds or erases a subsequent note at endRow.
+		for (const auto& [r, _] : notes) {
+			inout.SetTapNote(t, r, TAP_EMPTY);
+		}
+		if (notes.size() <= 1) {
+			continue;
+		}
+		for (size_t i = 0; i + 1 < notes.size(); ++i) {
+			const int startRow = notes[i].first;
+			const int nextRow = notes[i + 1].first;
+			if (nextRow - startRow <= 1) {
+				continue;
+			}
+			const double startSec =
+			  static_cast<double>(timing_data.GetTimeFromRowFastNoOffset(startRow));
+			const double nextSec =
+			  static_cast<double>(timing_data.GetTimeFromRowFastNoOffset(nextRow));
+			const double dt = nextSec - startSec;
+			int endRow = startRow + (nextRow - startRow) / 2;
+			if (std::isfinite(dt) && dt > 0.0) {
+				const double bpmAtNext =
+				  static_cast<double>(timing_data.GetBPMAtRow(nextRow));
+				double durSec = dt * 0.5;
+				if (std::isfinite(bpmAtNext) && bpmAtNext > 0.0) {
+					const double quarterBeatSec = (60.0 / bpmAtNext) * 0.25;
+					durSec = std::max(dt * 0.5, dt - quarterBeatSec);
+				}
+				const float endBeat = timing_data.GetBeatFromElapsedTimeNoOffset(
+				  static_cast<float>(startSec + durSec));
+				if (std::isfinite(endBeat)) {
+					const double clampedRow = std::clamp(
+					  static_cast<double>(endBeat) * ROWS_PER_BEAT,
+					  static_cast<double>(startRow + 1),
+					  static_cast<double>(nextRow - 1));
+					endRow = static_cast<int>(std::lround(clampedRow));
+				}
+			}
+			endRow = std::clamp(endRow, startRow + 1, nextRow - 1);
+			TapNote head = TAP_ORIGINAL_HOLD_HEAD;
+			head.iKeysoundIndex = notes[i].second;
+			inout.AddHoldNote(t, startRow, endRow, head);
+		}
+	}
+	inout.RevalidateATIs(std::vector<int>(), false);
+}
+void
 NoteDataUtil::ConvertTapsToHolds(NoteData& inout,
 								 int iSimultaneousHolds,
 								 int iStartIndex,
@@ -3100,6 +3170,8 @@ NoteDataUtil::TransformNoteData(NoteData& nd,
 		Floored(nd, iStartIndex, iEndIndex);
 	if (po.m_bTransforms[PlayerOptions::TRANSFORM_TWISTER])
 		Twister(nd, iStartIndex, iEndIndex);
+	if (po.m_bTransforms[PlayerOptions::TRANSFORM_INVERSE])
+		Inverse(nd, timing_data, iStartIndex, iEndIndex);
 
 	// Do this here to turn any added holds into rolls
 	if (po.m_bTransforms[PlayerOptions::TRANSFORM_HOLDROLLS])
