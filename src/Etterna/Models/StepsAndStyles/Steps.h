@@ -20,6 +20,21 @@ struct StepsMultiKeyCache
 	std::array<MultiKeyCalc::RateRatings, MultiKeyCalc::kRateCount> rates{};
 };
 
+inline constexpr uint32_t kModMaskNone = 0u;
+inline constexpr uint32_t kModMaskInverse = 1u;
+
+struct StepsModRatingCache
+{
+	bool populated = false;
+	bool valid = false;
+	bool isMultiKey = false;
+	int32_t calcVer = 0;
+	int32_t osuOdCenti = -1;
+	StepsMultiKeyCache multiKey;
+	std::array<std::array<float, NUM_Skillset>, MultiKeyCalc::kRateCount>
+	  minaRates{};
+};
+
 class Profile;
 class PlayerOptions;
 struct lua_State;
@@ -154,6 +169,7 @@ class Steps
 	auto GetHash() const -> unsigned;
 	void GetNoteData(NoteData& noteDataOut) const;
 	auto GetNoteData() const -> NoteData;
+	void CopyNoteDataSnapshot(NoteData& noteDataOut) const;
 	void SetNoteData(const NoteData& noteDataNew) const;
 	void SetSMNoteData(const std::string& notes_comp);
 	void GetSMNoteData(std::string& notes_comp_out) const;
@@ -247,10 +263,21 @@ class Steps
 		return GetMSD(rate, static_cast<Skillset>(ss));
 	}
 	auto GetMSD(float rate, Skillset ss) const -> float;
-	auto GetMSDForMods(float rate, Skillset ss, const std::string& modStr)
-	  -> float;
+	auto HasModRatingsReady(const std::string& modStr) const -> bool;
+	auto GetMSDForMods(float rate,
+					   Skillset ss,
+					   const std::string& modStr,
+					   bool allowSyncCompute = true) -> float;
+	auto GetMultiKeyAxesForMods(float rate,
+								const std::string& modStr,
+								bool allowSyncCompute = true)
+	  -> std::optional<MultiKeyCalc::RateRatings>;
+	auto GetInverseMSDNonBlocking(float rate, Skillset ss) const -> float;
+	auto GetInverseModCache() const -> std::shared_ptr<const StepsModRatingCache>;
+	void SetInverseModCache(
+	  std::shared_ptr<const StepsModRatingCache> cache) const;
 
-	static constexpr int kMultiKeyCalcVersion = 1;
+	static constexpr int kMultiKeyCalcVersion = 2;
 	auto GetOsuOD() const -> float { return m_fOsuOD; }
 	void SetOsuOD(float od) { m_fOsuOD = od; }
 	void EnsureOsuODFromFile();
@@ -276,6 +303,10 @@ class Steps
 	auto InterpolateMultiKeyRatings(float rate) const
 	  -> MultiKeyCalc::RateRatings;
 	auto ComputeMultiKeySSRs(float rate, float ssrpercent) const
+	  -> std::vector<float>;
+	auto ComputeMultiKeySSRsForMods(float rate,
+									float ssrpercent,
+									const std::string& modStr) const
 	  -> std::vector<float>;
 	auto GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>;
 	auto GetDanEstimateForMods(float rate, const std::string& modStr)
@@ -426,6 +457,7 @@ class Steps
 	std::vector<std::string> debugstrings;
 	float m_fOsuOD = -1.0f;
 	StepsMultiKeyCache m_MultiKeyCache;
+	mutable std::shared_ptr<const StepsModRatingCache> m_InverseModCache;
 };
 
 #endif
