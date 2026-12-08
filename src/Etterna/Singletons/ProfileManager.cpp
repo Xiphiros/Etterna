@@ -735,12 +735,25 @@ ProfileManager::FormatRulesetId(const RulesetEngine::RulesetSpec& spec)
 			}
 			return "osu_v1:od" + std::to_string(static_cast<int>(
 								   std::lround(spec.od * 100.0)));
-		case RulesetEngine::Family::OsuManiaLazer:
-			if (spec.auto_od) {
-				return "osu_lazer:auto";
+		case RulesetEngine::Family::OsuManiaLazer: {
+			std::string id =
+			  spec.auto_od
+				? std::string("osu_lazer:auto")
+				: "osu_lazer:od" + std::to_string(static_cast<int>(
+									 std::lround(spec.od * 100.0)));
+			const double ws =
+			  (!std::isfinite(spec.window_scale) || spec.window_scale <= 0.0)
+				? 1.0
+				: std::clamp(spec.window_scale, 0.1, 2.0);
+			if (std::abs(ws - (1.0 / 1.4)) <= 1e-4) {
+				id += ":hr";
+			} else if (std::abs(ws - 0.5) <= 1e-4) {
+				id += ":x05";
+			} else if (std::abs(ws - 1.0) > 1e-4) {
+				id += ":ws" + std::to_string(std::lround(ws * 1000.0));
 			}
-			return "osu_lazer:od" + std::to_string(static_cast<int>(
-									  std::lround(spec.od * 100.0)));
+			return id;
+		}
 		case RulesetEngine::Family::EtternaSC:
 			return "sc:j" + std::to_string(spec.judge);
 		case RulesetEngine::Family::Quaver:
