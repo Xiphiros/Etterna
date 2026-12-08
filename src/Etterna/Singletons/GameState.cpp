@@ -1678,17 +1678,9 @@ GameState::IsPracticeMode()
 	return ispractice;
 }
 
-auto
-GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
+static auto
+ReadStoredRulesetSpec() -> RulesetEngine::RulesetSpec
 {
-	// A training play's scoring wins over the stored selection, which stays
-	// untouched. The Wife family branch below would otherwise replace the judge
-	// with the one derived from the timing window preference.
-	if (TRAININGMAN != nullptr) {
-		if (const auto scoring = TRAININGMAN->GetScoringInForce()) {
-			return *scoring;
-		}
-	}
 	RulesetEngine::RulesetSpec spec;
 	if (PREFSMAN == nullptr) {
 		return spec;
@@ -1725,6 +1717,48 @@ GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
 			}
 		} else {
 			spec.judge = std::clamp(spec.judge, 4, 9);
+		}
+	}
+	return spec;
+}
+
+auto
+GameState::GetActiveRulesetSpec() const -> RulesetEngine::RulesetSpec
+{
+	// A training play's scoring wins over the stored selection, which stays
+	// untouched. The Wife family branch in ReadStoredRulesetSpec would
+	// otherwise replace the judge with the timing window preference.
+	if (TRAININGMAN != nullptr) {
+		if (const auto scoring = TRAININGMAN->GetScoringInForce()) {
+			return *scoring;
+		}
+	}
+	RulesetEngine::RulesetSpec spec = ReadStoredRulesetSpec();
+	// Plain Wife3 grants a wide hold-release grace window that makes inverted
+	// holds tap-clearable, so promote Wife3 to Wife3Ln while Inverse is active
+	// without mutating stored preferences.
+	if (m_pPlayerState != nullptr &&
+		spec.family == RulesetEngine::Family::Wife3) {
+		bool inGameplayOrEval = false;
+		if (SCREENMAN != nullptr) {
+			if (const Screen* top = SCREENMAN->GetTopScreen(); top != nullptr) {
+				const ScreenType st = top->GetScreenType();
+				inGameplayOrEval = (st == gameplay || st == evaluation);
+			}
+		}
+		const auto& poGroup = m_pPlayerState->m_PlayerOptions;
+		const bool inverseActive =
+		  inGameplayOrEval
+			? poGroup.GetCurrent()
+				.m_bTransforms[PlayerOptions::TRANSFORM_INVERSE]
+			: (poGroup.GetStage()
+				 .m_bTransforms[PlayerOptions::TRANSFORM_INVERSE] ||
+			   poGroup.GetSong()
+				 .m_bTransforms[PlayerOptions::TRANSFORM_INVERSE] ||
+			   poGroup.GetPreferred()
+				 .m_bTransforms[PlayerOptions::TRANSFORM_INVERSE]);
+		if (inverseActive) {
+			spec.family = RulesetEngine::Family::Wife3Ln;
 		}
 	}
 	return spec;
@@ -2509,7 +2543,7 @@ class LunaGameState : public Luna<GameState>
 	}
 	static int SetActiveRuleset(T* p, lua_State* L)
 	{
-		const auto cur = p->GetActiveRulesetSpec();
+		const auto cur = ReadStoredRulesetSpec();
 		const auto next = GameState::ParseRulesetSpecFromLua(L, 1, cur);
 		p->SetActiveRulesetSpec(next);
 		double chartOd = -1.0;
