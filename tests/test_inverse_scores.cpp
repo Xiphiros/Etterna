@@ -1,4 +1,4 @@
-// Standalone C++20 unit tests for Slice E-SCORES (Inverse score eligibility,
+// Standalone C++20 unit tests for Inverse score ratings (score eligibility,
 // O(1) token parsing, C++20 multi-key seam, J4 Wife3Ln norm percent,
 // retroactive validity upgrade, variant-partitioned PBs/top-2, +Inv 4K rating
 // track, RefreshMultiKeySSRs version skip, and 8192-entry LRU ruleset cache).
