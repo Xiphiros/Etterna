@@ -744,7 +744,8 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 				const bool needMultiKeyCalc =
 				  isMultiKey &&
 				  (remarried ||
-				   hs->GetMultiKeyCalcVersion() != Steps::kMultiKeyCalcVersion ||
+				   hs->GetMultiKeyCalcVersion() !=
+					 Steps::kMultiKeyCalcVersion ||
 				   (hs->IsInverse() && hs->GetEtternaValid() &&
 					hs->GetGrade() != Grade_Failed && !hs->HasMultiKeySSRs()));
 				if (!steps->IsRecalcValid()) {
@@ -1081,8 +1082,8 @@ ScoreManager::ComputeMultiKeyScoreSSRs(Steps* steps,
 		grade == Grade_Failed || ssrpercent <= 0.0f) {
 		return std::vector<float>(NUM_Skillset, 0.0f);
 	}
-	auto compute = [](auto* s, float rate, float pct, bool inv)
-	  -> std::vector<float> {
+	auto compute =
+	  [](auto* s, float rate, float pct, bool inv) -> std::vector<float> {
 		if (inv) {
 			if constexpr (requires {
 							  s->ComputeMultiKeySSRsForMods(
@@ -1845,9 +1846,10 @@ ScoresAtRate::LoadFromNode(const XNode* node,
 
 		targetBestGrade = std::min(hs.GetWifeGrade(), targetBestGrade);
 		if (hs.GetWifeGrade() != Grade_Failed) {
-			targetBestWife = PREFSMAN->m_bSortBySSRNorm
-							   ? std::max(hs.GetSSRNormPercent(), targetBestWife)
-							   : std::max(hs.GetWifeScore(), targetBestWife);
+			targetBestWife =
+			  PREFSMAN->m_bSortBySSRNorm
+				? std::max(hs.GetSSRNormPercent(), targetBestWife)
+				: std::max(hs.GetWifeScore(), targetBestWife);
 		}
 
 		// Very awkward, need to figure this out better so there isn't
@@ -2003,8 +2005,7 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 	}
 	const std::string rulesetId = ProfileManager::FormatRulesetId(spec);
 	const double keyGlobalOffset =
-	  (hs->replay != nullptr &&
-	   hs->replay->GetReplayType() == ReplayType_Input)
+	  (hs->replay != nullptr && hs->replay->GetReplayType() == ReplayType_Input)
 		? static_cast<double>(hs->replay->GetGlobalOffset())
 		: (PREFSMAN != nullptr
 			 ? static_cast<double>(PREFSMAN->m_fGlobalOffsetSeconds.Get())
@@ -2936,11 +2937,12 @@ class LunaScoreManager : public Luna<ScoreManager>
 
 	static auto SortSSRsForGame(T* p, lua_State* L) -> int
 	{
-		const auto ss = Enum::Check<Skillset>(L, 1);
+		const int argc = lua_gettop(L);
 		const bool isInverse =
-		  !lua_isnoneornil(L, 2) && (lua_toboolean(L, 2) != 0);
+		  (argc >= 2) && lua_isboolean(L, 2) && (lua_toboolean(L, 2) != 0);
+		const auto ss = Enum::Check<Skillset>(L, 1);
 		p->SortTopSSRPtrsForGame(ss, ActiveProfileId(), isInverse);
-		return 1;
+		return 0;
 	}
 	static auto SortSSRsByPercentForGame(T* p, lua_State* L) -> int
 	{
@@ -3206,7 +3208,8 @@ class LunaScoreManager : public Luna<ScoreManager>
 		const std::string ck = SArg(1);
 		const bool isInverse =
 		  !lua_isnoneornil(L, 2) && (lua_toboolean(L, 2) != 0);
-		LuaHelpers::Push(L, p->GetBestGradeFor(ck, ActiveProfileId(), isInverse));
+		LuaHelpers::Push(L,
+						 p->GetBestGradeFor(ck, ActiveProfileId(), isInverse));
 		return 1;
 	}
 
