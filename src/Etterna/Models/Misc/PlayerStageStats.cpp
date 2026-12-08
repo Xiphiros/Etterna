@@ -356,7 +356,7 @@ PlayerStageStats::CalcSSR(float ssrpercent) const
 }
 
 std::vector<float>
-PlayerStageStats::CalcMultiKeySSR(float ssrpercent) const
+PlayerStageStats::CalcMultiKeySSR(float ssrpercent, bool isInverse) const
 {
 	Steps* steps = GAMESTATE->m_pCurSteps;
 	if (steps == nullptr || !steps->IsMultiKeyRatedStepsType() || m_bFailed ||
@@ -364,10 +364,23 @@ PlayerStageStats::CalcMultiKeySSR(float ssrpercent) const
 		return std::vector<float>(NUM_Skillset, 0.0f);
 	}
 	const auto musicrate = GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate;
-	if (!steps->HasMultiKeyCache()) {
-		steps->ComputeMultiKeyCache();
-	}
-	return steps->ComputeMultiKeySSRs(musicrate, ssrpercent);
+	auto compute = [](auto* s, float rate, float pct, bool inv)
+	  -> std::vector<float> {
+		if (inv) {
+			if constexpr (requires {
+							  s->ComputeMultiKeySSRsForMods(
+								rate, pct, std::string("Inverse"));
+						  }) {
+				return s->ComputeMultiKeySSRsForMods(
+				  rate, pct, std::string("Inverse"));
+			}
+		}
+		if (!s->HasMultiKeyCache()) {
+			s->ComputeMultiKeyCache();
+		}
+		return s->ComputeMultiKeySSRs(rate, pct);
+	};
+	return compute(steps, musicrate, ssrpercent, isInverse);
 }
 
 float
