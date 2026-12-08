@@ -2,16 +2,13 @@
 // sources: src/Etterna/Models/Training/BenchmarkChartWriter.cpp
 //
 // Standalone test of the benchmark chart writer: the header text, the steps
-// type, and the note rows of the 1060 charts of the first catalog that are
-// scored on presses alone against tests/training/benchmark_keys.tsv and
-// tests/training/benchmark_keys_added.tsv for the 795 four-key charts and
-// tests/training/benchmark_keys_7k.tsv for the 265 seven-key ones. The 1431
-// charts of the first catalog that hold long notes are written with every head
-// paired with its tail and the rows of their layout, and their note rows are
-// checked against tests/training/benchmark_keys_long.tsv. The 9275 charts
-// appended after those 2491 are checked, tap charts and long note charts, in
-// the same way against tests/training/benchmark_keys_appended.tsv. Run from the
-// repository root.
+// type, and the note rows of the 1060 charts of the first catalog (795 four-key
+// charts in tests/training/benchmark_keys.tsv and
+// tests/training/benchmark_keys_added.tsv, and 265 seven-key charts in
+// tests/training/benchmark_keys_7k.tsv), plus the 4134 appended charts checked
+// against tests/training/benchmark_keys_appended.tsv. Standalone long-note
+// writer tests stay on synthetic FamilyDef fixtures. Run from the repository
+// root.
 
 #include "Etterna/Models/Training/BenchmarkChartWriter.h"
 #include "Etterna/Models/Training/TrainingAttemptEvaluator.h"
@@ -567,15 +564,10 @@ main()
 								   sevenKeyFixture),
 			   size_t(265),
 			   "rows of the seven-key reference file");
-	std::map<std::string, FixtureRow> longNoteFixture;
-	checkEqual(loadSevenKeyFixture("tests/training/benchmark_keys_long.tsv",
-								   longNoteFixture),
-			   size_t(1431),
-			   "rows of the long note reference file");
 	std::map<std::string, FixtureRow> appendedFixture;
 	checkEqual(loadAppendedFixture("tests/training/benchmark_keys_appended.tsv",
 								   appendedFixture),
-			   size_t(9275),
+			   size_t(4134),
 			   "rows of the appended reference file");
 
 	Benchmark::ChartFileOptions options;
@@ -585,15 +577,13 @@ main()
 	options.description = "Desc";
 
 	const auto catalog = Benchmark::buildCatalog(sha1_for_tests::sha1Hex);
-	// The first 2491 charts have their own key lists; the 9275 after them have
+	// The first 1060 charts have their own key lists; the 4134 after them have
 	// the appended one.
-	constexpr size_t firstCatalogCharts = 1060 + 1431;
-	checkEqual(catalog.size(), firstCatalogCharts + 9275, "catalog size");
+	constexpr size_t firstCatalogCharts = 1060;
+	checkEqual(catalog.size(), firstCatalogCharts + 4134, "catalog size");
 	size_t fourKeyFiles = 0;
 	size_t sevenKeyFiles = 0;
-	size_t longNoteFiles = 0;
 	size_t appendedTapFiles = 0;
-	size_t appendedLongNoteFiles = 0;
 	for (size_t index = 0; index < catalog.size(); ++index) {
 		const auto& chart = catalog[index];
 		const bool appended = index >= firstCatalogCharts;
@@ -629,52 +619,8 @@ main()
 		}
 		check(holdsArePaired(chart.layout->rows),
 			  "holds are paired in " + chart.title);
-
-		if (chart.scoring == RulesetEngine::Family::Wife3Ln) {
-			// A chart that holds long notes: the file holds the rows of the
-			// layout as they are, with every head paired with its tail, and
-			// its key mode's steps type.
-			++(appended ? appendedLongNoteFiles : longNoteFiles);
-			std::vector<std::string> fileRows;
-			for (const auto& line : splitLines(notes)) {
-				if (line != ",") {
-					fileRows.push_back(line);
-				}
-			}
-			check(fileRows == chart.layout->rows,
-				  "the file holds the rows of " + chart.title);
-			check(holdsArePaired(fileRows),
-				  "every head has its tail in the file of " + chart.title);
-			checkEqual(
-			  lineCount,
-			  static_cast<int>(fileRows.size()) +
-				static_cast<int>(fileRows.size()) / Benchmark::rowsPerBar - 1,
-			  "note lines of " + chart.title);
-			check(notes.find(Benchmark::holdHeadCell) != std::string::npos,
-				  "the file of " + chart.title + " has a long note");
-			// The key list pins the note rows as the tap lists do, which the
-			// chart key does not: it reads no empty row. A missing row is
-			// printed whole, ready to be added to the list.
-			const auto notesSha1 = sha1_for_tests::sha1Hex(notes);
-			const auto& pins = appended ? appendedFixture : longNoteFixture;
-			const auto found = pins.find(chart.chartKey);
-			if (found == pins.end()) {
-				check(false,
-					  "no pinned row, add: " + chart.pillarId + "\t" +
-						chart.hand + "\t" + chart.keyMode + "\t" +
-						chart.centerKeyHand + "\t" + std::to_string(chart.bpm) +
-						"\t" + chart.chartKey + "\t" + notesSha1 + "\t" +
-						std::to_string(lineCount));
-				continue;
-			}
-			checkEqual(lineCount,
-					   found->second.noteLines,
-					   "pinned note lines of " + chart.title);
-			checkEqual(notesSha1,
-					   found->second.notesSha1,
-					   "pinned notes sha1 of " + chart.title);
-			continue;
-		}
+		check(chart.scoring == RulesetEngine::Family::OsuManiaLazer,
+			  "catalog chart uses osu! Lazer scoring: " + chart.title);
 
 		if (chart.keyMode == "4k") {
 			++(appended ? appendedTapFiles : fourKeyFiles);
@@ -729,9 +675,7 @@ main()
 	}
 	checkEqual(fourKeyFiles, size_t(795), "four-key files");
 	checkEqual(sevenKeyFiles, size_t(265), "seven-key files");
-	checkEqual(longNoteFiles, size_t(1431), "long note files");
-	checkEqual(appendedTapFiles, size_t(42 * 53), "appended tap files");
-	checkEqual(appendedLongNoteFiles, size_t(133 * 53), "appended long files");
+	checkEqual(appendedTapFiles, size_t(78 * 53), "appended tap files");
 
 	testLowestTempoFiles(catalog, options);
 	testLongNoteChartText(options);
