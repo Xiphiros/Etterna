@@ -9,21 +9,23 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
-## [0.8.0] - 2026-12-07 (based on Etterna 0.75.1)
+## [0.8.0] - 2026-12-08 (based on Etterna 0.75.1)
 
 ### Added
 
 - The training catalog has 175 more chart families, 222 in all with 11,766 charts: two tap pillars in four keys, 19 tap pillars in seven keys, and 59 long note pillars across both key modes.
 - A chart family can have versions: a changed design is added as the next version of its family, the earlier version keeps its charts and chart keys, so the plays saved under them keep counting for the same pillar and hand, and only the newest version is offered to play. The four-key Two-Hand Trills and Jumptrills have a second version with more sections.
-- The four-key pillars `chordroll` and `chordjack` are rated and have routine steps, which makes 17 steps in the full four-key routine.
-- Seven keys has routines: a full routine of 27 steps and one routine for each group of pillars (`trills`, `anchors`, `brackets`, `chordjacks`, `rolls`, `handstrade`). A step uses the chart and the progress that belong to the player's center-key setting.
-- The seven-key tap pillars count in the seven-key rating under the layout the center-key setting selects, and the added long note pillars have progress and no rating.
-- `TRAININGMAN:GetRoutines` and `TRAININGMAN:GetRoutineSteps` take an optional key mode, `"4k"` or `"7k"`, and answer for four keys without it; the chart and family tables of `TRAININGMAN` carry `version` and `current`.
+- The four-key pillars `chordroll` and `chordjack` are rated and have routine steps, which makes 17 steps in the full four-key tap routine.
+- Seven keys has tap routines: a full routine of 27 steps and one routine for each group of pillars (`trills`, `anchors`, `brackets`, `chordjacks`, `rolls`, `handstrade`). A step uses the chart and the progress that belong to the player's center-key setting.
+- Training keeps six separate progression tracks, one for each Wife judge from judge 4 to judge 9 (`wife3:j4` to `wife3:j9`), saved per profile (`Profile:GetTrainingTrack`, `Profile:SetTrainingTrack`, `TRAININGMAN:GetTracks`, `TRAININGMAN:GetActiveTrack`, `TRAININGMAN:SetActiveTrack`); starting a training chart forces `Wife3` or `Wife3 LN` at the active track's judge.
+- Long note pillars carry tempo ratings and feed a separate long note rating summary per key mode (`TRAININGMAN:GetRatingSummary(keyMode, "longnotes")`, `TRAININGMAN:GetLongNotePillars`) plus full and per-group long note routines (`46` steps in four keys, `63` in seven keys; `TRAININGMAN:GetRoutines(keyMode, set)` and `TRAININGMAN:GetRoutineSteps(id, keyMode, set)`); chart and family tables carry `version` and `current`, and attempt tables carry `trackId`.
+- A note-changing player modifier, `Inverse` (`PlayerOptions:Inverse`), turns each column note before that column's final note into a hold ending a quarter beat (or half the gap when closer) before the column's next note, promotes plain `Wife3` scoring to `Wife3 LN` at the player's judge during play without altering stored preferences, and exposes in-memory modifier-aware chart ratings (`Steps:GetMSDForMods`, `Steps:GetDanEstimateForMods`) without altering the song cache.
 
 ### Changed
 
-- The four-key rating reads 11 pillars and the seven-key rating 21 entries. A rated pillar that was never played counts at the lowest tempo, so both ratings read lower until the added pillars are played.
+- The four-key tap rating reads 11 pillars and the seven-key tap rating 21 entries, while the separate long note ratings read 28 four-key pillars and 41 seven-key entries; unplayed pillars count at 60 BPM until played.
 - A routine step of a family with two versions offers the newest one; a pass or a miss made that day on the earlier version stays on the step until the next day.
+- Imported and finalized Wife scores in the profile database store their ruleset id from each score's judge scale (`wife3:j4` to `wife3:j9`) rather than labeling non-default judge scores as judge 4.
 
 ## [0.7.0] - 2026-12-07 (based on Etterna 0.75.1)
 
