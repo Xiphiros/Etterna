@@ -11,8 +11,8 @@
 // seeded property run over replays padded with presses that must change
 // nothing. Plays of families with long notes are judged with timed releases by
 // the ruleset engine, and the verdicts of the rules on those plays are read
-// from the training model. Every scenario runs once with the engine's own points function
-// (only with libstdc++, where it equals the port exactly; see
+// from the training model. Every scenario runs once with the engine's own
+// points function (only with libstdc++, where it equals the port exactly; see
 // testPointsFunctions) and once with the port. Run from the repository root.
 
 // The engine's RageUtil.h ends a diagnostic block with "#pragma GCC pop", which
@@ -472,7 +472,12 @@ testCountedPlays()
 	const CountedCase cases[] = {
 		{ 1.0, 1.0, 1.0, 0.98, "k", true },
 		{ 1.0, 1.0, 0.0, 0.98, "k", true },
-		{ 1.0, 1.0, 0.84, 0.98, "k", false },
+		{ 1.0, 1.0, 0.84, 0.98, "k", true },
+		{ 1.0, 1.0, 0.66, 0.98, "k", true },
+		{ 1.0, 1.0, 0.50, 0.98, "k", true },
+		{ 1.0, 1.0, 0.33, 0.98, "k", true },
+		{ 1.0, 1.0, 0.20, 0.98, "k", true },
+		{ 1.0, 1.0, 0.75, 0.98, "k", false },
 		{ 1.0, 1.0, 0.9949, 0.98, "k", false },
 		{ 1.0, 1.0, 0.995, 0.98, "k", false },
 		{ 1.0, 1.0, 1.004, 0.98, "k", true },
@@ -586,7 +591,7 @@ testReplayAndMetrics(const PointsFn& points, const std::string& label)
 	auto okFacts = facts("S_ok", 0.9750, "Tier04", 4);
 	okFacts.tensionFlagged = true;
 	auto badJudge = facts("S_bad_judge", 0.9900, "Tier04", 0);
-	badJudge.judgeScale = 0.84;
+	badJudge.judgeScale = 0.75;
 	auto noReplay = facts("S_noreplay", 0.9880, "Tier03", 4);
 	noReplay.judgeScale = 0;
 	auto fastRate = facts("S_fast_rate", 0.99, "Tier03", 0);
@@ -614,7 +619,7 @@ testReplayAndMetrics(const PointsFn& points, const std::string& label)
 	}
 
 	check(evaluatePlay(badJudge, chart, replay, points).empty(),
-		  label + " a judge scale of 0.84 does not count");
+		  label + " an unshipped judge scale of 0.75 does not count");
 	check(evaluatePlay(fastRate, chart, replay, points).empty(),
 		  label + " a rate of 1.1 does not count");
 
@@ -1218,10 +1223,9 @@ testUnknownKeyModeGivesNoAttempts(const PointsFn& points,
 		auto relabeled = trill;
 		relabeled.keyMode = unknown;
 		const auto what = label + " key mode [" + unknown + "]";
-		check(
-		  evaluatePlay(control, relabeled, replayOfChart(trill, -1), points)
-			.empty(),
-		  what + " gives no attempts with a replay");
+		check(evaluatePlay(control, relabeled, replayOfChart(trill, -1), points)
+				.empty(),
+			  what + " gives no attempts with a replay");
 		check(evaluatePlay(control, relabeled, std::nullopt, points).empty(),
 			  what + " gives no attempts without a replay");
 		check(handColumns(relabeled, "left", "left").empty(),
@@ -1244,8 +1248,7 @@ testHandColumns()
 	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
 	const auto& trill = catalogChart(catalog, "trill", "left", 120);
 	const auto& both = sevenKeyChart(catalog, "twohandbracket7k", "both", "");
-	const auto& leftOwns =
-	  sevenKeyChart(catalog, "bracket7k", "left", "left");
+	const auto& leftOwns = sevenKeyChart(catalog, "bracket7k", "left", "left");
 	const auto& rightOwns =
 	  sevenKeyChart(catalog, "bracket7k", "left", "right");
 	using Columns = std::vector<int>;
@@ -1264,8 +1267,7 @@ testHandColumns()
 			  at + "the family that names left keeps it from the right hand");
 		check(handColumns(rightOwns, "left", setting) == Columns{ 0, 1, 2 },
 			  at + "the family that names right keeps it from the left hand");
-		check(handColumns(rightOwns, "right", setting) ==
-				Columns{ 3, 4, 5, 6 },
+		check(handColumns(rightOwns, "right", setting) == Columns{ 3, 4, 5, 6 },
 			  at + "the family that names right gives the center column right");
 	}
 	check(handColumns(both, "left", "left") == Columns{ 0, 1, 2, 3 },
@@ -1448,8 +1450,8 @@ testSevenKeyBothHands(const PointsFn& points, const std::string& label)
 	const auto play = facts("S_both", 0.99, "Tier02", chart.totalNotes);
 	const std::vector<int> leftBase = { 0, 1, 2 };
 	const std::vector<int> rightBase = { 4, 5, 6 };
-	const int center = Benchmark::findKeyMode(Benchmark::sevenKeyModeId)
-						 ->centerColumn;
+	const int center =
+	  Benchmark::findKeyMode(Benchmark::sevenKeyModeId)->centerColumn;
 	const auto centerNotes = notesOn(chart, { center });
 	check(centerNotes > 0, label + " the chart plays the center column");
 
@@ -1465,8 +1467,8 @@ testSevenKeyBothHands(const PointsFn& points, const std::string& label)
 				   chart.totalNotes,
 				   at + " the hands share every note once");
 
-		const auto attempts = evaluatePlay(
-		  play, chart, replayOfChart(chart, -1), points, setting);
+		const auto attempts =
+		  evaluatePlay(play, chart, replayOfChart(chart, -1), points, setting);
 		checkEqual(attempts.size(), std::size_t{ 2 }, at + " attempts");
 		if (attempts.size() != 2) {
 			continue;
@@ -1514,12 +1516,11 @@ testSevenKeyBothHands(const PointsFn& points, const std::string& label)
 	}
 
 	// A setting that is not exactly "left" or "right" reads as the default.
-	const auto reference =
-	  evaluatePlay(play,
-				   chart,
-				   replayOfChart(chart, center),
-				   points,
-				   std::string(defaultCenterKeyHand));
+	const auto reference = evaluatePlay(play,
+										chart,
+										replayOfChart(chart, center),
+										points,
+										std::string(defaultCenterKeyHand));
 	for (const char* wrong : { "", "LEFT", "Right", " right", "middle" }) {
 		const auto got = evaluatePlay(
 		  play, chart, replayOfChart(chart, center), points, wrong);
@@ -1762,9 +1763,8 @@ testFamilyNameFollowsTheVersion(const PointsFn& points,
 		checkEqual(after[0].familyName,
 				   std::string(),
 				   label + " version 2 has no family in the shipped table");
-		checkEqual(after[0].pillarId,
-				   std::string("trill"),
-				   label + " version 2 pillar");
+		checkEqual(
+		  after[0].pillarId, std::string("trill"), label + " version 2 pillar");
 		checkEqual(
 		  after[0].hand, std::string("left"), label + " version 2 hand");
 		checkEqual(after[0].bpm, 120, label + " version 2 tempo");
@@ -2843,28 +2843,28 @@ testTimedReleasesHalvesTooClose()
 	check(std::isnan(atMore.overallWife), label + "not judged at rate 1.2");
 
 	// At rate 1 the cut of that chart lies 0.302 s from the tail before it and
-	// from the head after it. A release 260 ms after the tail and a press 170 ms
-	// before the head both lie between their note and the cut, so each is
+	// from the head after it. A release 260 ms after the tail and a press 170
+	// ms before the head both lie between their note and the cut, so each is
 	// judged against its own note, in its own half.
 	const auto lateRelease = RulesetEngine::Wife3Curve(
 	  260.0 / RulesetEngine::kWife3LnReleaseFactor, 1.0);
 	const auto earlyHead = RulesetEngine::Wife3Curve(-170.0, 1.0);
-	const auto atTheMargin = evaluateHandAttempt(
-	  timedFacts(gap, 1.0),
-	  gap,
-	  "left",
-	  timedReplay(gap,
-				  1.0,
-				  [](const auto& n, int) {
-					  NoteBehavior b;
-					  if (n.durationNoteRows > 0) {
-						  b.releaseOffsetSec = 0.260;
-					  } else {
-						  b.headOffsetSec = -0.170;
-					  }
-					  return b;
-				  }),
-	  portPoints);
+	const auto atTheMargin =
+	  evaluateHandAttempt(timedFacts(gap, 1.0),
+						  gap,
+						  "left",
+						  timedReplay(gap,
+									  1.0,
+									  [](const auto& n, int) {
+										  NoteBehavior b;
+										  if (n.durationNoteRows > 0) {
+											  b.releaseOffsetSec = 0.260;
+										  } else {
+											  b.headOffsetSec = -0.170;
+										  }
+										  return b;
+									  }),
+						  portPoints);
 	checkPercents(
 	  atTheMargin,
 	  expectationOf(shapeOf(gap, "left"), 2.0 + lateRelease, earlyHead),
@@ -3188,6 +3188,71 @@ testTimedReleases()
 	testTimedReleasesOnTapOnlyChart();
 }
 
+void
+testTrackScoringAcrossJudges(const PointsFn& points, const std::string& label)
+{
+	const auto chart = makeChart(
+	  "trill",
+	  "left",
+	  120,
+	  4,
+	  { section(1, 0, 24), section(2, 24, 48) },
+	  { note(0, 0, 1), note(1, 12, 1), note(0, 24, 2), note(1, 36, 2) });
+	Replay replay;
+	replay.events = { press(0, 1.020, 0, 0.020),
+					  press(1, 1.145, 12, 0.025),
+					  press(0, 1.275, 24, 0.025),
+					  press(1, 1.400, 36, 0.050) };
+	auto j4Facts = facts("S_j4", 0.99, "Tier04", 4);
+	j4Facts.judgeScale = 1.00;
+	auto j7Facts = facts("S_j7", 0.99, "Tier04", 4);
+	j7Facts.judgeScale = 0.50;
+	const auto a4 = evaluatePlay(j4Facts, chart, replay, points);
+	const auto a7 = evaluatePlay(j7Facts, chart, replay, points);
+	checkEqual(a4.size(), std::size_t{ 1 }, label + " J4 tap count");
+	checkEqual(a7.size(), std::size_t{ 1 }, label + " J7 tap count");
+	if (!a4.empty() && !a7.empty()) {
+		checkEqual(a4[0].trackId, std::string("wife3:j4"), label + " J4 id");
+		checkEqual(a7[0].trackId, std::string("wife3:j7"), label + " J7 id");
+		check(a7[0].overallWife < a4[0].overallWife,
+			  label + " J7 tap percent is stricter than J4");
+		checkEqual(a7[0].columns[1].cbCount,
+				   a4[0].columns[1].cbCount,
+				   label + " 45ms cb window stays invariant");
+		checkBits(a7[0].fingerSpreadGapMs,
+				  a4[0].fingerSpreadGapMs,
+				  label + " finger spread gap stays invariant");
+	}
+
+	auto lnChart = makeChart("release",
+							 "left",
+							 120,
+							 2,
+							 { section(1, 0, 48), section(2, 192, 240) },
+							 { Benchmark::NotePos{ 0, 0, 1, 24 },
+							   Benchmark::NotePos{ 1, 192, 2, 24 } });
+	lnChart.scoring = RulesetEngine::Family::Wife3Ln;
+	Replay lnReplay;
+	lnReplay.songOffsetSeconds = 0.0;
+	lnReplay.globalOffsetSeconds = 0.0;
+	lnReplay.events = {
+		press(0, 0.020, 0, 0.020),
+		release(0, 0.285, 0, 0.0),
+		press(1, 2.020, 192, 0.020),
+		release(1, 2.285, 192, 0.0),
+	};
+	const auto ln4 = evaluatePlay(j4Facts, lnChart, lnReplay, points);
+	const auto ln7 = evaluatePlay(j7Facts, lnChart, lnReplay, points);
+	checkEqual(ln4.size(), std::size_t{ 1 }, label + " J4 LN count");
+	checkEqual(ln7.size(), std::size_t{ 1 }, label + " J7 LN count");
+	if (!ln4.empty() && !ln7.empty()) {
+		checkEqual(ln4[0].trackId, std::string("wife3:j4"), label + " J4 LN");
+		checkEqual(ln7[0].trackId, std::string("wife3:j7"), label + " J7 LN");
+		check(ln7[0].overallWife < ln4[0].overallWife,
+			  label + " J7 LN percent is stricter than J4");
+	}
+}
+
 } // namespace
 
 int
@@ -3207,6 +3272,7 @@ main()
 	};
 	for (const auto& [label, points] : functions) {
 		testReplayAndMetrics(points, label);
+		testTrackScoringAcrossJudges(points, label);
 		testHandoffBothHands(points, label);
 		testNonFiniteOffsetAndNoReplay(points, label);
 		testOrderSwapRule(points, label);
