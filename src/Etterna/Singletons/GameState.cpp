@@ -1956,6 +1956,15 @@ GameState::ParseRulesetSpecFromLua(lua_State* L,
 	}
 	lua_pop(L, 1);
 
+	lua_getfield(L, idx, "windowScale");
+	if (lua_isnumber(L, -1)) {
+		const double rawWs = lua_tonumber(L, -1);
+		if (std::isfinite(rawWs) && rawWs > 0.0) {
+			spec.window_scale = std::clamp(rawWs, 0.1, 2.0);
+		}
+	}
+	lua_pop(L, 1);
+
 	return spec;
 }
 
@@ -1974,6 +1983,8 @@ GameState::PushRulesetMetadataToLua(lua_State* L,
 	lua_setfield(L, -2, "autoOd");
 	lua_pushnumber(L, meta.effective_od);
 	lua_setfield(L, -2, "effectiveOd");
+	lua_pushnumber(L, meta.window_scale);
+	lua_setfield(L, -2, "windowScale");
 	lua_pushstring(L, meta.short_label.c_str());
 	lua_setfield(L, -2, "shortLabel");
 	lua_pushstring(L, meta.full_label.c_str());
@@ -2002,6 +2013,8 @@ GameState::PushEvaluationResultToLua(lua_State* L,
 	lua_setfield(L, -2, "family");
 	lua_pushnumber(L, res.metadata.effective_od);
 	lua_setfield(L, -2, "effectiveOd");
+	lua_pushnumber(L, res.metadata.window_scale);
+	lua_setfield(L, -2, "windowScale");
 	lua_pushinteger(L, res.metadata.judge);
 	lua_setfield(L, -2, "judge");
 	lua_pushstring(L, res.metadata.short_label.c_str());
