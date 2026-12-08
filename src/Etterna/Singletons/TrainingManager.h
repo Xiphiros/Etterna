@@ -54,7 +54,10 @@ class TrainingManager
 	 * any step fails; no half-written folder remains. */
 	auto EnsureChartInstalled(const std::string& chartKey) -> bool;
 
-	/** Starts the chart's gameplay without the music wheel, at rate 1.0.
+	/** Starts the chart's gameplay without the music wheel, at rate 1.0, with
+	 * note-changing and disqualifying player modifiers (transforms, turns,
+	 * invert and practice) stripped across all four ModsLevels while visual
+	 * comfort settings (scroll speed, reverse, mini, noteskin) stay intact.
 	 * Allowed only while ScreenSelectMusic is the top screen and waiting for a
 	 * song. Returns false, with the game state unchanged, otherwise. The play
 	 * is judged, shown and saved with the chart family's scoring at the active
@@ -65,8 +68,9 @@ class TrainingManager
 	 * or repaired within one run, so it stays refused until the next start. */
 	auto StartChart(const std::string& chartKey) -> bool;
 
-	/** Puts back what StartChart replaced: the current song and steps and the
-	 * rate levels, only while the private chart is still the current song.
+	/** Puts back what StartChart replaced: the current song and steps, the
+	 * rate levels and the stripped player modifiers across all four
+	 * ModsLevels, only while the private chart is still the current song.
 	 * Does nothing when StartChart did not start a play. Called when song
 	 * select is entered. The profile's last song and the preferred song are
 	 * never set to a private chart, so they need no restoring. */
