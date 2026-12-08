@@ -29,11 +29,6 @@ constexpr std::string_view groupChordJacks = "chordjacks";
 constexpr std::string_view groupRolls = "rolls";
 constexpr std::string_view groupHandsTrade = "handstrade";
 
-constexpr std::string_view groupReleases = "releases";
-constexpr std::string_view groupHolding = "holding";
-constexpr std::string_view groupLegato = "legato";
-constexpr std::string_view groupInverse = "inverse";
-
 // The full routine of a key mode: pillars in play order. A pillar with a left
 // and a right chart gives two steps, left first; a pillar with one chart for
 // both hands gives one.
@@ -86,81 +81,6 @@ constexpr std::array<SlotDef, 21> sevenKeySlots = { {
   { groupHandsTrade, pillarJumpStream7k, true },
 } };
 
-constexpr std::array<SlotDef, 28> fourKeyLongNoteSlots = { {
-  { groupReleases, pillarRelease, false },
-  { groupReleases, pillarLongChord, false },
-  { groupReleases, pillarStaggeredRelease, false },
-  { groupReleases, pillarStaggeredPress, false },
-  { groupReleases, pillarStaggeredEnds, true },
-  { groupHolding, pillarHoldAndTap, false },
-  { groupHolding, pillarChordOneStays, false },
-  { groupHolding, pillarHoldInsideHold, false },
-  { groupHolding, pillarOuterKeysHeld, true },
-  { groupHolding, pillarOneHandHolds, true },
-  { groupLegato, pillarHoldAgain, false },
-  { groupLegato, pillarTapIntoHold, false },
-  { groupLegato, pillarTapAfterHold, false },
-  { groupLegato, pillarHoldHandoff, false },
-  { groupLegato, pillarTapOnRelease, false },
-  { groupLegato, pillarOverlap, false },
-  { groupLegato, pillarLineAcross, true },
-  { groupInverse, pillarInverseTrill, false },
-  { groupInverse, pillarInverseTwoHandTrill, true },
-  { groupInverse, pillarInverseTriples, false },
-  { groupInverse, pillarInverseDouble, false },
-  { groupInverse, pillarInverseParadiddle, false },
-  { groupInverse, pillarInverseAnchor, true },
-  { groupInverse, pillarInverseBracket, false },
-  { groupInverse, pillarInverseJumptrill, true },
-  { groupInverse, pillarInverseChordRoll, true },
-  { groupInverse, pillarInverseChordJack, true },
-  { groupInverse, pillarInverseHandoff, true },
-} };
-
-constexpr std::array<SlotDef, 41> sevenKeyLongNoteSlots = { {
-  { groupReleases, pillarRelease7k, false },
-  { groupReleases, pillarLongChord7k, false },
-  { groupReleases, pillarStaggeredRelease7k, false },
-  { groupReleases, pillarStaggeredPress7k, false },
-  { groupReleases, pillarStaggeredEnds7k, true },
-  { groupHolding, pillarHoldAndTap7k, false },
-  { groupHolding, pillarChordOneStays7k, false },
-  { groupHolding, pillarHoldOneTrillTwo7k, false },
-  { groupHolding, pillarHoldTwoTapOne7k, false },
-  { groupHolding, pillarHoldInsideHold7k, false },
-  { groupHolding, pillarOuterKeysHeld7k, true },
-  { groupHolding, pillarOneHandHolds7k, true },
-  { groupLegato, pillarHoldAgain7k, false },
-  { groupLegato, pillarTapIntoHold7k, false },
-  { groupLegato, pillarTapAfterHold7k, false },
-  { groupLegato, pillarHoldHandoff7k, false },
-  { groupLegato, pillarTapOnRelease7k, false },
-  { groupLegato, pillarOverlap7k, false },
-  { groupLegato, pillarOverlapRoll7k, false },
-  { groupLegato, pillarLineAcross7k, true },
-  { groupInverse, pillarInverseTrill7k, false },
-  { groupInverse, pillarInverseTwoHandTrill7k, true },
-  { groupInverse, pillarInverseSplitJumptrill7k, true },
-  { groupInverse, pillarInverseRotatingAnchor7k, false },
-  { groupInverse, pillarInverseThumbAnchor7k, true },
-  { groupInverse, pillarInverseBracket7k, false },
-  { groupInverse, pillarInverseTwoHandBracket7k, true },
-  { groupInverse, pillarInverseBracketOther7k, false },
-  { groupInverse, pillarInverseJackStays7k, false },
-  { groupInverse, pillarInverseJackPairs7k, false },
-  { groupInverse, pillarInverseChordLadder7k, true },
-  { groupInverse, pillarInverseThreeKeySlide7k, true },
-  { groupInverse, pillarInverseThumbBlocks7k, true },
-  { groupInverse, pillarInversePairsAlone7k, true },
-  { groupInverse, pillarInverseRoll7k, true },
-  { groupInverse, pillarInverseRollEveryOther7k, true },
-  { groupInverse, pillarInverseFullStair7k, true },
-  { groupInverse, pillarInverseChordRoll7k, true },
-  { groupInverse, pillarInverseJumpHands7k, true },
-  { groupInverse, pillarInverseJumpOuter7k, true },
-  { groupInverse, pillarInverseJumpStream7k, true },
-} };
-
 // The routines a player can start. A routine is the steps of the full routine
 // of its key mode that match its group and hand, in the order of the full
 // routine; an empty group or hand accepts every step. A new routine that is a
@@ -191,19 +111,10 @@ constexpr std::array<RoutineDef, 7> sevenKeyRoutines = { {
   { groupHandsTrade, groupHandsTrade, {} },
 } };
 
-constexpr std::array<RoutineDef, 5> longNoteRoutines = { {
-  { fullRoutineId, {}, {} },
-  { groupReleases, groupReleases, {} },
-  { groupHolding, groupHolding, {} },
-  { groupLegato, groupLegato, {} },
-  { groupInverse, groupInverse, {} },
-} };
-
 enum class ProgressSource
 {
 	Pillars,
 	LayoutPillars,
-	UnratedPillars,
 };
 
 struct KeyModeRoutines
@@ -216,49 +127,27 @@ struct KeyModeRoutines
 	RulesetEngine::Family scoring;
 };
 
-const std::array<KeyModeRoutines, 4> keyModeTable = { {
+const std::array<KeyModeRoutines, 2> keyModeTable = { {
   { Benchmark::fourKeyModeId,
 	tapRoutineSetId,
 	fourKeySlots,
 	fourKeyRoutines,
 	ProgressSource::Pillars,
-	RulesetEngine::Family::Wife3 },
+	RulesetEngine::Family::OsuManiaLazer },
   { Benchmark::sevenKeyModeId,
 	tapRoutineSetId,
 	sevenKeySlots,
 	sevenKeyRoutines,
 	ProgressSource::LayoutPillars,
-	RulesetEngine::Family::Wife3 },
-  { Benchmark::fourKeyModeId,
-	longNoteRoutineSetId,
-	fourKeyLongNoteSlots,
-	longNoteRoutines,
-	ProgressSource::UnratedPillars,
-	RulesetEngine::Family::Wife3Ln },
-  { Benchmark::sevenKeyModeId,
-	longNoteRoutineSetId,
-	sevenKeyLongNoteSlots,
-	longNoteRoutines,
-	ProgressSource::UnratedPillars,
-	RulesetEngine::Family::Wife3Ln },
+	RulesetEngine::Family::OsuManiaLazer },
 } };
-
-auto
-canonicalRoutineSet(std::string_view set) -> std::string_view
-{
-	if (set == "longnote") {
-		return longNoteRoutineSetId;
-	}
-	return set;
-}
 
 auto
 findKeyModeRoutines(std::string_view keyMode, std::string_view set)
   -> const KeyModeRoutines*
 {
-	const auto targetSet = canonicalRoutineSet(set);
 	for (const KeyModeRoutines& mode : keyModeTable) {
-		if (mode.keyMode == keyMode && mode.set == targetSet) {
+		if (mode.keyMode == keyMode && mode.set == set) {
 			return &mode;
 		}
 	}
@@ -302,14 +191,6 @@ entryOf(const KeyModeRoutines& mode,
 {
 	if (mode.source == ProgressSource::LayoutPillars) {
 		for (const LayoutPillarDef& def : layoutPillarDefs) {
-			if (def.keyMode == mode.keyMode && def.pillarId == pillar &&
-				(def.centerKeyHand.empty() || def.centerKeyHand == setting)) {
-				return { layoutPillarId(def.pillarId, def.centerKeyHand),
-						 def.centerKeyHand };
-			}
-		}
-	} else if (mode.source == ProgressSource::UnratedPillars) {
-		for (const UnratedPillarDef& def : unratedPillarDefs) {
 			if (def.keyMode == mode.keyMode && def.pillarId == pillar &&
 				(def.centerKeyHand.empty() || def.centerKeyHand == setting)) {
 				return { layoutPillarId(def.pillarId, def.centerKeyHand),
@@ -733,13 +614,11 @@ buildDailySteps(const EvaluationResult& result,
 	  isLocalDate(playDay) ? playDay : std::string_view();
 	const std::vector<ScoreAttempt> noAttempts;
 	const std::vector<PillarSummary>& summaries =
-	  mode->source == ProgressSource::UnratedPillars  ? result.unratedPillars
-	  : mode->source == ProgressSource::LayoutPillars ? result.layoutPillars
-													  : result.pillars;
+	  mode->source == ProgressSource::LayoutPillars ? result.layoutPillars
+													: result.pillars;
 	const auto& attemptsById =
-	  mode->source == ProgressSource::UnratedPillars  ? result.attemptsByUnrated
-	  : mode->source == ProgressSource::LayoutPillars ? result.attemptsByLayout
-													  : result.attemptsByPillar;
+	  mode->source == ProgressSource::LayoutPillars ? result.attemptsByLayout
+													: result.attemptsByPillar;
 	const double passGoal = passThresholdsFor(mode->scoring).cleanPass;
 
 	std::vector<RoutineStep> steps;
