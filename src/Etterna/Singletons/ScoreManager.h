@@ -8,9 +8,12 @@
 #include "ProfileManager.h"
 #include "Etterna/RulesetEngine/RulesetEngine.h"
 
+#include <cstdint>
+#include <list>
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 // Scores for a specific rate for a specific chart
 struct ScoresAtRate
@@ -20,10 +23,14 @@ struct ScoresAtRate
 
 	HighScore* PBptr;
 	HighScore* noccPBptr;
+	HighScore* invPBptr = nullptr;
+	HighScore* invNoccPBptr = nullptr;
 
 	// -technically- your pb could be a fail grade so use "bestgrade" -mina
 	Grade bestGrade;
 	float bestWifeScore = 0.F;
+	Grade invBestGrade = Grade_Invalid;
+	float invBestWifeScore = 0.F;
 
 	auto AddScore(HighScore& hs) -> HighScore*;
 
@@ -50,10 +57,14 @@ struct ScoresForChart
 
 	Grade bestGrade = Grade_Invalid; // best grade for any rate
 	float bestWifeScore = 0.F;
+	Grade invBestGrade = Grade_Invalid;
+	float invBestWifeScore = 0.F;
 
-	auto GetPBAt(float rate) -> HighScore*;
-	auto GetPBUpTo(float rate) -> HighScore*;
-	auto GetAllPBPtrs() -> const std::vector<HighScore*>;
+	auto GetPBAt(float rate, bool isInverse = false) -> HighScore*;
+	auto GetPBUpTo(float rate, bool isInverse = false) -> HighScore*;
+	auto GetAllPBPtrs(bool includeInverse = false)
+	  -> const std::vector<HighScore*>;
+	auto GetAllInversePBPtrs() -> const std::vector<HighScore*>;
 
 	auto AddScore(HighScore& hs) -> HighScore*;
 
@@ -121,24 +132,26 @@ class ScoreManager
 	auto GetChartPBAt(const std::string& ck,
 					  float rate,
 					  const std::string& profileID =
-						PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID)
-	  -> HighScore*;
+						PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID,
+					  bool isInverse = false) -> HighScore*;
 
 	// technically "up to and including rate: x" but that's a mouthful -mina
 	// HighScore* GetChartPBUpTo(const std::string& ck, float& rate);
 	auto GetChartPBUpTo(const std::string& ck,
 						float rate,
 						const std::string& profileID =
-						  PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID)
-	  -> HighScore*;
+						  PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID,
+						bool isInverse = false) -> HighScore*;
 
 	[[nodiscard]] auto GetBestGradeFor(
 	  const std::string& ck,
 	  const std::string& profileID =
-		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID) const -> Grade
+		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID,
+	  bool isInverse = false) const -> Grade
 	{
 		if (KeyHasScores(ck, profileID)) {
-			return pscores.at(profileID).at(ck).bestGrade;
+			const auto& sfc = pscores.at(profileID).at(ck);
+			return isInverse ? sfc.invBestGrade : sfc.bestGrade;
 		}
 
 		return Grade_Invalid;
@@ -147,10 +160,12 @@ class ScoreManager
 	[[nodiscard]] auto GetBestWifeScoreFor(
 	  const std::string& ck,
 	  const std::string& profileID =
-		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID) const -> float
+		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID,
+	  bool isInverse = false) const -> float
 	{
 		if (KeyHasScores(ck, profileID)) {
-			return pscores.at(profileID).at(ck).bestWifeScore;
+			const auto& sfc = pscores.at(profileID).at(ck);
+			return isInverse ? sfc.invBestWifeScore : sfc.bestWifeScore;
 		}
 
 		return 0.F;
@@ -189,18 +204,28 @@ class ScoreManager
 	void SortTopSSRPtrsForGame(
 	  Skillset ss,
 	  const std::string& profileID =
-		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID);
+		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID,
+	  bool isInverse = false);
 	void RecalculateSSRs(LoadingWindow* ld);
 	void RecalculateSSRs(const std::string& profileID);
 	void RefreshMultiKeySSRs(const std::string& profileID);
 	static auto ComputeMultiKeyScoreSSRs(Steps* steps,
 										 float musicrate,
 										 float ssrpercent,
-										 Grade grade) -> std::vector<float>;
+										 Grade grade,
+										 bool isInverse = false)
+	  -> std::vector<float>;
 	void UnInvalidateAllScores(const std::string& profileID);
 	void CalcPlayerRating(float& prating,
 						  float* pskillsets,
 						  const std::string& profileID);
+	[[nodiscard]] auto GetInversePlayerRating(
+	  const std::string& profileID =
+		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID) const -> float;
+	[[nodiscard]] auto GetInversePlayerSkillsetRating(
+	  Skillset ss,
+	  const std::string& profileID =
+		PROFILEMAN->GetProfile(PLAYER_1)->m_sProfileID) const -> float;
 
 	auto GetTopSSRValue(unsigned int rank, int ss) -> float;
 
@@ -372,9 +397,58 @@ class ScoreManager
 								   const std::string& profileID) const -> int;
 
   private:
+	struct InverseProfileRating
+	{
+		float m_fInversePlayerRating = 0.F;
+		float m_fInversePlayerSkillsets[NUM_Skillset]{};
+	};
+
+	struct RulesetEvalCacheKey
+	{
+		std::string scoreKey;
+		std::string rulesetId;
+		int64_t globalOffsetUs = 0;
+
+		auto operator==(const RulesetEvalCacheKey& other) const -> bool
+		{
+			return globalOffsetUs == other.globalOffsetUs &&
+				   scoreKey == other.scoreKey && rulesetId == other.rulesetId;
+		}
+	};
+
+	struct RulesetEvalCacheKeyHash
+	{
+		auto operator()(const RulesetEvalCacheKey& k) const noexcept -> size_t
+		{
+			size_t h = std::hash<std::string>{}(k.scoreKey);
+			h ^= std::hash<std::string>{}(k.rulesetId) +
+				 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+			h ^= std::hash<int64_t>{}(k.globalOffsetUs) +
+				 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+			return h;
+		}
+	};
+
+	static constexpr size_t kRulesetEvalCacheCapacity = 8192;
+
+	auto CollectInverse4KSSRs(Skillset ss, const std::string& profileID)
+	  -> std::vector<float>;
+
 	auto GetOrBuildPackSummaries(const std::string& profileID,
 								 const std::string& normStepsType) const
 	  -> const std::unordered_map<std::string, PackSummaryEntry>&;
+
+	std::unordered_map<std::string, InverseProfileRating>
+	  m_inverseProfileRatings;
+	std::unordered_set<std::string> m_attemptedInverseMultiKeyRefresh;
+
+	mutable std::list<RulesetEvalCacheKey> m_rulesetEvalCacheOrder;
+	mutable std::unordered_map<
+	  RulesetEvalCacheKey,
+	  std::pair<RulesetEngine::EvaluationResult,
+				std::list<RulesetEvalCacheKey>::iterator>,
+	  RulesetEvalCacheKeyHash>
+	  m_rulesetEvalCache;
 
 	mutable std::unordered_map<
 	  std::string,
