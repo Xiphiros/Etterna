@@ -41,10 +41,8 @@ namespace Training {
 /** The id of the routine that holds every step. */
 constexpr std::string_view fullRoutineId = "full";
 
-/** The routine set ids: tap charts or long note charts. Callers may also pass
- * "longnote" as an alias for longNoteRoutineSetId. */
+/** The routine set id for tap charts. */
 constexpr std::string_view tapRoutineSetId = "taps";
-constexpr std::string_view longNoteRoutineSetId = "longnotes";
 
 /** What a step shows today. Done, Missed and Played steps are settled: one
  * counted play of a step is enough for the routine to go on. An attempt the
@@ -236,10 +234,9 @@ auto
 chartDurationSec(const Benchmark::Chart& chart) -> double;
 
 /** The ids of the routines of a key mode and set, in the order a screen lists
- * them. Taps in four keys: "full", "speed", "control", "twohands", "left",
- * "right"; taps in seven keys: "full" and one routine per group. Long notes in
- * either key mode: "full", "releases", "holding", "legato", "inverse". An
- * unknown key mode or set has none. */
+ * them. Four keys: "full", "speed", "control", "twohands", "left", "right";
+ * seven keys: "full" and one routine per group. An unknown key mode or set
+ * has none. */
 auto
 routineIds(std::string_view keyMode = Benchmark::fourKeyModeId,
 		   std::string_view set = tapRoutineSetId)
