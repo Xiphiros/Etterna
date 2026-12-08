@@ -699,6 +699,26 @@ ProfileManager::SetStatsPrefix(std::string const& prefix)
 	}
 }
 
+static auto
+WifeRulesetIdForJudgeScale(float judgeScale) -> std::string
+{
+	const double scale = static_cast<double>(judgeScale);
+	if (!std::isfinite(scale) || scale <= 0.0) {
+		return "wife3:j4";
+	}
+	int bestJudge = 4;
+	double bestDiff = std::fabs(scale - RulesetEngine::Wife3TimingScale(4));
+	for (int judge = 5; judge <= 9; ++judge) {
+		const double diff =
+		  std::fabs(scale - RulesetEngine::Wife3TimingScale(judge));
+		if (diff < bestDiff) {
+			bestDiff = diff;
+			bestJudge = judge;
+		}
+	}
+	return "wife3:j" + std::to_string(bestJudge);
+}
+
 auto
 ProfileManager::FormatRulesetId(const RulesetEngine::RulesetSpec& spec)
   -> std::string
@@ -865,8 +885,10 @@ ProfileManager::BuildPlayUpsertRecord(const HighScore& hs,
 	} else {
 		rec.chartOdCenti = -100;
 	}
+	const std::string wifeRulesetId =
+	  WifeRulesetIdForJudgeScale(hs.GetJudgeScale());
 	rec.originRulesetId =
-	  originRulesetId.empty() ? "wife3:j4" : originRulesetId;
+	  originRulesetId.empty() ? wifeRulesetId : originRulesetId;
 	rec.judgeScale = static_cast<double>(hs.GetJudgeScale());
 	rec.mods = hs.GetModifiers();
 	rec.stageSeed = hs.GetStageSeed();
@@ -878,7 +900,7 @@ ProfileManager::BuildPlayUpsertRecord(const HighScore& hs,
 	rec.machineGuid = hs.GetMachineGuid();
 
 	PlayEvaluationRecord w3Eval;
-	w3Eval.rulesetId = "wife3:j4";
+	w3Eval.rulesetId = wifeRulesetId;
 	w3Eval.rulesetVersion = ProfileStore::kDefaultRulesetVersion;
 	w3Eval.source = evalSource;
 	w3Eval.accuracy = static_cast<double>(hs.GetWifeScore());
@@ -1005,7 +1027,12 @@ ProfileManager::OpenOrInitProfileStore(const std::string& sProfileDir,
 			const bool hasInput =
 			  FILEMAN->IsAFile(INPUT_DATA_DIR + hs->GetScoreKey());
 			records.push_back(BuildPlayUpsertRecord(
-			  *hs, nullptr, hasInput, 0, "wife3:j4", "xml"));
+			  *hs,
+			  nullptr,
+			  hasInput,
+			  0,
+			  WifeRulesetIdForJudgeScale(hs->GetJudgeScale()),
+			  "xml"));
 		}
 
 		const auto nowEpoch = static_cast<int64_t>(std::time(nullptr));
