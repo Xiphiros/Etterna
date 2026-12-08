@@ -16,11 +16,18 @@ below. The changes are not offered to the upstream project.
 - Six-key, seven-key, and eight-key charts compute per-play skill ratings on the Prism scale for both standard and `Inverse` plays, and expose non-blocking modifier-aware rating queries backed by a background worker thread and persistent song-cache tables.
 - `Inverse` plays count as valid scores evaluated under `Wife3 LN` at judge 4, retroactively validate previously saved `Inverse` plays on load, keep separate personal bests and top-two badges from standard plays, and expose a separate `+Inv` player rating track.
 - Repeated ruleset score evaluations use a bounded in-memory cache so browsing score lists avoids reopening saved input files on disk.
+- `osu! Lazer` ruleset specifications accept a `windowScale` timing multiplier (supporting standard `1.0x`, `Hard Rock` `1/1.4x`, and `0.5x` windows while preserving the full miss window under tightened scales) with distinct labels and cache keys per scale.
 
 ### Changed
 
 - Seven-key chart ratings move from the earlier star-scaled rating model to the unified Prism MSD-equivalent scale with eight distinct axes (`Overall`, `Chordstream`, `Bracket`, `Jack`, `Tech`, `Delay`, `LN`, and `Stream`).
 - Song filtering, wheel search, and sorting reuse precomputed lowercase search keys, cached osu! overall-difficulty values, and wheel build signatures to avoid frame stalls while typing or toggling `Inverse`.
+- Training switches from the six Wife judge tracks to three `osu! Lazer` OD 9 tracks (`osu_lazer:od9`, `osu_lazer:od9:hr`, and `osu_lazer:od9:x05`), evaluating every 1.0x saved replay simultaneously across all three tracks so existing replays populate progress across all timing scales.
+- Thirty-six four-key and seven-key tap training families gain updated versions whose section order eliminates consecutive repeated loops while retaining earlier chart keys so previous plays continue counting.
+
+### Removed
+
+- Long note training families, long note routines, and long note trial pillars are removed from the training catalog pending a future redesign; existing Lua queries for long note pillars and routines return empty tables.
 
 ### Fixed
 
