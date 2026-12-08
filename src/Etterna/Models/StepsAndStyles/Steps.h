@@ -21,6 +21,7 @@ struct StepsMultiKeyCache
 };
 
 class Profile;
+class PlayerOptions;
 struct lua_State;
 class Song;
 class Calc;
@@ -246,6 +247,8 @@ class Steps
 		return GetMSD(rate, static_cast<Skillset>(ss));
 	}
 	auto GetMSD(float rate, Skillset ss) const -> float;
+	auto GetMSDForMods(float rate, Skillset ss, const std::string& modStr)
+	  -> float;
 
 	static constexpr int kMultiKeyCalcVersion = 1;
 	auto GetOsuOD() const -> float { return m_fOsuOD; }
@@ -275,6 +278,8 @@ class Steps
 	auto ComputeMultiKeySSRs(float rate, float ssrpercent) const
 	  -> std::vector<float>;
 	auto GetDanEstimate(float rate) -> std::optional<MultiKeyCalc::DanEstimate>;
+	auto GetDanEstimateForMods(float rate, const std::string& modStr)
+	  -> std::optional<MultiKeyCalc::DanEstimate>;
 
 	/* This is a reimplementation of the lua version of the script to generate
 	chart keys, except this time using the notedata stored in game memory
@@ -341,6 +346,8 @@ class Steps
 	auto SetPermaMirror(bool b) -> void { isPermamirror = b; }
 
   private:
+	auto GetTransformedNoteDataCopy(const PlayerOptions& po,
+									const TimingData& td) const -> NoteData;
 	std::string ChartKey = "";
 	/** Whether ChartKey was assigned (AssignChartKey) rather than derived from
 	 * the notes. */
