@@ -2,10 +2,9 @@
 // sources: src/Etterna/Models/Training/BenchmarkCatalog.cpp
 // sources: src/Etterna/RulesetEngine/RulesetEngine.cpp
 //
-// Standalone test of the scoring a training play is judged with: it is the
-// Wife family at judge 4, and a play saved with the timing scale of that
-// scoring is counted by the progress rules while a play saved at the scale of
-// judge 7 is not. Run from the repository root.
+// Standalone test of the scoring tracks and play scoring: six shipped Wife
+// judge tracks (J4..J9), Wife and Wife3Ln family specs per judge, and judge
+// scale matching with tolerance 0.005 (0 -> J4, unshipped scales rejected).
 
 #include "Etterna/Models/Training/BenchmarkCatalog.h"
 #include "Etterna/Models/Training/TrainingAttemptEvaluator.h"
@@ -105,13 +104,53 @@ testScoringIsCounted()
 }
 
 void
-testOtherJudgeIsNotCounted()
+testTracksTableAndLookup()
 {
-	const auto scale = RulesetEngine::Wife3TimingScale(7);
-	check(scale != RulesetEngine::Wife3TimingScale(4),
-		  "judge 7 has another timing scale than judge 4");
-	check(!Training::isCountedPlay(playSavedAtScale(scale)),
-		  "a play saved at judge 7 is not counted");
+	check(Training::tracks.size() == 6, "six shipped judge tracks");
+	check(Training::defaultTrackId == "wife3:j4", "default track is wife3:j4");
+	for (std::size_t i = 0; i < Training::tracks.size(); ++i) {
+		const auto& track = Training::tracks[i];
+		const int expectedJudge = static_cast<int>(4 + i);
+		const std::string expectedId =
+		  "wife3:j" + std::to_string(expectedJudge);
+		check(track.id == expectedId, "track id " + expectedId);
+		check(track.judge == expectedJudge, "track judge " + expectedId);
+		check(track.judgeScale == RulesetEngine::Wife3TimingScale(track.judge),
+			  "track scale matches RulesetEngine for " + expectedId);
+		check(Training::findTrack(track.id) == &track,
+			  "findTrack finds " + expectedId);
+		check(Training::validTrackId(track.id) == expectedId,
+			  "validTrackId keeps " + expectedId);
+		check(Training::trackForJudgeScale(track.judgeScale) == &track,
+			  "trackForJudgeScale matches " + expectedId);
+		check(Training::isCountedPlay(playSavedAtScale(track.judgeScale)),
+			  "isCountedPlay accepts " + expectedId);
+		for (const auto family :
+			 { RulesetEngine::Family::Wife3, RulesetEngine::Family::Wife3Ln }) {
+			const auto spec =
+			  Training::trainingPlayScoring(family, track.judge);
+			check(spec.family == family && spec.judge == track.judge,
+				  "trainingPlayScoring carries family and judge for " +
+					expectedId);
+		}
+	}
+	check(Training::findTrack("wife3:j3") == nullptr, "j3 is unknown");
+	check(Training::findTrack("wife3:j10") == nullptr, "j10 is unknown");
+	check(Training::validTrackId("bogus") == "wife3:j4",
+		  "unknown track falls back to wife3:j4");
+	check(Training::trackForJudgeScale(0.0) == &Training::tracks[0],
+		  "judge scale 0 maps to wife3:j4");
+	check(Training::trackForJudgeScale(0.75) == nullptr,
+		  "unshipped judge scale 0.75 maps to null");
+	check(!Training::isCountedPlay(playSavedAtScale(0.75)),
+		  "unshipped judge scale 0.75 is not counted");
+	check(
+	  Training::trainingPlayScoring(RulesetEngine::Family::Wife3, 2).judge == 4,
+	  "judge below 4 clamps to 4");
+	check(
+	  Training::trainingPlayScoring(RulesetEngine::Family::Wife3, 12).judge ==
+		9,
+	  "judge above 9 clamps to 9");
 }
 
 } // namespace
@@ -122,7 +161,7 @@ main()
 	testScoringIsWifeJudgeFour();
 	testScoringOfAFamily();
 	testScoringIsCounted();
-	testOtherJudgeIsNotCounted();
+	testTracksTableAndLookup();
 
 	if (failures != 0) {
 		std::printf("%d check(s) failed\n", failures);
