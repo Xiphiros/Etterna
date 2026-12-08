@@ -930,17 +930,13 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 	}
 	AttemptBuckets byLayout;
 	openBuckets(layoutPillarDefs, byLayout);
-	AttemptBuckets byUnrated;
-	openBuckets(unratedPillarDefs, byUnrated);
 	for (ScoreAttempt& a : attempts) {
 		const auto it = byPillar.find(a.pillarId);
 		if (it != byPillar.end()) {
 			it->second.push_back(std::move(a));
 			continue;
 		}
-		if (!routeToEntry(a, layoutPillarDefs, byLayout)) {
-			routeToEntry(a, unratedPillarDefs, byUnrated);
-		}
+		routeToEntry(a, layoutPillarDefs, byLayout);
 	}
 
 	EvaluationResult result;
@@ -960,12 +956,6 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 					dayStartHour,
 					result.layoutPillars,
 					result.attemptsByLayout);
-
-	evaluateEntries(unratedPillarDefs,
-					byUnrated,
-					dayStartHour,
-					result.unratedPillars,
-					result.attemptsByUnrated);
 	return result;
 }
 
@@ -978,27 +968,6 @@ layoutRatingSummary(const EvaluationResult& result,
 	for (const PillarSummary& entry : result.layoutPillars) {
 		if (entry.centerKeyHand.empty() || entry.centerKeyHand == hand) {
 			inUse.push_back(entry);
-		}
-	}
-	return computeRatingSummary(inUse);
-}
-
-auto
-longNoteRatingSummary(const EvaluationResult& result,
-					  std::string_view keyMode,
-					  std::string_view centerKeyHand) -> RatingSummary
-{
-	const std::string hand = validCenterKeyHand(centerKeyHand);
-	std::vector<PillarSummary> inUse;
-	for (std::size_t i = 0;
-		 i < result.unratedPillars.size() && i < unratedPillarDefs.size();
-		 ++i) {
-		const UnratedPillarDef& def = unratedPillarDefs[i];
-		if (def.keyMode != keyMode) {
-			continue;
-		}
-		if (def.centerKeyHand.empty() || def.centerKeyHand == hand) {
-			inUse.push_back(result.unratedPillars[i]);
 		}
 	}
 	return computeRatingSummary(inUse);
