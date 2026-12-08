@@ -48,6 +48,7 @@ struct RulesetSpec
 	int judge = 4;
 	double od = 8.0;
 	bool auto_od = true;
+	double window_scale = 1.0;
 };
 
 struct RulesetMetadata
@@ -62,6 +63,7 @@ struct RulesetMetadata
 	std::string full_label = "Wife3 J4";
 	std::array<std::string, 6> tier_labels = { "W1", "W2", "W3",
 											   "W4", "W5", "Miss" };
+	double window_scale = 1.0;
 };
 
 struct ChartNote
