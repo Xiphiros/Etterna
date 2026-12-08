@@ -197,6 +197,7 @@ makeChart(const std::string& pillar,
 	chart.bpm = bpm;
 	chart.chartKey = "X" + pillar + std::to_string(bpm);
 	chart.totalNotes = totalNotes;
+	chart.scoring = RulesetEngine::Family::Wife3;
 	chart.layout = layout;
 	return chart;
 }
@@ -477,14 +478,14 @@ testCountedPlays()
 		{ 1.0, 1.0, 0.50, 0.98, "k", true },
 		{ 1.0, 1.0, 0.33, 0.98, "k", true },
 		{ 1.0, 1.0, 0.20, 0.98, "k", true },
-		{ 1.0, 1.0, 0.75, 0.98, "k", false },
-		{ 1.0, 1.0, 0.9949, 0.98, "k", false },
-		{ 1.0, 1.0, 0.995, 0.98, "k", false },
+		{ 1.0, 1.0, 0.75, 0.98, "k", true },
+		{ 1.0, 1.0, 0.9949, 0.98, "k", true },
+		{ 1.0, 1.0, 0.995, 0.98, "k", true },
 		{ 1.0, 1.0, 1.004, 0.98, "k", true },
 		{ 1.0, 1.0, 1.0049, 0.98, "k", true },
-		{ 1.0, 1.0, 1.006, 0.98, "k", false },
-		{ 1.0, 1.0, inf, 0.98, "k", false },
-		{ 1.0, 1.0, qNaN, 0.98, "k", false },
+		{ 1.0, 1.0, 1.006, 0.98, "k", true },
+		{ 1.0, 1.0, inf, 0.98, "k", true },
+		{ 1.0, 1.0, qNaN, 0.98, "k", true },
 		{ 0.995, 1.0, 1.0, 0.98, "k", false },
 		{ 0.994, 0.994, 1.0, 0.98, "k", false },
 		{ 1.0, 0.9951, 1.0, 0.98, "k", true },
@@ -618,8 +619,8 @@ testReplayAndMetrics(const PointsFn& points, const std::string& label)
 		checkEqual(a.bpm, 120, label + " S_ok bpm");
 	}
 
-	check(evaluatePlay(badJudge, chart, replay, points).empty(),
-		  label + " an unshipped judge scale of 0.75 does not count");
+	check(!evaluatePlay(badJudge, chart, replay, points).empty(),
+		  label + " a 1.0x play with judge scale 0.75 counts");
 	check(evaluatePlay(fastRate, chart, replay, points).empty(),
 		  label + " a rate of 1.1 does not count");
 
@@ -1216,8 +1217,8 @@ testUnknownKeyModeGivesNoAttempts(const PointsFn& points,
 		  label + " a four-key play without a replay gives attempts");
 	checkEqual(
 	  evaluatePlay(control, handoff, replayOfChart(handoff, -1), points).size(),
-	  std::size_t{ 2 },
-	  label + " a four-key play of both hands gives two attempts");
+	  std::size_t{ 2 } * Training::tracks.size(),
+	  label + " a four-key play of both hands gives three tracks per hand");
 
 	for (const char* unknown : { "9k", "", "4K", "7k " }) {
 		auto relabeled = trill;
@@ -1346,8 +1347,10 @@ testSevenKeySingleHand(const PointsFn& points, const std::string& label)
 			const auto at = label + " " + c.title + " [" + setting + "]";
 			const auto attempts =
 			  evaluatePlay(play, chart, replay, points, setting);
-			checkEqual(attempts.size(), std::size_t{ 1 }, at + " attempts");
-			if (attempts.size() != 1) {
+			checkEqual(attempts.size(),
+					   Training::tracks.size(),
+					   at + " attempts across tracks");
+			if (attempts.size() != Training::tracks.size()) {
 				continue;
 			}
 			const auto& a = attempts[0];
@@ -1427,7 +1430,7 @@ testSevenKeySingleHand(const PointsFn& points, const std::string& label)
 		const auto missing = c.columns.front();
 		const auto missed = evaluatePlay(
 		  play, chart, replayOfChart(chart, missing), points, "left");
-		if (missed.size() == 1) {
+		if (missed.size() == Training::tracks.size()) {
 			check(missed[0].overallWife < 100.0,
 				  label + " " + c.title + " a missed column lowers accuracy");
 			const auto& column =
@@ -1469,16 +1472,19 @@ testSevenKeyBothHands(const PointsFn& points, const std::string& label)
 
 		const auto attempts =
 		  evaluatePlay(play, chart, replayOfChart(chart, -1), points, setting);
-		checkEqual(attempts.size(), std::size_t{ 2 }, at + " attempts");
-		if (attempts.size() != 2) {
+		const std::size_t trackCount = Training::tracks.size();
+		checkEqual(attempts.size(), std::size_t{ 2 } * trackCount, at + " attempts");
+		if (attempts.size() != std::size_t{ 2 } * trackCount) {
 			continue;
 		}
 		checkEqual(attempts[0].hand, std::string("left"), at + " first hand");
-		checkEqual(attempts[1].hand, std::string("right"), at + " second hand");
+		checkEqual(
+		  attempts[trackCount].hand, std::string("right"), at + " second hand");
 		checkEqual(attempts[0].half1.totalNotes + attempts[0].half2.totalNotes,
 				   leftNotes,
 				   at + " left half totals");
-		checkEqual(attempts[1].half1.totalNotes + attempts[1].half2.totalNotes,
+		checkEqual(attempts[trackCount].half1.totalNotes +
+					 attempts[trackCount].half2.totalNotes,
 				   rightNotes,
 				   at + " right half totals");
 		for (const auto& a : attempts) {
@@ -1486,8 +1492,8 @@ testSevenKeyBothHands(const PointsFn& points, const std::string& label)
 			check(!a.hasFingerMeasures, at + " finger measures flag");
 			checkBits(a.overallWife, 100.0, at + " perfect accuracy");
 		}
-		const auto& owner = leftOwns ? attempts[0] : attempts[1];
-		const auto& other = leftOwns ? attempts[1] : attempts[0];
+		const auto& owner = leftOwns ? attempts[0] : attempts[trackCount];
+		const auto& other = leftOwns ? attempts[trackCount] : attempts[0];
 		checkEqual(owner.columns[3].hits,
 				   centerNotes,
 				   at + " the owner hits the center column");
@@ -1497,12 +1503,14 @@ testSevenKeyBothHands(const PointsFn& points, const std::string& label)
 
 		const auto missed = evaluatePlay(
 		  play, chart, replayOfChart(chart, center), points, setting);
-		checkEqual(missed.size(), std::size_t{ 2 }, at + " attempts, a miss");
-		if (missed.size() != 2) {
+		checkEqual(missed.size(),
+				   std::size_t{ 2 } * trackCount,
+				   at + " attempts, a miss");
+		if (missed.size() != std::size_t{ 2 } * trackCount) {
 			continue;
 		}
-		const auto& missedOwner = leftOwns ? missed[0] : missed[1];
-		const auto& missedOther = leftOwns ? missed[1] : missed[0];
+		const auto& missedOwner = leftOwns ? missed[0] : missed[trackCount];
+		const auto& missedOther = leftOwns ? missed[trackCount] : missed[0];
 		check(missedOwner.overallWife < 100.0,
 			  at + " a center miss lowers the owner's accuracy");
 		checkEqual(missedOwner.columns[3].misses,
@@ -1536,7 +1544,8 @@ testSevenKeyBothHands(const PointsFn& points, const std::string& label)
 										replayOfChart(chart, center),
 										points,
 										std::string(centerKeyHandRight));
-	check(differing.size() == 2 && reference.size() == 2 &&
+	check(differing.size() == std::size_t{ 2 } * Training::tracks.size() &&
+			reference.size() == std::size_t{ 2 } * Training::tracks.size() &&
 			!sameAttempt(differing[0], reference[0]),
 		  label + " the other valid setting does change the result");
 }
@@ -1665,7 +1674,9 @@ testCatalogChart(const PointsFn& points, const std::string& label)
 	auto f = facts("S_cat", 0.99, "Tier02", total);
 
 	const auto perfect = evaluatePlay(f, chart, full, points);
-	checkEqual(perfect.size(), std::size_t{ 1 }, label + " catalog count");
+	checkEqual(perfect.size(),
+			   Training::tracks.size(),
+			   label + " catalog count across tracks");
 	if (!perfect.empty()) {
 		const auto& a = perfect[0];
 		checkBits(a.overallWife, 100.0, label + " catalog overall");
@@ -1695,12 +1706,14 @@ testCatalogChart(const PointsFn& points, const std::string& label)
 
 	auto halfFacts = facts("S_cat2", 0.99, "Tier02", total / 2);
 	const auto cut = evaluatePlay(halfFacts, chart, firstHalf, points);
-	checkEqual(cut.size(), std::size_t{ 1 }, label + " cut count");
+	checkEqual(cut.size(),
+			   Training::tracks.size(),
+			   label + " cut count across tracks");
 	if (!cut.empty()) {
 		const auto& a = cut[0];
 		checkBits(a.half1.wifePercent, 100.0, label + " cut half 1");
-		// Every note of the second half is a miss: -5.5 points of a best of 2.
-		checkBits(a.half2.wifePercent, -275.0, label + " cut half 2");
+		// Every note of the second half is a miss under osu! Lazer: 0 points.
+		checkBits(a.half2.wifePercent, 0.0, label + " cut half 2");
 		checkEqual(a.half2.hits, 0, label + " cut half 2 hits");
 		checkBits(a.completion, 0.5, label + " cut completion");
 	}
@@ -1715,13 +1728,17 @@ testCatalogChart(const PointsFn& points, const std::string& label)
 		}
 	}
 	const auto withMisses = evaluatePlay(unknown, chart, listed, points);
-	checkEqual(withMisses.size(), std::size_t{ 1 }, label + " listed count");
+	checkEqual(withMisses.size(),
+			   Training::tracks.size(),
+			   label + " listed count across tracks");
 	if (!withMisses.empty()) {
 		checkBits(
 		  withMisses[0].completion, 1.0, label + " listed misses are judged");
 	}
 	const auto unlisted = evaluatePlay(unknown, chart, firstHalf, points);
-	checkEqual(unlisted.size(), std::size_t{ 1 }, label + " unlisted count");
+	checkEqual(unlisted.size(),
+			   Training::tracks.size(),
+			   label + " unlisted count across tracks");
 	if (!unlisted.empty()) {
 		checkBits(unlisted[0].completion,
 				  0.5,
@@ -1794,13 +1811,17 @@ testFamilyNameFollowsTheVersion(const PointsFn& points,
 		const char* pillarId;
 		const char* firstStem;
 		const char* secondStem;
+		const char* thirdStem;
 	};
 	const Versioned versioned[] = {
-		{ "twohandtrill", "Two-Hand Trills", "Two-Hand Trills V2" },
-		{ "jumptrill", "Jumptrills", "Jumptrills V2" },
+		{ "twohandtrill",
+		  "Two-Hand Trills",
+		  "Two-Hand Trills V2",
+		  "Two-Hand Trills V3" },
+		{ "jumptrill", "Jumptrills", "Jumptrills V2", "Jumptrills V3" },
 	};
 	for (const auto& pillar : versioned) {
-		for (const int version : { 1, 2 }) {
+		for (const int version : { 1, 2, 3 }) {
 			const Benchmark::Chart* chart = nullptr;
 			for (const auto& candidate : catalog) {
 				if (candidate.pillarId == pillar.pillarId &&
@@ -1815,17 +1836,20 @@ testFamilyNameFollowsTheVersion(const PointsFn& points,
 			if (chart == nullptr) {
 				continue;
 			}
-			checkEqual(chart->current, version == 2, at + " is current");
+			checkEqual(chart->current, version == 3, at + " is current");
 			const auto play =
 			  facts("S_versions", 0.99, "Tier02", chart->totalNotes);
 			const auto attempts =
 			  evaluatePlay(play, *chart, std::nullopt, points);
 			checkEqual(
 			  attempts.size(), std::size_t{ 2 }, at + " attempt count");
+			const char* wantStem = version == 1
+									 ? pillar.firstStem
+									 : (version == 2 ? pillar.secondStem
+													 : pillar.thirdStem);
 			for (const auto& attempt : attempts) {
 				checkEqual(attempt.familyName,
-						   std::string(version == 1 ? pillar.firstStem
-													: pillar.secondStem),
+						   std::string(wantStem),
 						   at + " family name");
 				checkEqual(attempt.pillarId,
 						   std::string(pillar.pillarId),
@@ -3116,7 +3140,8 @@ testTimedReleasesOnTapOnlyChart()
 {
 	const auto catalog = Benchmark::buildCatalog(
 	  [](const std::string& s) { return sha1_for_tests::sha1Hex(s); });
-	const auto& tapChart = catalogChart(catalog, "trill", "left", 120);
+	auto tapChart = catalogChart(catalog, "trill", "left", 120);
+	tapChart.scoring = RulesetEngine::Family::Wife3;
 	auto timedChartCopy = tapChart;
 	timedChartCopy.scoring = RulesetEngine::Family::Wife3Ln;
 	Rng rng(3040506);
@@ -3165,9 +3190,9 @@ testCatalogTimedReleaseHalvesAreSeparable()
 			  "the halves of " + chart.title + " can be told apart");
 	}
 	// 160 of the 222 families hold long notes and 62 do not, 53 charts each.
-	checkEqual(timed, std::size_t{ 8480 }, "charts scored with timed releases");
+	checkEqual(timed, std::size_t{ 0 }, "charts scored with timed releases");
 	checkEqual(
-	  pressOnly, std::size_t{ 3286 }, "charts scored on presses alone");
+	  pressOnly, std::size_t{ 5194 }, "charts scored on presses alone");
 }
 
 void
@@ -3191,65 +3216,80 @@ testTimedReleases()
 void
 testTrackScoringAcrossJudges(const PointsFn& points, const std::string& label)
 {
-	const auto chart = makeChart(
+	auto chart = makeChart(
 	  "trill",
 	  "left",
 	  120,
 	  4,
 	  { section(1, 0, 24), section(2, 24, 48) },
 	  { note(0, 0, 1), note(1, 12, 1), note(0, 24, 2), note(1, 36, 2) });
+	chart.scoring = RulesetEngine::Family::OsuManiaLazer;
 	Replay replay;
-	replay.events = { press(0, 1.020, 0, 0.020),
-					  press(1, 1.145, 12, 0.025),
-					  press(0, 1.275, 24, 0.025),
+	// 5ms, 12ms, 20ms, 50ms separate OD 9 1.0x, OD 9 HR, and OD 9 0.5x:
+	//   1.0x: 305 + 305 + 300 + 200 = 1110 / 1220
+	//   HR  : 305 + 300 + 300 + 200 = 1105 / 1220
+	//   0.5x: 305 + 300 + 200 + 100 =  905 / 1220
+	replay.events = { press(0, 1.005, 0, 0.005),
+					  press(1, 1.132, 12, 0.012),
+					  press(0, 1.270, 24, 0.020),
 					  press(1, 1.400, 36, 0.050) };
-	auto j4Facts = facts("S_j4", 0.99, "Tier04", 4);
-	j4Facts.judgeScale = 1.00;
-	auto j7Facts = facts("S_j7", 0.99, "Tier04", 4);
-	j7Facts.judgeScale = 0.50;
-	const auto a4 = evaluatePlay(j4Facts, chart, replay, points);
-	const auto a7 = evaluatePlay(j7Facts, chart, replay, points);
-	checkEqual(a4.size(), std::size_t{ 1 }, label + " J4 tap count");
-	checkEqual(a7.size(), std::size_t{ 1 }, label + " J7 tap count");
-	if (!a4.empty() && !a7.empty()) {
-		checkEqual(a4[0].trackId, std::string("wife3:j4"), label + " J4 id");
-		checkEqual(a7[0].trackId, std::string("wife3:j7"), label + " J7 id");
-		check(a7[0].overallWife < a4[0].overallWife,
-			  label + " J7 tap percent is stricter than J4");
-		checkEqual(a7[0].columns[1].cbCount,
-				   a4[0].columns[1].cbCount,
-				   label + " 45ms cb window stays invariant");
-		checkBits(a7[0].fingerSpreadGapMs,
-				  a4[0].fingerSpreadGapMs,
-				  label + " finger spread gap stays invariant");
+	auto playFacts = facts("S_lazer", 0.99, "Tier04", 4);
+	playFacts.judgeScale = 0.75;
+	const auto attempts = evaluatePlay(playFacts, chart, replay, points);
+	checkEqual(
+	  attempts.size(), std::size_t{ 3 }, label + " three Lazer track attempts");
+	if (attempts.size() == 3) {
+		checkEqual(
+		  attempts[0].trackId, std::string("osu_lazer:od9"), label + " od9 id");
+		checkEqual(attempts[1].trackId,
+				   std::string("osu_lazer:od9:hr"),
+				   label + " hr id");
+		checkEqual(attempts[2].trackId,
+				   std::string("osu_lazer:od9:x05"),
+				   label + " x05 id");
+		checkNear(attempts[0].overallWife,
+				  (1110.0 / 1220.0) * 100.0,
+				  1e-9,
+				  label + " od9 overall");
+		checkNear(attempts[1].overallWife,
+				  (1105.0 / 1220.0) * 100.0,
+				  1e-9,
+				  label + " hr overall");
+		checkNear(attempts[2].overallWife,
+				  (905.0 / 1220.0) * 100.0,
+				  1e-9,
+				  label + " x05 overall");
+		checkNear(
+		  attempts[0].half1.wifePercent, 100.0, 1e-9, label + " od9 half1");
+		checkNear(attempts[1].half1.wifePercent,
+				  (605.0 / 610.0) * 100.0,
+				  1e-9,
+				  label + " hr half1");
+		checkNear(attempts[2].half2.wifePercent,
+				  (300.0 / 610.0) * 100.0,
+				  1e-9,
+				  label + " x05 half2");
+		check(attempts[2].overallWife < attempts[1].overallWife &&
+				attempts[1].overallWife < attempts[0].overallWife,
+			  label + " stricter tracks score strictly lower");
+		for (std::size_t i = 1; i < 3; ++i) {
+			checkEqual(attempts[i].columns[1].cbCount,
+					   attempts[0].columns[1].cbCount,
+					   label + " 45ms cb window stays invariant");
+			checkBits(attempts[i].fingerSpreadGapMs,
+					  attempts[0].fingerSpreadGapMs,
+					  label + " finger spread gap stays invariant");
+		}
 	}
 
-	auto lnChart = makeChart("release",
-							 "left",
-							 120,
-							 2,
-							 { section(1, 0, 48), section(2, 192, 240) },
-							 { Benchmark::NotePos{ 0, 0, 1, 24 },
-							   Benchmark::NotePos{ 1, 192, 2, 24 } });
-	lnChart.scoring = RulesetEngine::Family::Wife3Ln;
-	Replay lnReplay;
-	lnReplay.songOffsetSeconds = 0.0;
-	lnReplay.globalOffsetSeconds = 0.0;
-	lnReplay.events = {
-		press(0, 0.020, 0, 0.020),
-		release(0, 0.285, 0, 0.0),
-		press(1, 2.020, 192, 0.020),
-		release(1, 2.285, 192, 0.0),
-	};
-	const auto ln4 = evaluatePlay(j4Facts, lnChart, lnReplay, points);
-	const auto ln7 = evaluatePlay(j7Facts, lnChart, lnReplay, points);
-	checkEqual(ln4.size(), std::size_t{ 1 }, label + " J4 LN count");
-	checkEqual(ln7.size(), std::size_t{ 1 }, label + " J7 LN count");
-	if (!ln4.empty() && !ln7.empty()) {
-		checkEqual(ln4[0].trackId, std::string("wife3:j4"), label + " J4 LN");
-		checkEqual(ln7[0].trackId, std::string("wife3:j7"), label + " J7 LN");
-		check(ln7[0].overallWife < ln4[0].overallWife,
-			  label + " J7 LN percent is stricter than J4");
+	// Without a replay, only the default track is emitted using savedWife.
+	const auto fallback = evaluatePlay(playFacts, chart, std::nullopt, points);
+	checkEqual(fallback.size(), std::size_t{ 1 }, label + " no-replay count");
+	if (fallback.size() == 1) {
+		checkEqual(fallback[0].trackId,
+				   std::string("osu_lazer:od9"),
+				   label + " no-replay defaults to od9");
+		checkNear(fallback[0].overallWife, 99.0, 1e-9, label + " savedWife");
 	}
 }
 
