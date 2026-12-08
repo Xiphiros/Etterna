@@ -29,6 +29,11 @@ constexpr std::string_view groupChordJacks = "chordjacks";
 constexpr std::string_view groupRolls = "rolls";
 constexpr std::string_view groupHandsTrade = "handstrade";
 
+constexpr std::string_view groupReleases = "releases";
+constexpr std::string_view groupHolding = "holding";
+constexpr std::string_view groupLegato = "legato";
+constexpr std::string_view groupInverse = "inverse";
+
 // The full routine of a key mode: pillars in play order. A pillar with a left
 // and a right chart gives two steps, left first; a pillar with one chart for
 // both hands gives one.
@@ -81,6 +86,81 @@ constexpr std::array<SlotDef, 21> sevenKeySlots = { {
   { groupHandsTrade, pillarJumpStream7k, true },
 } };
 
+constexpr std::array<SlotDef, 28> fourKeyLongNoteSlots = { {
+  { groupReleases, pillarRelease, false },
+  { groupReleases, pillarLongChord, false },
+  { groupReleases, pillarStaggeredRelease, false },
+  { groupReleases, pillarStaggeredPress, false },
+  { groupReleases, pillarStaggeredEnds, true },
+  { groupHolding, pillarHoldAndTap, false },
+  { groupHolding, pillarChordOneStays, false },
+  { groupHolding, pillarHoldInsideHold, false },
+  { groupHolding, pillarOuterKeysHeld, true },
+  { groupHolding, pillarOneHandHolds, true },
+  { groupLegato, pillarHoldAgain, false },
+  { groupLegato, pillarTapIntoHold, false },
+  { groupLegato, pillarTapAfterHold, false },
+  { groupLegato, pillarHoldHandoff, false },
+  { groupLegato, pillarTapOnRelease, false },
+  { groupLegato, pillarOverlap, false },
+  { groupLegato, pillarLineAcross, true },
+  { groupInverse, pillarInverseTrill, false },
+  { groupInverse, pillarInverseTwoHandTrill, true },
+  { groupInverse, pillarInverseTriples, false },
+  { groupInverse, pillarInverseDouble, false },
+  { groupInverse, pillarInverseParadiddle, false },
+  { groupInverse, pillarInverseAnchor, true },
+  { groupInverse, pillarInverseBracket, false },
+  { groupInverse, pillarInverseJumptrill, true },
+  { groupInverse, pillarInverseChordRoll, true },
+  { groupInverse, pillarInverseChordJack, true },
+  { groupInverse, pillarInverseHandoff, true },
+} };
+
+constexpr std::array<SlotDef, 41> sevenKeyLongNoteSlots = { {
+  { groupReleases, pillarRelease7k, false },
+  { groupReleases, pillarLongChord7k, false },
+  { groupReleases, pillarStaggeredRelease7k, false },
+  { groupReleases, pillarStaggeredPress7k, false },
+  { groupReleases, pillarStaggeredEnds7k, true },
+  { groupHolding, pillarHoldAndTap7k, false },
+  { groupHolding, pillarChordOneStays7k, false },
+  { groupHolding, pillarHoldOneTrillTwo7k, false },
+  { groupHolding, pillarHoldTwoTapOne7k, false },
+  { groupHolding, pillarHoldInsideHold7k, false },
+  { groupHolding, pillarOuterKeysHeld7k, true },
+  { groupHolding, pillarOneHandHolds7k, true },
+  { groupLegato, pillarHoldAgain7k, false },
+  { groupLegato, pillarTapIntoHold7k, false },
+  { groupLegato, pillarTapAfterHold7k, false },
+  { groupLegato, pillarHoldHandoff7k, false },
+  { groupLegato, pillarTapOnRelease7k, false },
+  { groupLegato, pillarOverlap7k, false },
+  { groupLegato, pillarOverlapRoll7k, false },
+  { groupLegato, pillarLineAcross7k, true },
+  { groupInverse, pillarInverseTrill7k, false },
+  { groupInverse, pillarInverseTwoHandTrill7k, true },
+  { groupInverse, pillarInverseSplitJumptrill7k, true },
+  { groupInverse, pillarInverseRotatingAnchor7k, false },
+  { groupInverse, pillarInverseThumbAnchor7k, true },
+  { groupInverse, pillarInverseBracket7k, false },
+  { groupInverse, pillarInverseTwoHandBracket7k, true },
+  { groupInverse, pillarInverseBracketOther7k, false },
+  { groupInverse, pillarInverseJackStays7k, false },
+  { groupInverse, pillarInverseJackPairs7k, false },
+  { groupInverse, pillarInverseChordLadder7k, true },
+  { groupInverse, pillarInverseThreeKeySlide7k, true },
+  { groupInverse, pillarInverseThumbBlocks7k, true },
+  { groupInverse, pillarInversePairsAlone7k, true },
+  { groupInverse, pillarInverseRoll7k, true },
+  { groupInverse, pillarInverseRollEveryOther7k, true },
+  { groupInverse, pillarInverseFullStair7k, true },
+  { groupInverse, pillarInverseChordRoll7k, true },
+  { groupInverse, pillarInverseJumpHands7k, true },
+  { groupInverse, pillarInverseJumpOuter7k, true },
+  { groupInverse, pillarInverseJumpStream7k, true },
+} };
+
 // The routines a player can start. A routine is the steps of the full routine
 // of its key mode that match its group and hand, in the order of the full
 // routine; an empty group or hand accepts every step. A new routine that is a
@@ -111,27 +191,74 @@ constexpr std::array<RoutineDef, 7> sevenKeyRoutines = { {
   { groupHandsTrade, groupHandsTrade, {} },
 } };
 
-// What one key mode lists. byLayout says where its progress is: a four-key
-// pillar has one progress entry; a seven-key pillar is read through a layout
-// entry (layoutPillarDefs).
+constexpr std::array<RoutineDef, 5> longNoteRoutines = { {
+  { fullRoutineId, {}, {} },
+  { groupReleases, groupReleases, {} },
+  { groupHolding, groupHolding, {} },
+  { groupLegato, groupLegato, {} },
+  { groupInverse, groupInverse, {} },
+} };
+
+enum class ProgressSource
+{
+	Pillars,
+	LayoutPillars,
+	UnratedPillars,
+};
+
 struct KeyModeRoutines
 {
 	std::string_view keyMode;
+	std::string_view set;
 	std::span<const SlotDef> slots;
 	std::span<const RoutineDef> routines;
-	bool byLayout;
+	ProgressSource source;
+	RulesetEngine::Family scoring;
 };
 
-const std::array<KeyModeRoutines, 2> keyModeTable = { {
-  { Benchmark::fourKeyModeId, fourKeySlots, fourKeyRoutines, false },
-  { Benchmark::sevenKeyModeId, sevenKeySlots, sevenKeyRoutines, true },
+const std::array<KeyModeRoutines, 4> keyModeTable = { {
+  { Benchmark::fourKeyModeId,
+	tapRoutineSetId,
+	fourKeySlots,
+	fourKeyRoutines,
+	ProgressSource::Pillars,
+	RulesetEngine::Family::Wife3 },
+  { Benchmark::sevenKeyModeId,
+	tapRoutineSetId,
+	sevenKeySlots,
+	sevenKeyRoutines,
+	ProgressSource::LayoutPillars,
+	RulesetEngine::Family::Wife3 },
+  { Benchmark::fourKeyModeId,
+	longNoteRoutineSetId,
+	fourKeyLongNoteSlots,
+	longNoteRoutines,
+	ProgressSource::UnratedPillars,
+	RulesetEngine::Family::Wife3Ln },
+  { Benchmark::sevenKeyModeId,
+	longNoteRoutineSetId,
+	sevenKeyLongNoteSlots,
+	longNoteRoutines,
+	ProgressSource::UnratedPillars,
+	RulesetEngine::Family::Wife3Ln },
 } };
 
 auto
-findKeyModeRoutines(std::string_view keyMode) -> const KeyModeRoutines*
+canonicalRoutineSet(std::string_view set) -> std::string_view
 {
+	if (set == "longnote") {
+		return longNoteRoutineSetId;
+	}
+	return set;
+}
+
+auto
+findKeyModeRoutines(std::string_view keyMode, std::string_view set)
+  -> const KeyModeRoutines*
+{
+	const auto targetSet = canonicalRoutineSet(set);
 	for (const KeyModeRoutines& mode : keyModeTable) {
-		if (mode.keyMode == keyMode) {
+		if (mode.keyMode == keyMode && mode.set == targetSet) {
 			return &mode;
 		}
 	}
@@ -173,8 +300,16 @@ entryOf(const KeyModeRoutines& mode,
 		std::string_view pillar,
 		std::string_view setting) -> EntryRef
 {
-	if (mode.byLayout) {
+	if (mode.source == ProgressSource::LayoutPillars) {
 		for (const LayoutPillarDef& def : layoutPillarDefs) {
+			if (def.keyMode == mode.keyMode && def.pillarId == pillar &&
+				(def.centerKeyHand.empty() || def.centerKeyHand == setting)) {
+				return { layoutPillarId(def.pillarId, def.centerKeyHand),
+						 def.centerKeyHand };
+			}
+		}
+	} else if (mode.source == ProgressSource::UnratedPillars) {
+		for (const UnratedPillarDef& def : unratedPillarDefs) {
 			if (def.keyMode == mode.keyMode && def.pillarId == pillar &&
 				(def.centerKeyHand.empty() || def.centerKeyHand == setting)) {
 				return { layoutPillarId(def.pillarId, def.centerKeyHand),
@@ -586,9 +721,10 @@ buildDailySteps(const EvaluationResult& result,
 				std::string_view playDay,
 				int dayStartHour,
 				std::string_view keyMode,
-				std::string_view centerKeyHand) -> std::vector<RoutineStep>
+				std::string_view centerKeyHand,
+				std::string_view set) -> std::vector<RoutineStep>
 {
-	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode);
+	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode, set);
 	if (!mode) {
 		return {};
 	}
@@ -597,67 +733,68 @@ buildDailySteps(const EvaluationResult& result,
 	  isLocalDate(playDay) ? playDay : std::string_view();
 	const std::vector<ScoreAttempt> noAttempts;
 	const std::vector<PillarSummary>& summaries =
-	  mode->byLayout ? result.layoutPillars : result.pillars;
+	  mode->source == ProgressSource::UnratedPillars  ? result.unratedPillars
+	  : mode->source == ProgressSource::LayoutPillars ? result.layoutPillars
+													  : result.pillars;
 	const auto& attemptsById =
-	  mode->byLayout ? result.attemptsByLayout : result.attemptsByPillar;
+	  mode->source == ProgressSource::UnratedPillars  ? result.attemptsByUnrated
+	  : mode->source == ProgressSource::LayoutPillars ? result.attemptsByLayout
+													  : result.attemptsByPillar;
+	const double passGoal = passThresholdsFor(mode->scoring).cleanPass;
 
 	std::vector<RoutineStep> steps;
 	const auto addStep = [&](const SlotDef& slot,
 							 std::string_view hand,
 							 int workingBpm,
 							 const EntryRef& entry) {
-		  RoutineStep step;
-		  step.fullIndex = static_cast<int>(steps.size());
-		  step.group = std::string(slot.group);
-		  step.pillarId = std::string(slot.pillar);
-		  step.hand = std::string(hand);
-		  step.workingBpm = workingBpm;
+		RoutineStep step;
+		step.fullIndex = static_cast<int>(steps.size());
+		step.group = std::string(slot.group);
+		step.pillarId = std::string(slot.pillar);
+		step.hand = std::string(hand);
+		step.workingBpm = workingBpm;
+		step.passGoalPercent = passGoal;
 
-		  const StepScope scope{
-			mode->keyMode, slot.pillar, hand, entry.owner
-		  };
-		  const auto list = attemptsById.find(entry.id);
-		  const std::vector<ScoreAttempt>& attempts =
-			list == attemptsById.end() ? noAttempts : list->second;
+		const StepScope scope{ mode->keyMode, slot.pillar, hand, entry.owner };
+		const auto list = attemptsById.find(entry.id);
+		const std::vector<ScoreAttempt>& attempts =
+		  list == attemptsById.end() ? noAttempts : list->second;
 
-		  // A counted pass today makes the step that pass's chart, wherever the
-		  // hand's working tempo has moved since.
-		  const Benchmark::Chart* chart = latestPassedChartToday(
-			attempts, catalog, scope, today, dayStartHour);
-		  step.passedToday = chart != nullptr;
-		  // Without a pass, a counted miss today makes the step that miss's
-		  // chart, wherever the hand's working tempo has moved since.
-		  if (!chart) {
-			  chart = latestChartTodayWhere(
-				attempts, catalog, scope, today, dayStartHour, isMissAttempt);
-			  step.missedToday = chart != nullptr;
-		  }
-		  step.countedPlayToday =
-			step.passedToday || step.missedToday ||
-			latestChartTodayWhere(attempts,
-								  catalog,
-								  scope,
-								  today,
-								  dayStartHour,
-								  isCountedAttempt) != nullptr;
-		  if (!chart) {
-			  chart = findChartFor(catalog, scope, workingBpm);
-		  }
-		  step.bpm = chart ? chart->bpm : workingBpm;
-		  if (chart) {
-			  step.chartFound = true;
-			  step.chartKey = chart->chartKey;
-			  step.title = chart->title;
-			  step.durationSec = chartDurationSec(*chart);
-		  }
+		// A counted pass today makes the step that pass's chart, wherever the
+		// hand's working tempo has moved since.
+		const Benchmark::Chart* chart =
+		  latestPassedChartToday(attempts, catalog, scope, today, dayStartHour);
+		step.passedToday = chart != nullptr;
+		// Without a pass, a counted miss today makes the step that miss's
+		// chart, wherever the hand's working tempo has moved since.
+		if (!chart) {
+			chart = latestChartTodayWhere(
+			  attempts, catalog, scope, today, dayStartHour, isMissAttempt);
+			step.missedToday = chart != nullptr;
+		}
+		step.countedPlayToday =
+		  step.passedToday || step.missedToday ||
+		  latestChartTodayWhere(
+			attempts, catalog, scope, today, dayStartHour, isCountedAttempt) !=
+			nullptr;
+		if (!chart) {
+			chart = findChartFor(catalog, scope, workingBpm);
+		}
+		step.bpm = chart ? chart->bpm : workingBpm;
+		if (chart) {
+			step.chartFound = true;
+			step.chartKey = chart->chartKey;
+			step.title = chart->title;
+			step.durationSec = chartDurationSec(*chart);
+		}
 
-		  const TodayActivity activity = todayActivityOfChart(
-			attempts, step.chartKey, hand, today, dayStartHour);
-		  step.playedToday = activity.played;
-		  step.bestWifeLeftToday = activity.bestWifeLeft;
-		  step.bestWifeRightToday = activity.bestWifeRight;
-		  steps.push_back(std::move(step));
-	  };
+		const TodayActivity activity = todayActivityOfChart(
+		  attempts, step.chartKey, hand, today, dayStartHour);
+		step.playedToday = activity.played;
+		step.bestWifeLeftToday = activity.bestWifeLeft;
+		step.bestWifeRightToday = activity.bestWifeRight;
+		steps.push_back(std::move(step));
+	};
 
 	for (const SlotDef& slot : mode->slots) {
 		const EntryRef entry = entryOf(*mode, slot.pillar, setting);
@@ -690,10 +827,11 @@ buildDailySteps(const EvaluationResult& result,
 }
 
 auto
-routineIds(std::string_view keyMode) -> std::vector<std::string_view>
+routineIds(std::string_view keyMode, std::string_view set)
+  -> std::vector<std::string_view>
 {
 	std::vector<std::string_view> ids;
-	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode);
+	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode, set);
 	if (!mode) {
 		return ids;
 	}
@@ -707,10 +845,11 @@ routineIds(std::string_view keyMode) -> std::vector<std::string_view>
 auto
 stepsOfRoutine(std::string_view id,
 			   const std::vector<RoutineStep>& fullSteps,
-			   std::string_view keyMode) -> std::vector<RoutineStep>
+			   std::string_view keyMode,
+			   std::string_view set) -> std::vector<RoutineStep>
 {
 	std::vector<RoutineStep> steps;
-	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode);
+	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode, set);
 	const RoutineDef* def = mode ? findRoutine(*mode, id) : nullptr;
 	if (!def) {
 		return steps;
@@ -727,12 +866,13 @@ stepsOfRoutine(std::string_view id,
 auto
 summarizeRoutine(std::string_view id,
 				 const std::vector<RoutineStep>& fullSteps,
-				 std::string_view keyMode) -> RoutineSummary
+				 std::string_view keyMode,
+				 std::string_view set) -> RoutineSummary
 {
 	RoutineSummary summary;
 	summary.id = std::string(id);
 	const std::vector<RoutineStep> steps =
-	  stepsOfRoutine(id, fullSteps, keyMode);
+	  stepsOfRoutine(id, fullSteps, keyMode, set);
 	summary.stepCount = static_cast<int>(steps.size());
 	double total = 0.0;
 	double remaining = 0.0;
@@ -757,16 +897,17 @@ summarizeRoutine(std::string_view id,
 
 auto
 summarizeRoutines(const std::vector<RoutineStep>& fullSteps,
-				  std::string_view keyMode) -> std::vector<RoutineSummary>
+				  std::string_view keyMode,
+				  std::string_view set) -> std::vector<RoutineSummary>
 {
 	std::vector<RoutineSummary> summaries;
-	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode);
+	const KeyModeRoutines* mode = findKeyModeRoutines(keyMode, set);
 	if (!mode) {
 		return summaries;
 	}
 	summaries.reserve(mode->routines.size());
 	for (const RoutineDef& def : mode->routines) {
-		summaries.push_back(summarizeRoutine(def.id, fullSteps, keyMode));
+		summaries.push_back(summarizeRoutine(def.id, fullSteps, keyMode, set));
 	}
 	return summaries;
 }
