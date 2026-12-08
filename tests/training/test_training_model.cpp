@@ -623,28 +623,18 @@ testCatalogAgreement()
 		for (std::string_view id : pillarIds) {
 			knownPillar = knownPillar || family.pillarId == id;
 		}
-		bool unratedPillar = false;
-		for (const UnratedPillarDef& def : unratedPillarDefs) {
-			unratedPillar = unratedPillar || family.pillarId == def.pillarId;
-		}
-		// The pillar list holds the rated four-key pillars only, so the other
-		// families must stay out of it: the seven-key families count in the
-		// layout entries (testLayoutEntriesAgreeWithTheCatalog) and the
-		// families that hold long notes in the unrated entries
-		// (testUnratedEntriesAgreeWithTheCatalog).
-		const bool holdsLongNotes =
-		  family.scoring == RulesetEngine::Family::Wife3Ln;
-		if (family.keyMode == Benchmark::fourKeyModeId && !holdsLongNotes) {
+		// The pillar list holds the rated four-key pillars only; seven-key
+		// families count in the layout entries
+		// (testLayoutEntriesAgreeWithTheCatalog).
+		check(family.scoring == RulesetEngine::Family::OsuManiaLazer,
+			  "family " + family.titleStem + " scores as OsuManiaLazer");
+		if (family.keyMode == Benchmark::fourKeyModeId) {
 			check(knownPillar, "pillar of " + family.titleStem + " is known");
 		} else {
 			check(!knownPillar,
 				  "the pillar list does not hold the pillar of " +
 					family.titleStem);
 		}
-		checkEqual(unratedPillar,
-				   holdsLongNotes,
-				   "the unrated entries hold the pillar of " +
-					 family.titleStem + " exactly when it holds long notes");
 		// A family played by both hands yields one attempt per hand.
 		check(family.hand == handLeft || family.hand == handRight ||
 				family.hand == handBoth,
@@ -4815,10 +4805,9 @@ checkSameAttempts(const std::vector<ScoreAttempt>& got,
 void
 testLayoutEntriesAgreeWithTheCatalog()
 {
-	for (const Benchmark::FamilyDef& family : Benchmark::families()) {
-		// The families that hold long notes have unrated entries.
-		if (family.keyMode == Benchmark::fourKeyModeId ||
-			family.scoring == RulesetEngine::Family::Wife3Ln) {
+	const auto& allFamilies = Benchmark::families();
+	for (const Benchmark::FamilyDef& family : allFamilies) {
+		if (family.keyMode == Benchmark::fourKeyModeId) {
 			continue;
 		}
 		int entries = 0;
@@ -4840,9 +4829,10 @@ testLayoutEntriesAgreeWithTheCatalog()
 		int right = 0;
 		int both = 0;
 		int other = 0;
-		for (const Benchmark::FamilyDef& family : Benchmark::families()) {
+		for (const Benchmark::FamilyDef& family : allFamilies) {
 			if (family.pillarId != def.pillarId ||
-				family.centerKeyHand != def.centerKeyHand) {
+				family.centerKeyHand != def.centerKeyHand ||
+				!Benchmark::isCurrentVersion(allFamilies, family)) {
 				continue;
 			}
 			if (family.hand == handLeft) {
@@ -5037,9 +5027,6 @@ testAddedTapPillarsRoute()
 		for (const PillarSummary& p : r.layoutPillars) {
 			checkEqual(p.totalAttempts, 0, std::string(id) + " not in layouts");
 		}
-		for (const PillarSummary& p : r.unratedPillars) {
-			checkEqual(p.totalAttempts, 0, std::string(id) + " not unrated");
-		}
 	}
 
 	// Each owner of a seven-key tap pillar has its own entry and its own
@@ -5084,9 +5071,6 @@ testAddedTapPillarsRoute()
 					  entry + " rating under the " + hand + " setting");
 		}
 		for (const PillarSummary& p : r.pillars) {
-			checkEqual(p.totalAttempts, 0, entry + " not in " + p.id);
-		}
-		for (const PillarSummary& p : r.unratedPillars) {
 			checkEqual(p.totalAttempts, 0, entry + " not in " + p.id);
 		}
 	}
@@ -5853,9 +5837,9 @@ testPassThresholdSets()
 			  "another family reads the tap set");
 	}
 
-	// A default attempt is scored on presses alone.
-	check(ScoreAttempt().scoring == RulesetEngine::Family::Wife3,
-		  "a default attempt has the Wife3 scoring");
+	// A default attempt is scored on presses alone with osu! Lazer.
+	check(ScoreAttempt().scoring == RulesetEngine::Family::OsuManiaLazer,
+		  "a default attempt has the OsuManiaLazer scoring");
 
 	// The two sets keep the order the rules rely on.
 	for (const PassThresholds& set : { tap, timed }) {
@@ -6416,615 +6400,23 @@ testPassThresholdsDoNotDependOnThePillar()
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Unrated entries. The long note pillars keep the progress of a rated pillar
-// and have no rating; an attempt of theirs counts in the entry of its pillar
-// and center-key hand.
 
-// The ids are spelled out here, apart from the constants, so a misspelt id or a
-// changed order fails this check.
-const char* const unratedIds[] = {
-	"release",
-	"longchord",
-	"staggeredrelease",
-	"staggeredpress",
-	"staggeredends",
-	"release7k-center-left",
-	"release7k-center-right",
-	"longchord7k-center-left",
-	"longchord7k-center-right",
-	"staggeredrelease7k-center-left",
-	"staggeredrelease7k-center-right",
-	"staggeredpress7k-center-left",
-	"staggeredpress7k-center-right",
-	"staggeredends7k-center-left",
-	"staggeredends7k-center-right",
-	"holdandtap",
-	"chordonestays",
-	"holdinsidehold",
-	"outerkeysheld",
-	"onehandholds",
-	"holdagain",
-	"tapintohold",
-	"tapafterhold",
-	"holdhandoff",
-	"taponrelease",
-	"overlap",
-	"lineacross",
-	"invtrill",
-	"invtwohandtrill",
-	"invtriples",
-	"invdouble",
-	"invparadiddle",
-	"invanchor",
-	"invbracket",
-	"invjumptrill",
-	"invchordroll",
-	"invchordjack",
-	"invhandoff",
-	"holdandtap7k-center-left",
-	"holdandtap7k-center-right",
-	"chordonestays7k-center-left",
-	"chordonestays7k-center-right",
-	"holdonetrilltwo7k-center-left",
-	"holdonetrilltwo7k-center-right",
-	"holdtwotapone7k-center-left",
-	"holdtwotapone7k-center-right",
-	"holdinsidehold7k-center-left",
-	"holdinsidehold7k-center-right",
-	"outerkeysheld7k-center-left",
-	"outerkeysheld7k-center-right",
-	"onehandholds7k-center-left",
-	"onehandholds7k-center-right",
-	"holdagain7k-center-left",
-	"holdagain7k-center-right",
-	"tapintohold7k-center-left",
-	"tapintohold7k-center-right",
-	"tapafterhold7k-center-left",
-	"tapafterhold7k-center-right",
-	"holdhandoff7k-center-left",
-	"holdhandoff7k-center-right",
-	"taponrelease7k-center-left",
-	"taponrelease7k-center-right",
-	"overlap7k-center-left",
-	"overlap7k-center-right",
-	"overlaproll7k-center-left",
-	"overlaproll7k-center-right",
-	"lineacross7k",
-	"invtrill7k-center-left",
-	"invtrill7k-center-right",
-	"invtwohandtrill7k-center-left",
-	"invtwohandtrill7k-center-right",
-	"invsplitjumptrill7k-center-left",
-	"invsplitjumptrill7k-center-right",
-	"invrotatinganchor7k-center-left",
-	"invrotatinganchor7k-center-right",
-	"invthumbanchor7k",
-	"invbracket7k-center-left",
-	"invbracket7k-center-right",
-	"invtwohandbracket7k",
-	"invbracketother7k-center-left",
-	"invbracketother7k-center-right",
-	"invjackstays7k-center-left",
-	"invjackstays7k-center-right",
-	"invjackpairs7k-center-left",
-	"invjackpairs7k-center-right",
-	"invchordladder7k",
-	"invthreekeyslide7k",
-	"invthumbblocks7k",
-	"invpairsalone7k-center-left",
-	"invpairsalone7k-center-right",
-	"invroll7k",
-	"invrolleveryother7k",
-	"invfullstair7k",
-	"invchordroll7k",
-	"invjumphands7k-center-left",
-	"invjumphands7k-center-right",
-	"invjumpouter7k",
-	"invjumpstream7k",
-};
-constexpr std::size_t unratedEntryCount = 98;
-// The first fifteen entries are the first long note pillars; the tests of the
-// rules read those.
-constexpr std::size_t firstUnratedEntryCount = 15;
 
-const PillarSummary&
-unratedById(const EvaluationResult& r, std::string_view id)
-{
-	for (const PillarSummary& p : r.unratedPillars) {
-		if (p.id == id) {
-			return p;
-		}
-	}
-	check(false, "unrated entry not found: " + std::string(id));
-	return r.unratedPillars.front();
-}
 
-const std::vector<ScoreAttempt>&
-unratedAttemptsOf(const EvaluationResult& r, std::string_view id)
-{
-	static const std::vector<ScoreAttempt> none;
-	const auto it = r.attemptsByUnrated.find(std::string(id));
-	if (it == r.attemptsByUnrated.end()) {
-		check(false, "unrated attempt list not found: " + std::string(id));
-		return none;
-	}
-	return it->second;
-}
 
-const ScoreAttempt&
-unratedPlayByKey(const EvaluationResult& r,
-				 std::string_view id,
-				 const std::string& key)
-{
-	static const ScoreAttempt none;
-	for (const ScoreAttempt& a : unratedAttemptsOf(r, id)) {
-		if (a.scoreKey == key) {
-			return a;
-		}
-	}
-	check(false, "unrated play not found: " + key);
-	return none;
-}
 
-// One play of a long note chart of an entry, scored with timed releases. An
-// entry is an index into unratedPillarDefs.
-ScoreAttempt
-unratedAttempt(std::size_t entry,
-			   std::string_view hand,
-			   int bpm,
-			   const std::string& dateTime,
-			   const std::string& key,
-			   double wife)
-{
-	const UnratedPillarDef& def = unratedPillarDefs[entry];
-	ScoreAttempt a =
-	  def.keyMode == "7k"
-		? layoutAttempt(
-			def.pillarId, def.centerKeyHand, hand, bpm, dateTime, key, wife)
-		: makeAttempt(def.pillarId, hand, bpm, dateTime, key, wife);
-	a.scoring = RulesetEngine::Family::Wife3Ln;
-	return a;
-}
 
-// A script of plays on the unrated entries, one second apart, on one play day
-// until nextDay() is called.
-struct UnratedScript
-{
-	std::vector<ScoreAttempt> plays;
-	std::int64_t at = epochSeconds(2026, 3, 1, 10, 0, 0);
 
-	ScoreAttempt& play(std::size_t entry,
-					   std::string_view hand,
-					   int bpm,
-					   double wife,
-					   const std::string& key)
-	{
-		plays.push_back(
-		  unratedAttempt(entry, hand, bpm, formatTime(at), key, wife));
-		at += 1;
-		return plays.back();
-	}
 
-	void nextDay() { at += 24 * 3600; }
 
-	// Both hands of the entry climb from the lowest tempo to bpm, one play
-	// each per step at exactly the fast-track number of the timed release set,
-	// which the tap set would not even pass.
-	void climbTo(std::size_t entry, int bpm)
-	{
-		for (int b = minBpm; b < bpm; b += bpmStep) {
-			play(entry,
-				 handLeft,
-				 b,
-				 timedReleaseFastTrackWifeMin,
-				 sformat("UL%zu_%d", entry, b));
-			play(entry,
-				 handRight,
-				 b,
-				 timedReleaseFastTrackWifeMin,
-				 sformat("UR%zu_%d", entry, b));
-		}
-	}
-};
 
-void
-testUnratedEntryIds()
-{
-	checkEqual(
-	  unratedPillarDefs.size(), unratedEntryCount, "unrated entry count");
-	checkEqual(sizeof unratedIds / sizeof unratedIds[0],
-			   unratedEntryCount,
-			   "spelled out unrated ids");
-	for (std::size_t i = 0;
-		 i < unratedPillarDefs.size() && i < unratedEntryCount;
-		 ++i) {
-		const UnratedPillarDef& def = unratedPillarDefs[i];
-		const std::string id = layoutPillarId(def.pillarId, def.centerKeyHand);
-		checkEqual(
-		  id, std::string(unratedIds[i]), sformat("unrated id %zu", i));
-		check(def.keyMode == "4k" || def.keyMode == "7k",
-			  "key mode of unrated entry " + id);
-		// A four-key entry has no owner of the center key; a seven-key entry
-		// names one, or none when its charts depend on none.
-		check(def.keyMode == "4k"
-				? def.centerKeyHand.empty()
-				: (def.centerKeyHand.empty() || def.centerKeyHand == "left" ||
-				   def.centerKeyHand == "right"),
-			  "center-key hand of unrated entry " + id);
-		checkEqual(std::string(def.centerKeyHand),
-				   ownerOfSpelledId(unratedIds[i]),
-				   "center-key hand of unrated entry " + id + " as spelled");
-		for (std::string_view pillar : pillarIds) {
-			check(id != pillar,
-				  "unrated id " + id + " is not a rated pillar id");
-		}
-		for (const char* layoutId : layoutIds) {
-			check(id != layoutId, "unrated id " + id + " is not a layout id");
-		}
-		for (std::size_t j = 0; j < i; ++j) {
-			check(id != unratedIds[j], "unrated id " + id + " is unique");
-		}
-	}
-}
 
-// The entry table and the catalog describe the same long note families: each
-// family maps to exactly one entry, an entry holds either one left and one
-// right family or one family of both hands, and no entry holds a tap family.
-void
-testUnratedEntriesAgreeWithTheCatalog()
-{
-	for (const Benchmark::FamilyDef& family : Benchmark::families()) {
-		int entries = 0;
-		for (const UnratedPillarDef& def : unratedPillarDefs) {
-			if (family.pillarId == def.pillarId &&
-				family.centerKeyHand == def.centerKeyHand) {
-				++entries;
-				checkEqual(family.keyMode,
-						   std::string(def.keyMode),
-						   "unrated entry key mode of " + family.titleStem);
-			}
-		}
-		const bool holdsLongNotes =
-		  family.scoring == RulesetEngine::Family::Wife3Ln;
-		checkEqual(entries,
-				   holdsLongNotes ? 1 : 0,
-				   "unrated entries of " + family.titleStem);
-	}
 
-	for (const UnratedPillarDef& def : unratedPillarDefs) {
-		const std::string id = layoutPillarId(def.pillarId, def.centerKeyHand);
-		int left = 0;
-		int right = 0;
-		int both = 0;
-		int other = 0;
-		for (const Benchmark::FamilyDef& family : Benchmark::families()) {
-			if (family.pillarId != def.pillarId ||
-				family.centerKeyHand != def.centerKeyHand) {
-				continue;
-			}
-			check(family.scoring == RulesetEngine::Family::Wife3Ln,
-				  "entry " + id + " holds only long note families");
-			if (family.hand == handLeft) {
-				++left;
-			} else if (family.hand == handRight) {
-				++right;
-			} else if (family.hand == handBoth) {
-				++both;
-			} else {
-				++other;
-			}
-		}
-		checkEqual(other, 0, "entry " + id + " families of another hand");
-		const bool pair = left == 1 && right == 1 && both == 0;
-		const bool together = left == 0 && right == 0 && both == 1;
-		check(pair || together,
-			  "entry " + id + " holds a pair or a family of both hands");
-	}
-}
 
-// With no attempts every entry stands at the lowest tempo with an empty list
-// and no rating.
-void
-testUnratedStartingEntries()
-{
-	const EvaluationResult r = evaluateAll({});
-	checkEqual(r.unratedPillars.size(), unratedEntryCount, "starting entries");
-	checkEqual(
-	  r.attemptsByUnrated.size(), unratedEntryCount, "starting attempt lists");
-	for (std::size_t i = 0;
-		 i < r.unratedPillars.size() && i < unratedEntryCount;
-		 ++i) {
-		const PillarSummary& p = r.unratedPillars[i];
-		const std::string at = std::string("starting ") + unratedIds[i];
-		checkEqual(p.id, std::string(unratedIds[i]), at + " id");
-		checkEqual(p.centerKeyHand,
-				   std::string(unratedPillarDefs[i].centerKeyHand),
-				   at + " center-key hand");
-		checkHand(p.left, "left", HandWant(), at);
-		checkHand(p.right, "right", HandWant(), at);
-		checkEqual(p.unlockedWorkingBpm, minBpm, at + " unlocked");
-		checkEqual(p.peakVerifiedBpm, minBpm, at + " peak");
-		checkBits(p.workingRating, 100.0, at + " working rating");
-		checkBits(p.peakRating, 100.0, at + " peak rating");
-		checkEqual(p.rankIndex, 0, at + " rank");
-		checkEqual(p.totalAttempts, 0, at + " attempts");
-		check(unratedAttemptsOf(r, unratedIds[i]).empty(),
-			  at + " attempt list is empty");
-	}
-}
 
-// An attempt lands in the entry of its pillar and center-key hand; one that
-// matches no pillar, no layout entry and no unrated entry is dropped.
-void
-testUnratedRouting()
-{
-	const std::string day = "2026-03-01 10:00:";
-	std::vector<ScoreAttempt> plays = {
-		unratedAttempt(0, handLeft, 60, day + "00", "R_REL1", 97.5),
-		unratedAttempt(0, handRight, 60, day + "01", "R_REL2", 97.5),
-		unratedAttempt(5, handLeft, 60, day + "02", "R_RL7_L", 97.5),
-		unratedAttempt(5, handRight, 60, day + "03", "R_RL7_L2", 97.5),
-		unratedAttempt(6, handRight, 60, day + "04", "R_RL7_R", 97.5),
-		unratedAttempt(14, handLeft, 60, day + "05", "R_END7_R1", 97.5),
-		unratedAttempt(14, handRight, 60, day + "06", "R_END7_R2", 97.5),
-		makeAttempt(pillarTrill, handLeft, 60, day + "07", "R_TRILL", 97.5),
-		layoutAttempt(
-		  pillarBracket7k, "left", handLeft, 60, day + "08", "R_LAYOUT", 97.5),
-		// Attempts that no entry takes.
-		layoutAttempt(
-		  pillarRelease7k, "", handLeft, 60, day + "09", "D_NO_OWNER", 97.5),
-		layoutAttempt(
-		  pillarRelease7k, "junk", handLeft, 60, day + "10", "D_JUNK", 97.5),
-		layoutAttempt("release7k-center-left",
-					  "",
-					  handLeft,
-					  60,
-					  day + "11",
-					  "D_ENTRY_ID",
-					  97.5),
-		layoutAttempt(
-		  pillarStaggeredEnds7k, "", handLeft, 60, day + "12", "D_BOTH", 97.5),
-		layoutAttempt(
-		  "nosuchpillar", "left", handLeft, 60, day + "13", "D_NONE", 97.5),
-	};
-	// A four-key entry has no owner of the center key.
-	plays.push_back(makeAttempt(
-	  pillarRelease, handLeft, 60, day + "14", "D_FOUR_KEY_OWNER", 97.5));
-	plays.back().centerKeyHand = "left";
-	plays.back().scoring = RulesetEngine::Family::Wife3Ln;
-	const EvaluationResult r = evaluateAll(plays);
 
-	checkEqual(r.attemptsByUnrated.size(), unratedEntryCount, "routed lists");
-	checkEqual(r.unratedPillars.size(), unratedEntryCount, "routed summaries");
-	check(scoreKeysOf(unratedAttemptsOf(r, "release")) ==
-			std::vector<std::string>({ "R_REL1", "R_REL2" }),
-		  "routed to release");
-	check(scoreKeysOf(unratedAttemptsOf(r, "release7k-center-left")) ==
-			std::vector<std::string>({ "R_RL7_L", "R_RL7_L2" }),
-		  "routed to release7k-center-left");
-	check(scoreKeysOf(unratedAttemptsOf(r, "release7k-center-right")) ==
-			std::vector<std::string>({ "R_RL7_R" }),
-		  "routed to release7k-center-right");
-	check(scoreKeysOf(unratedAttemptsOf(r, "staggeredends7k-center-right")) ==
-			std::vector<std::string>({ "R_END7_R1", "R_END7_R2" }),
-		  "routed to staggeredends7k-center-right");
-	checkEqual(unratedById(r, "release").totalAttempts, 2, "total release");
-	checkEqual(unratedById(r, "release7k-center-left").totalAttempts,
-			   2,
-			   "total release7k-center-left");
-	checkEqual(unratedById(r, "release7k-center-right").totalAttempts,
-			   1,
-			   "total release7k-center-right");
-	checkEqual(unratedById(r, "staggeredends7k-center-left").totalAttempts,
-			   0,
-			   "total staggeredends7k-center-left");
-
-	// The rated pillars and the layout entries keep their own attempts.
-	check(scoreKeysOf(attemptsOf(r, pillarTrill)) ==
-			std::vector<std::string>({ "R_TRILL" }),
-		  "a rated attempt stays in its pillar");
-	check(scoreKeysOf(layoutAttemptsOf(r, layoutIds[0])) ==
-			std::vector<std::string>({ "R_LAYOUT" }),
-		  "a layout attempt stays in its entry");
-	checkEqual(r.attemptsByPillar.size(), std::size_t{ 11 }, "pillar lists");
-	checkEqual(r.attemptsByLayout.size(), layoutEntryCount, "layout lists");
-	for (std::string_view id : pillarIds) {
-		check(r.attemptsByUnrated.count(std::string(id)) == 0,
-			  "a rated pillar id has no unrated list");
-	}
-
-	// An attempt in none of the three lists is dropped.
-	std::size_t kept = 0;
-	for (const auto* lists :
-		 { &r.attemptsByPillar, &r.attemptsByLayout, &r.attemptsByUnrated }) {
-		for (const auto& entry : *lists) {
-			for (const ScoreAttempt& a : entry.second) {
-				++kept;
-				check(a.scoreKey.rfind("D_", 0) != 0,
-					  "a dropped attempt is in no list: " + a.scoreKey);
-			}
-		}
-	}
-	checkEqual(kept, std::size_t{ 9 }, "kept attempts");
-}
-
-// An unrated entry follows the rules of a rated pillar with the numbers of its
-// attempts' scoring family: the timed release set clean passes at 95.0, fast
-// tracks at 96.5 and moves down under 92.0.
-void
-testUnratedEntriesFollowTheRules()
-{
-	// A four-key entry and a seven-key entry with the center key on the left
-	// hand.
-	for (const std::size_t entry : { std::size_t{ 0 }, std::size_t{ 5 } }) {
-		const std::string id = unratedIds[entry];
-		const std::string at = "entry " + id + ": ";
-
-		// The tempo ladder: one fast-track play per hand per step.
-		UnratedScript climb;
-		climb.climbTo(entry, 90);
-		const EvaluationResult climbed = evaluateAll(climb.plays);
-		const PillarSummary& top = unratedById(climbed, id);
-		checkEqual(top.left.workingBpm, 90, at + "left climbs to 90");
-		checkEqual(top.right.workingBpm, 90, at + "right climbs to 90");
-		checkEqual(top.unlockedWorkingBpm, 90, at + "unlocked");
-		checkEqual(top.peakVerifiedBpm, 90, at + "peak");
-		checkEqual(top.left.currentEpoch, 0, at + "no demotion yet");
-		checkEqual(
-		  top.totalAttempts, 2 * stepsFromFloor(90), at + "attempts counted");
-		// Own rating on the tempo line, separate from tap ratings.
-		const double wantRating = bpmToRating(90.0);
-		checkBits(top.workingRating, wantRating, at + "working rating");
-		checkBits(top.peakRating, wantRating, at + "peak rating");
-		checkEqual(top.rankIndex, rankForRating(wantRating).index, at + "rank");
-		checkEnum(unratedPlayByKey(climbed, id, sformat("UL%zu_60", entry))
-					.verdict.kind,
-				  VerdictKind::Advanced,
-				  at + "the fast-track number advances");
-
-		// The clean pass number: 95.0 passes, a hair under does not, and two
-		// pass days advance.
-		UnratedScript pass;
-		pass.play(entry, handLeft, 60, timedReleaseCleanPassWifeMin, "P1");
-		pass.play(
-		  entry, handLeft, 60, timedReleaseCleanPassWifeMin - 0.01, "P2");
-		pass.nextDay();
-		pass.play(entry, handLeft, 60, timedReleaseCleanPassWifeMin, "P3");
-		const EvaluationResult passed = evaluateAll(pass.plays);
-		checkVerdict(unratedPlayByKey(passed, id, "P1"),
-					 true,
-					 false,
-					 VerdictKind::CleanPassProgress,
-					 at + "95.0 passes",
-					 PassCheck::CleanPass,
-					 EpochCause::FastTrack,
-					 60,
-					 1);
-		checkVerdict(unratedPlayByKey(passed, id, "P2"),
-					 false,
-					 false,
-					 VerdictKind::NotPassed,
-					 at + "just under 95.0 does not pass",
-					 PassCheck::BelowWifeFloor);
-		checkVerdict(unratedPlayByKey(passed, id, "P3"),
-					 true,
-					 false,
-					 VerdictKind::Advanced,
-					 at + "two pass days advance",
-					 PassCheck::CleanPass,
-					 EpochCause::TwoPassDays,
-					 65);
-		checkEqual(
-		  unratedById(passed, id).left.workingBpm, 65, at + "advanced");
-
-		// The set is the attempt's, whatever its pillar: the same 96.0 passes
-		// with timed releases and not as a tap play.
-		UnratedScript sets;
-		sets.play(entry, handLeft, 60, 96.0, "S_TAP").scoring =
-		  RulesetEngine::Family::Wife3;
-		sets.play(entry, handLeft, 60, 96.0, "S_TIMED");
-		const EvaluationResult bySet = evaluateAll(sets.plays);
-		checkEnum(unratedPlayByKey(bySet, id, "S_TAP").verdict.kind,
-				  VerdictKind::NotPassed,
-				  at + "96.0 as a tap play");
-		checkEnum(unratedPlayByKey(bySet, id, "S_TIMED").verdict.kind,
-				  VerdictKind::CleanPassProgress,
-				  at + "96.0 with timed releases");
-
-		// The move down number: 92.0 is not a miss, a hair under is, and the
-		// first miss of a day closes the hand for that day.
-		UnratedScript down;
-		down.climbTo(entry, 90);
-		down.nextDay();
-		down.play(
-		  entry, handLeft, 90, timedReleaseDemoteOverallWifeMin, "D_AT");
-		down.nextDay();
-		down.play(entry,
-				  handLeft,
-				  90,
-				  timedReleaseDemoteOverallWifeMin - 0.01,
-				  "D_UNDER");
-		down.play(entry, handLeft, 80, 91.0, "D_LATER");
-		down.play(entry, handLeft, 55, 99.0, "D_PRACTICE");
-		const EvaluationResult moved = evaluateAll(down.plays);
-		checkEnum(unratedPlayByKey(moved, id, "D_AT").verdict.kind,
-				  VerdictKind::NotPassed,
-				  at + "92.0 is not a miss");
-		checkVerdict(unratedPlayByKey(moved, id, "D_UNDER"),
-					 false,
-					 true,
-					 VerdictKind::Demoted,
-					 at + "under 92.0 moves down",
-					 PassCheck::CleanPass,
-					 EpochCause::OverallWifeLow,
-					 90 - demoteStepsHard * bpmStep,
-					 0,
-					 std::string(handRight),
-					 85);
-		checkEnum(unratedPlayByKey(moved, id, "D_LATER").verdict.kind,
-				  VerdictKind::ClosedForDay,
-				  at + "one counted miss a day");
-		checkEnum(unratedPlayByKey(moved, id, "D_PRACTICE").verdict.kind,
-				  VerdictKind::ClosedForDay,
-				  at + "the closed day ignores a practice tempo");
-		const PillarSummary& after = unratedById(moved, id);
-		checkEqual(after.left.workingBpm, 80, at + "left moved down");
-		checkEqual(after.right.workingBpm, 85, at + "right pulled down");
-		checkEqual(after.left.peakVerifiedBpm, 90, at + "peak kept");
-		checkEqual(
-		  after.left.closedDay, std::string("2026-03-03"), at + "closed day");
-
-		// A play below the ladder is a practice play and changes nothing.
-		UnratedScript practice;
-		practice.play(entry, handLeft, 55, 99.0, "L_SLOW");
-		const EvaluationResult slow = evaluateAll(practice.plays);
-		checkEnum(unratedPlayByKey(slow, id, "L_SLOW").verdict.kind,
-				  VerdictKind::OffWorkingBpm,
-				  at + "a practice tempo");
-		checkEqual(
-		  unratedById(slow, id).left.workingBpm, minBpm, at + "slow tempo");
-	}
-}
-
-// The two entries of a seven-key pillar are told apart by the owner of the
-// center key, and so are the entries of the other pillars.
-void
-testUnratedEntriesAreSeparate()
-{
-	UnratedScript s;
-	s.climbTo(5, 80);
-	s.play(6, handLeft, 60, timedReleaseFastTrackWifeMin, "ONLY_RIGHT_OWNER");
-	const EvaluationResult r = evaluateAll(s.plays);
-	checkEqual(unratedById(r, unratedIds[5]).left.workingBpm, 80, "owner left");
-	checkEqual(unratedById(r, unratedIds[6]).left.workingBpm,
-			   65,
-			   "owner right: one step");
-	checkEqual(unratedById(r, unratedIds[6]).right.workingBpm,
-			   minBpm,
-			   "owner right: other hand");
-	for (std::size_t i = 0; i < unratedEntryCount; ++i) {
-		if (i == 5 || i == 6) {
-			continue;
-		}
-		const PillarSummary& p = unratedById(r, unratedIds[i]);
-		checkEqual(
-		  p.left.workingBpm, minBpm, std::string(unratedIds[i]) + " left");
-		checkEqual(
-		  p.right.workingBpm, minBpm, std::string(unratedIds[i]) + " right");
-		checkEqual(
-		  p.totalAttempts, 0, std::string(unratedIds[i]) + " attempts");
-	}
-	for (const PillarSummary& p : r.pillars) {
-		checkEqual(p.left.workingBpm, minBpm, p.id + " left tempo");
-		checkEqual(p.right.workingBpm, minBpm, p.id + " right tempo");
-	}
-}
-
-// The plays of every layout entry and of every unrated entry reach the entry
-// the spelled-out list names for that place, and nothing else: no other entry
-// of either list, no rated pillar, and neither rating moves for an unrated
-// entry.
+// The plays of every layout entry reach the entry the spelled-out list names
+// for that place, and nothing else: no other layout entry, no rated pillar.
 void
 testEveryEntryTakesOnlyItsOwnAttempts()
 {
@@ -7046,191 +6438,14 @@ testEveryEntryTakesOnlyItsOwnAttempts()
 		for (const PillarSummary& p : r.pillars) {
 			elsewhere += p.totalAttempts;
 		}
-		for (const PillarSummary& p : r.unratedPillars) {
-			elsewhere += p.totalAttempts;
-		}
 		checkEqual(elsewhere, 0, id + " plays count nowhere else");
 		checkSameRating(r.rating, fresh.rating, id + " four-key rating");
 	}
-
-	for (std::size_t entry = 0; entry < unratedEntryCount; ++entry) {
-		const std::string id = unratedIds[entry];
-		UnratedScript climb;
-		climb.climbTo(entry, 80);
-		const EvaluationResult r = evaluateAll(climb.plays);
-		checkEqual(unratedById(r, id).left.workingBpm, 80, id + " left hand");
-		checkEqual(unratedById(r, id).right.workingBpm, 80, id + " right hand");
-		checkEqual(unratedById(r, id).totalAttempts,
-				   2 * stepsFromFloor(80),
-				   id + " counts its attempts");
-		checkBits(unratedById(r, id).workingRating,
-				  bpmToRating(80.0),
-				  id + " keeps own tempo rating");
-		int elsewhere = 0;
-		for (const PillarSummary& p : r.unratedPillars) {
-			elsewhere += p.id == id ? 0 : p.totalAttempts;
-		}
-		for (const PillarSummary& p : r.pillars) {
-			elsewhere += p.totalAttempts;
-		}
-		for (const PillarSummary& p : r.layoutPillars) {
-			elsewhere += p.totalAttempts;
-		}
-		checkEqual(elsewhere, 0, id + " plays count nowhere else");
-		checkSameRating(r.rating, fresh.rating, id + " four-key rating");
-		for (const char* hand : { "left", "right" }) {
-			checkSameRating(layoutRatingSummary(r, hand),
-							layoutRatingSummary(fresh, hand),
-							id + " seven-key rating " + hand);
-		}
-	}
 }
 
-// Attempts of the unrated entries change nothing in the rated pillars, the
-// layout entries or any rating: every one of them is bit-identical to the
-// result of the other attempts alone; the mixed input lists the unrated
-// attempts first.
-void
-testUnratedAttemptsLeaveRatedResultsUnchanged()
-{
-	Script four;
-	four.climbTo(100);
-	four.play(handLeft, 100, 92.0, "M1");
-	four.nextDay();
-	four.play(handLeft, 90, 97.5, "N1").tensionFlagged = true;
-	four.play(handRight, 95, 98.0, "N2");
-	std::vector<ScoreAttempt> rated = four.plays;
-	rated.push_back(
-	  makeAttempt(pillarTrill, handLeft, 60, "2026-03-01 10:00:00", "T1", 99));
 
-	LayoutScript layout;
-	layout.climbTo(0, 90);
-	layout.climbTo(2, 80);
-	layout.play(0, handLeft, 90, 92.0, "L_DEMOTE");
-	rated.insert(rated.end(), layout.plays.begin(), layout.plays.end());
 
-	UnratedScript unrated;
-	for (const std::size_t entry : { std::size_t{ 0 },
-									 std::size_t{ 4 },
-									 std::size_t{ 5 },
-									 std::size_t{ 14 } }) {
-		unrated.climbTo(entry, 90);
-	}
-	unrated.play(0, handLeft, 90, 91.0, "U_DEMOTE");
-	unrated.play(5, handRight, 90, 99.0, "U_PASS");
 
-	const EvaluationResult alone = evaluateAll(rated);
-	std::vector<ScoreAttempt> mixed = unrated.plays;
-	mixed.insert(mixed.end(), rated.begin(), rated.end());
-	const EvaluationResult both = evaluateAll(mixed);
-
-	checkEqual(both.pillars.size(), alone.pillars.size(), "pillar count");
-	for (std::size_t i = 0; i < both.pillars.size() && i < alone.pillars.size();
-		 ++i) {
-		checkSamePillar(both.pillars[i], alone.pillars[i], alone.pillars[i].id);
-	}
-	checkSameRating(both.rating, alone.rating, "four-key rating");
-	checkSameRating(both.rating,
-					computeRatingSummary(both.pillars),
-					"four-key rating over its own pillars");
-	checkEqual(both.attemptsByPillar.size(),
-			   alone.attemptsByPillar.size(),
-			   "pillar list count");
-	for (const auto& entry : alone.attemptsByPillar) {
-		checkSameAttempts(
-		  attemptsOf(both, entry.first), entry.second, entry.first);
-	}
-	checkEqual(both.layoutPillars.size(),
-			   alone.layoutPillars.size(),
-			   "layout entry count");
-	for (std::size_t i = 0;
-		 i < both.layoutPillars.size() && i < alone.layoutPillars.size();
-		 ++i) {
-		checkSamePillar(both.layoutPillars[i],
-						alone.layoutPillars[i],
-						alone.layoutPillars[i].id);
-	}
-	for (const auto& entry : alone.attemptsByLayout) {
-		checkSameAttempts(
-		  layoutAttemptsOf(both, entry.first), entry.second, entry.first);
-	}
-	for (const char* hand : { "left", "right" }) {
-		checkSameRating(layoutRatingSummary(both, hand),
-						layoutRatingSummary(alone, hand),
-						std::string("seven-key rating, ") + hand);
-	}
-
-	// The unrated attempts did count in their entries.
-	checkEqual(unratedById(both, unratedIds[0]).left.workingBpm,
-			   90 - demoteStepsHard * bpmStep,
-			   "the unrated demotion counted");
-	checkEqual(unratedById(both, unratedIds[5]).right.workingBpm,
-			   95,
-			   "the unrated advance counted");
-	checkEqual(unratedById(alone, unratedIds[0]).left.workingBpm,
-			   minBpm,
-			   "without unrated attempts the entry is untouched");
-}
-
-void
-testLongNoteRatingSummary()
-{
-	const EvaluationResult fresh = evaluateAll({});
-	for (const auto& [mode, count] :
-		 { std::pair<const char*, std::size_t>{ "4k", 28 },
-		   std::pair<const char*, std::size_t>{ "7k", 41 },
-		   std::pair<const char*, std::size_t>{ "unknown", 0 } }) {
-		const RatingSummary s = longNoteRatingSummary(fresh, mode, "left");
-		const double wantTempo =
-		  count == 0 ? static_cast<double>(minBpm)
-					 : harmonicMeanOf(std::vector<int>(count, minBpm));
-		checkBits(
-		  s.workingRating, bpmToRating(wantTempo), std::string(mode) + " LN");
-		checkBits(
-		  s.peakRating, bpmToRating(wantTempo), std::string(mode) + " LN peak");
-		check(std::fabs(s.workingRating - 100.0) < 1e-9,
-			  std::string(mode) + " LN floor near 100");
-		checkEqual(s.rankIndex, 0, std::string(mode) + " LN floor rank");
-	}
-
-	// Climbing one 4K LN pillar moves 4K LN rating over 28 pillars only.
-	UnratedScript climb4k;
-	climb4k.climbTo(0, 120);
-	const EvaluationResult r4 = evaluateAll(climb4k.plays);
-	const RatingSummary ln4 = longNoteRatingSummary(r4, "4k", "left");
-	const double expectedH4 = 28.0 / (1.0 / 120.0 + 27.0 / 60.0);
-	check(std::fabs(ln4.workingHarmonicBpm - expectedH4) <= 1e-12,
-		  "4K LN harmonic bpm");
-	checkBits(
-	  ln4.workingRating, bpmToRating(ln4.workingHarmonicBpm), "4K LN rating");
-	checkSameRating(longNoteRatingSummary(r4, "7k", "left"),
-					longNoteRatingSummary(fresh, "7k", "left"),
-					"4K LN play leaves 7K LN rating untouched");
-	checkSameRating(r4.rating, fresh.rating, "4K LN leaves 4K tap untouched");
-
-	// Climbing a 7K center-left LN pillar moves 7K LN under left (41 pillars)
-	// and leaves right untouched.
-	UnratedScript climb7k;
-	climb7k.climbTo(5, 120);
-	const EvaluationResult r7 = evaluateAll(climb7k.plays);
-	const RatingSummary ln7L = longNoteRatingSummary(r7, "7k", "left");
-	const RatingSummary ln7R = longNoteRatingSummary(r7, "7k", "right");
-	const double expectedH7 = 41.0 / (1.0 / 120.0 + 40.0 / 60.0);
-	check(std::fabs(ln7L.workingHarmonicBpm - expectedH7) <= 1e-12,
-		  "7K LN left harmonic");
-	checkBits(ln7L.workingRating,
-			  bpmToRating(ln7L.workingHarmonicBpm),
-			  "7K LN left rating");
-	checkSameRating(ln7R,
-					longNoteRatingSummary(fresh, "7k", "right"),
-					"7K LN left layout leaves right LN rating untouched");
-	checkSameRating(longNoteRatingSummary(r7, "7k", "invalid"),
-					ln7L,
-					"invalid center-key hand reads as default");
-	checkSameRating(layoutRatingSummary(r7, "left"),
-					layoutRatingSummary(fresh, "left"),
-					"7K LN leaves 7K tap rating untouched");
-}
 
 } // namespace
 
@@ -7305,15 +6520,7 @@ main()
 	testPassThresholdSets();
 	testPassThresholdsFollowTheScoringFamily();
 	testPassThresholdsDoNotDependOnThePillar();
-	testUnratedEntryIds();
-	testUnratedEntriesAgreeWithTheCatalog();
-	testUnratedStartingEntries();
-	testUnratedRouting();
-	testUnratedEntriesFollowTheRules();
-	testUnratedEntriesAreSeparate();
 	testEveryEntryTakesOnlyItsOwnAttempts();
-	testUnratedAttemptsLeaveRatedResultsUnchanged();
-	testLongNoteRatingSummary();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
