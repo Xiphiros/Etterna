@@ -1705,12 +1705,13 @@ void
 testPlayDayOfHourZeroIsCalendarDay()
 {
 	Rng rng(20261201);
-	const std::string padding[] = { "", " ", "\t\n", "\xC2\xA0", "\xE3\x80\x80",
-									"\xE2\x80\xAF" };
+	const std::string padding[] = {
+		"", " ", "\t\n", "\xC2\xA0", "\xE3\x80\x80", "\xE2\x80\xAF"
+	};
 	const char alphabet[] = "0123456789-: Tx/\t\n\xC2\xA0";
 	for (int run = 0; run < 20000; ++run) {
-		std::string text = formatTime(
-		  static_cast<std::int64_t>(rng.next() % 4102444800ULL));
+		std::string text =
+		  formatTime(static_cast<std::int64_t>(rng.next() % 4102444800ULL));
 		const int damage = rng.intn(4);
 		for (int k = 0; k < damage; ++k) {
 			const std::size_t at =
@@ -1732,9 +1733,9 @@ testPlayDayOfHourZeroIsCalendarDay()
 		}
 		const std::string want = calendarDayOf(text);
 		if (playDayOf(text, 0) != want) {
-			check(false,
-				  sformat("hour 0 differs from the calendar day at run %d",
-						  run));
+			check(
+			  false,
+			  sformat("hour 0 differs from the calendar day at run %d", run));
 			return;
 		}
 	}
@@ -1797,8 +1798,7 @@ testPassDaysFollowThePlayDay()
 			makeAttempt(pillarDouble, handLeft, 60, first, "H1", 97.5),
 			makeAttempt(pillarDouble, handLeft, 60, second, "H2", 97.5),
 		};
-		return useDefault ? evaluateAll(attempts)
-						  : evaluateAll(attempts, hour);
+		return useDefault ? evaluateAll(attempts) : evaluateAll(attempts, hour);
 	};
 
 	const std::string late = "2026-03-10 23:50:00";
@@ -2000,10 +2000,10 @@ testWaitingHandIsReleased()
 void
 testPillarIdList()
 {
-	const char* want[] = { "trill",		  "triples",   "double",
-						   "paradiddle",  "bracket",   "handoff",
-						   "anchor",	  "jumptrill", "twohandtrill",
-						   "chordroll", "chordjack" };
+	const char* want[] = { "trill",		 "triples",	  "double",
+						   "paradiddle", "bracket",	  "handoff",
+						   "anchor",	 "jumptrill", "twohandtrill",
+						   "chordroll",	 "chordjack" };
 	checkEqual(pillarIds.size(), sizeof want / sizeof want[0], "pillar count");
 	for (std::size_t i = 0; i < pillarIds.size() && i < 11; ++i) {
 		checkEqual(std::string(pillarIds[i]),
@@ -2960,8 +2960,8 @@ struct MoveDownCase
 	// 0 when the play does not fail hard.
 	int steps;
 	EpochCause cause;
-	// The verdict's tempo for the left hand, and the right hand's tempo it names
-	// after the pull, when both hands work at 100 BPM before the play.
+	// The verdict's tempo for the left hand, and the right hand's tempo it
+	// names after the pull, when both hands work at 100 BPM before the play.
 	int verdictBpm;
 	int verdictOtherBpm;
 };
@@ -3629,7 +3629,15 @@ testMoveDownVerdictTempos()
 		  85,
 		  "right",
 		  90 },
-		{ "other one below, one step", 95, "left", 97.5, true, soft, 95, "", 0 },
+		{ "other one below, one step",
+		  95,
+		  "left",
+		  97.5,
+		  true,
+		  soft,
+		  95,
+		  "",
+		  0 },
 		{ "at the lowest tempo, other one above",
 		  60,
 		  "right",
@@ -3687,8 +3695,8 @@ testMoveDownVerdictTempos()
 void
 testVerdictFieldsByKind()
 {
-	// Both hands at 100: the left hand advances alone, waits for the right hand,
-	// and the right hand's advance releases it in the same step.
+	// Both hands at 100: the left hand advances alone, waits for the right
+	// hand, and the right hand's advance releases it in the same step.
 	{
 		Script s;
 		s.climbTo(100);
@@ -3964,9 +3972,8 @@ testSoftMissClosesTheDay()
 	const PillarSummary& p = pillarById(r, pillarDouble);
 	checkHandMoves(
 	  p.left, start - bpmStep, start, 1, advances + 1, "soft next day left");
-	checkEqual(p.left.closedDay,
-			   std::string("2026-03-02"),
-			   "soft next day closed day");
+	checkEqual(
+	  p.left.closedDay, std::string("2026-03-02"), "soft next day closed day");
 }
 
 // A pass does not close the hand, so a miss after it counts and closes. A play
@@ -5086,21 +5093,21 @@ testAddedTapPillarsRoute()
 
 	// An entry whose charts name no owner takes the attempts that name none,
 	// and not those that name one.
-	const EvaluationResult none = evaluateAll(
-	  { layoutAttempt(pillarRoll7k,
-					  "",
-					  handLeft,
-					  60,
-					  "2026-03-01 10:00:00",
-					  "A_NO_OWNER",
-					  99.0),
-		layoutAttempt(pillarRoll7k,
-					  "left",
-					  handLeft,
-					  60,
-					  "2026-03-01 10:00:01",
-					  "D_OWNER",
-					  99.0) });
+	const EvaluationResult none =
+	  evaluateAll({ layoutAttempt(pillarRoll7k,
+								  "",
+								  handLeft,
+								  60,
+								  "2026-03-01 10:00:00",
+								  "A_NO_OWNER",
+								  99.0),
+					layoutAttempt(pillarRoll7k,
+								  "left",
+								  handLeft,
+								  60,
+								  "2026-03-01 10:00:01",
+								  "D_OWNER",
+								  99.0) });
 	checkEqual(layoutById(none, "roll7k").totalAttempts, 1, "roll7k attempts");
 	for (const PillarSummary& p : none.layoutPillars) {
 		if (p.id != "roll7k") {
@@ -5232,8 +5239,7 @@ testLayoutStartingEntries()
 	checkEqual(r.layoutPillars.size(), layoutEntryCount, "starting entries");
 	checkEqual(
 	  r.attemptsByLayout.size(), layoutEntryCount, "starting attempt lists");
-	for (std::size_t i = 0;
-		 i < r.layoutPillars.size() && i < layoutEntryCount;
+	for (std::size_t i = 0; i < r.layoutPillars.size() && i < layoutEntryCount;
 		 ++i) {
 		const PillarSummary& p = r.layoutPillars[i];
 		const std::string at = std::string("starting ") + layoutIds[i];
@@ -6739,8 +6745,8 @@ testUnratedStartingEntries()
 		checkHand(p.right, "right", HandWant(), at);
 		checkEqual(p.unlockedWorkingBpm, minBpm, at + " unlocked");
 		checkEqual(p.peakVerifiedBpm, minBpm, at + " peak");
-		checkBits(p.workingRating, 0.0, at + " working rating");
-		checkBits(p.peakRating, 0.0, at + " peak rating");
+		checkBits(p.workingRating, 100.0, at + " working rating");
+		checkBits(p.peakRating, 100.0, at + " peak rating");
 		checkEqual(p.rankIndex, 0, at + " rank");
 		checkEqual(p.totalAttempts, 0, at + " attempts");
 		check(unratedAttemptsOf(r, unratedIds[i]).empty(),
@@ -6867,10 +6873,11 @@ testUnratedEntriesFollowTheRules()
 		checkEqual(top.left.currentEpoch, 0, at + "no demotion yet");
 		checkEqual(
 		  top.totalAttempts, 2 * stepsFromFloor(90), at + "attempts counted");
-		// No rating, rank or contribution to one.
-		checkBits(top.workingRating, 0.0, at + "working rating");
-		checkBits(top.peakRating, 0.0, at + "peak rating");
-		checkEqual(top.rankIndex, 0, at + "rank");
+		// Own rating on the tempo line, separate from tap ratings.
+		const double wantRating = bpmToRating(90.0);
+		checkBits(top.workingRating, wantRating, at + "working rating");
+		checkBits(top.peakRating, wantRating, at + "peak rating");
+		checkEqual(top.rankIndex, rankForRating(wantRating).index, at + "rank");
 		checkEnum(unratedPlayByKey(climbed, id, sformat("UL%zu_60", entry))
 					.verdict.kind,
 				  VerdictKind::Advanced,
@@ -7056,7 +7063,9 @@ testEveryEntryTakesOnlyItsOwnAttempts()
 		checkEqual(unratedById(r, id).totalAttempts,
 				   2 * stepsFromFloor(80),
 				   id + " counts its attempts");
-		checkBits(unratedById(r, id).workingRating, 0.0, id + " has no rating");
+		checkBits(unratedById(r, id).workingRating,
+				  bpmToRating(80.0),
+				  id + " keeps own tempo rating");
 		int elsewhere = 0;
 		for (const PillarSummary& p : r.unratedPillars) {
 			elsewhere += p.id == id ? 0 : p.totalAttempts;
@@ -7163,6 +7172,66 @@ testUnratedAttemptsLeaveRatedResultsUnchanged()
 			   "without unrated attempts the entry is untouched");
 }
 
+void
+testLongNoteRatingSummary()
+{
+	const EvaluationResult fresh = evaluateAll({});
+	for (const auto& [mode, count] :
+		 { std::pair<const char*, std::size_t>{ "4k", 28 },
+		   std::pair<const char*, std::size_t>{ "7k", 41 },
+		   std::pair<const char*, std::size_t>{ "unknown", 0 } }) {
+		const RatingSummary s = longNoteRatingSummary(fresh, mode, "left");
+		const double wantTempo =
+		  count == 0 ? static_cast<double>(minBpm)
+					 : harmonicMeanOf(std::vector<int>(count, minBpm));
+		checkBits(
+		  s.workingRating, bpmToRating(wantTempo), std::string(mode) + " LN");
+		checkBits(
+		  s.peakRating, bpmToRating(wantTempo), std::string(mode) + " LN peak");
+		check(std::fabs(s.workingRating - 100.0) < 1e-9,
+			  std::string(mode) + " LN floor near 100");
+		checkEqual(s.rankIndex, 0, std::string(mode) + " LN floor rank");
+	}
+
+	// Climbing one 4K LN pillar moves 4K LN rating over 28 pillars only.
+	UnratedScript climb4k;
+	climb4k.climbTo(0, 120);
+	const EvaluationResult r4 = evaluateAll(climb4k.plays);
+	const RatingSummary ln4 = longNoteRatingSummary(r4, "4k", "left");
+	const double expectedH4 = 28.0 / (1.0 / 120.0 + 27.0 / 60.0);
+	check(std::fabs(ln4.workingHarmonicBpm - expectedH4) <= 1e-12,
+		  "4K LN harmonic bpm");
+	checkBits(
+	  ln4.workingRating, bpmToRating(ln4.workingHarmonicBpm), "4K LN rating");
+	checkSameRating(longNoteRatingSummary(r4, "7k", "left"),
+					longNoteRatingSummary(fresh, "7k", "left"),
+					"4K LN play leaves 7K LN rating untouched");
+	checkSameRating(r4.rating, fresh.rating, "4K LN leaves 4K tap untouched");
+
+	// Climbing a 7K center-left LN pillar moves 7K LN under left (41 pillars)
+	// and leaves right untouched.
+	UnratedScript climb7k;
+	climb7k.climbTo(5, 120);
+	const EvaluationResult r7 = evaluateAll(climb7k.plays);
+	const RatingSummary ln7L = longNoteRatingSummary(r7, "7k", "left");
+	const RatingSummary ln7R = longNoteRatingSummary(r7, "7k", "right");
+	const double expectedH7 = 41.0 / (1.0 / 120.0 + 40.0 / 60.0);
+	check(std::fabs(ln7L.workingHarmonicBpm - expectedH7) <= 1e-12,
+		  "7K LN left harmonic");
+	checkBits(ln7L.workingRating,
+			  bpmToRating(ln7L.workingHarmonicBpm),
+			  "7K LN left rating");
+	checkSameRating(ln7R,
+					longNoteRatingSummary(fresh, "7k", "right"),
+					"7K LN left layout leaves right LN rating untouched");
+	checkSameRating(longNoteRatingSummary(r7, "7k", "invalid"),
+					ln7L,
+					"invalid center-key hand reads as default");
+	checkSameRating(layoutRatingSummary(r7, "left"),
+					layoutRatingSummary(fresh, "left"),
+					"7K LN leaves 7K tap rating untouched");
+}
+
 } // namespace
 
 int
@@ -7244,6 +7313,7 @@ main()
 	testUnratedEntriesAreSeparate();
 	testEveryEntryTakesOnlyItsOwnAttempts();
 	testUnratedAttemptsLeaveRatedResultsUnchanged();
+	testLongNoteRatingSummary();
 
 	if (failures > 0) {
 		std::printf("%d check(s) failed\n", failures);
