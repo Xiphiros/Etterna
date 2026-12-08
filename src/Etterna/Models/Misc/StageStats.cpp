@@ -21,6 +21,9 @@
 #include "Etterna/Singletons/GameManager.h"
 #include "Etterna/Models/NoteData/NoteDataUtil.h"
 
+#include <algorithm>
+#include <cmath>
+
 #if !(defined(_WIN32) || defined(__APPLE__)) &&                                \
   (defined(__x86_64__) || defined(__i386__))
 #include <cpuid.h> //We only use cpuid.h on x86 Linux :)
@@ -490,6 +493,8 @@ DetermineScoreEligibility(const PlayerStageStats& pss, const PlayerState& ps)
 		 tfi++) {
 		PlayerOptions::Transform tf =
 		  static_cast<PlayerOptions::Transform>(tfi);
+		if (tf == PlayerOptions::TRANSFORM_INVERSE)
+			continue;
 
 		if (tfs[tf])
 			return false;
@@ -638,14 +643,35 @@ FillInHighScore(const PlayerStageStats& pss,
 	}
 
 	auto maxpoints = static_cast<float>(nd.WifeTotalScoreCalc(td));
-	if (pss.GetGrade() == Grade_Failed) {
+	if (pss.GetGrade() == Grade_Failed || hs.GetGrade() == Grade_Failed) {
 		hs.SetSSRNormPercent(0.F);
 	} else {
 		hs.RescoreToWife3(maxpoints);
+		if (hs.IsInverse()) {
+			const auto lnEval = pss.EvaluateRuleset(
+			  RulesetEngine::RulesetSpec{ RulesetEngine::Family::Wife3Ln, 4 });
+			if (lnEval.valid && std::isfinite(lnEval.accuracy)) {
+				const auto normPct =
+				  static_cast<float>(std::min(lnEval.accuracy / 100.0, 1.0));
+				hs.SetSSRNormPercent(normPct);
+			}
+		}
 	}
 
 	if (hs.GetEtternaValid()) {
-		auto dakine = pss.CalcSSR(hs.GetSSRNormPercent());
+		std::vector<float> dakine;
+		if (hs.IsInverse() && steps != nullptr && td != nullptr) {
+			const auto& invSerialized = nd.SerializeNoteData2(td, true, true);
+			const unsigned columnCount =
+			  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
+			dakine = MinaSDCalc(invSerialized,
+								hs.GetMusicRate(),
+								hs.GetSSRNormPercent(),
+								columnCount,
+								SONGMAN->calc.get());
+		} else {
+			dakine = pss.CalcSSR(hs.GetSSRNormPercent());
+		}
 		FOREACH_ENUM(Skillset, ss)
 		hs.SetSkillsetSSR(ss, dakine[ss]);
 
@@ -656,7 +682,8 @@ FillInHighScore(const PlayerStageStats& pss,
 				hs.GetSSRNormPercent() <= 0.F) {
 				hs.ResetMultiKeySkillsets();
 			} else {
-				auto mkVals = pss.CalcMultiKeySSR(hs.GetSSRNormPercent());
+				auto mkVals =
+				  pss.CalcMultiKeySSR(hs.GetSSRNormPercent(), hs.IsInverse());
 				if (mkVals.size() >= NUM_Skillset &&
 					mkVals[Skill_Overall] > 0.F) {
 					FOREACH_ENUM(Skillset, ss)
