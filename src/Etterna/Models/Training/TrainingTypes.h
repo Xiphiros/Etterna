@@ -2,6 +2,7 @@
 #define TRAINING_TYPES_H
 
 #include "Etterna/RulesetEngine/RulesetEngine.h"
+#include "TrainingScoring.h"
 
 #include <array>
 #include <string>
@@ -162,8 +163,8 @@ layoutPillarId(std::string_view pillarId, std::string_view centerKeyHand)
 	return id;
 }
 
-/** The pillars of the long note benchmark charts. Their attempts keep the
- * progress of a rated pillar's (unratedPillarDefs) without a rating. The
+/** The pillars of the long note benchmark charts (unratedPillarDefs). They
+ * stay out of the tap ratings and feed longNoteRatingSummary() instead. The
  * seven-key ids end in the key mode's name. */
 constexpr std::string_view pillarRelease = "release";
 constexpr std::string_view pillarLongChord = "longchord";
@@ -247,14 +248,15 @@ constexpr std::string_view pillarInverseJumpHands7k = "invjumphands7k";
 constexpr std::string_view pillarInverseJumpOuter7k = "invjumpouter7k";
 constexpr std::string_view pillarInverseJumpStream7k = "invjumpstream7k";
 
-/** One progress entry that has no rating: the attempts of one long note pillar,
- * evaluated as one left/right pair under the rules a rated pillar follows, with
- * the numbers of the attempts' own scoring family (passThresholdsFor()). The
- * fields mean what they mean in LayoutPillarDef. A four-key pillar has one
- * entry and an empty centerKeyHand. A seven-key pillar has one entry per owner
- * of the center key, as a layout entry has, when its charts name the owner,
- * whether they are one-hand charts or charts of both hands, and one entry with
- * an empty centerKeyHand when they name none. */
+/** One long note progress entry (kept separate from tap ratings): the
+ * attempts of one long note pillar, evaluated as one left/right pair under
+ * the rules a tap pillar follows, with the numbers of the attempts' own
+ * scoring family (passThresholdsFor()). The fields mean what they mean in
+ * LayoutPillarDef. A four-key pillar has one entry and an empty centerKeyHand.
+ * A seven-key pillar has one entry per owner of the center key, as a layout
+ * entry has, when its charts name the owner, whether they are one-hand charts
+ * or charts of both hands, and one entry with an empty centerKeyHand when they
+ * name none. */
 using UnratedPillarDef = LayoutPillarDef;
 
 /** The unrated entries, in the order of EvaluationResult::unratedPillars:
@@ -368,8 +370,8 @@ struct HalfMetric
 	int half = 0;
 	int totalNotes = 0;
 	int hits = 0;
-	/** The accuracy percent of the half under the attempt's scoring family, 0 to
-	 * 100. */
+	/** The accuracy percent of the half under the attempt's scoring family, 0
+	 * to 100. */
 	double wifePercent = 0.0;
 };
 
@@ -545,6 +547,8 @@ struct ScoreAttempt
 	double xmlWife = 0.0;
 	double rate = 1.0;
 	double judgeScale = 1.0;
+	/** Track id matched from judgeScale ("wife3:j4".."wife3:j9"). */
+	std::string trackId{ defaultTrackId };
 	/** An invalid score never counts as a clean pass. */
 	bool etternaValid = false;
 	std::string grade;
