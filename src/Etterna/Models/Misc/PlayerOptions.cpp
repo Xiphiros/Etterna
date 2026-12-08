@@ -1202,6 +1202,7 @@ PlayerOptions::ContainsTransformOrTurn() const
 			case TRANSFORM_NOROLLS:
 			case TRANSFORM_NOMINES:
 			case TRANSFORM_ATTACKMINES:
+			case TRANSFORM_INVERSE:
 				continue;
 		}
 		if (m_bTransforms[i])
@@ -1274,8 +1275,6 @@ PlayerOptions::GetInvalidatingModifiers() const
 		AddTo.push_back("Floored");
 	if (m_bTransforms[TRANSFORM_TWISTER])
 		AddTo.push_back("Twister");
-	if (m_bTransforms[TRANSFORM_INVERSE])
-		AddTo.push_back("Inverse");
 	if (m_bTransforms[TRANSFORM_HOLDROLLS])
 		AddTo.push_back("HoldsToRolls");
 	if (m_bTransforms[TRANSFORM_NOJUMPS])
