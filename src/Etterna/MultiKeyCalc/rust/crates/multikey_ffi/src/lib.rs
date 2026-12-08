@@ -8,8 +8,8 @@ use std::slice;
 use dan_core::ManiaNote;
 use leoblack_parser::OsuFileParser;
 use leoblack_rework::{calculate_sunny, calculate_sunny_window, OdFlag, TypeBreakdown};
-use ln_skill::{ln_skill_display_values, prism_ln_skill, LnMap, LnSkillOptions};
-use prism::{analyze_prism, is_prism_key_count, PrismOptions};
+use ln_skill::{analyze_ln_ssr, ln_skill_display_values, prism_ln_skill, LnMap, LnSkillOptions};
+use prism::{analyze_prism, is_prism_key_count, PrismOptions, PrismResult};
 
 use crate::dan_format::{format_from_band_label, format_from_dan_calc, FormattedDan};
 
@@ -265,6 +265,28 @@ fn empty_dan_result() -> MkcDanResult {
     }
 }
 
+fn pack_prism_row(pr: &PrismResult, disp_vals: &[(String, f64)]) -> MkcRateRow {
+    let g = |name: &str| -> f32 {
+        disp_vals
+            .iter()
+            .find(|(k, _)| k == name)
+            .map_or(0.0, |&(_, v)| finite_or_zero(v) as f32)
+    };
+    MkcRateRow {
+        overall: finite_or_zero(pr.overall()) as f32,
+        axes: [
+            g("Jumpstream"), // Chordstream
+            g("Handstream"), // Bracket
+            g("Chordjack"),  // Jack (merged single+chord jack)
+            g("Technical"),  // Tech
+            g("Speed"),      // Delay / Speed
+            g("LN"),         // LN
+            g("Stream"),     // Stream
+            g("Chordjack"),  // Chordjack
+        ],
+    }
+}
+
 fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcSweep14Result {
     let od = normalize_od(od);
     let mut out = empty_sweep_result();
@@ -272,26 +294,6 @@ fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcS
         return out;
     };
     out.ln_ratio = notes_ln_ratio(&clean);
-    if key_count == 7 {
-        let p7_notes: Vec<(usize, f64, Option<f64>)> = clean
-            .iter()
-            .map(|n| {
-                let tail = if n.is_hold != 0 && n.tail_ms > n.head_ms { Some(n.tail_ms) } else { None };
-                (n.col as usize, n.head_ms, tail)
-            })
-            .collect();
-        if let Some(sweep) = proj7k::sweep_proj7k_14_rates(&p7_notes) {
-            for (i, prof) in sweep.iter().enumerate() {
-                let mut axes = [0.0f32; 8];
-                for k in 0..8 {
-                    axes[k] = finite_or_zero(prof.skill_stars[k]) as f32;
-                }
-                out.rates[i] = MkcRateRow { overall: finite_or_zero(prof.total_stars) as f32, axes };
-            }
-            out.valid = 1;
-        }
-        return out;
-    }
     if is_prism_key_count(key_count) {
         let mania_notes: Vec<ManiaNote> = clean
             .iter()
@@ -311,22 +313,7 @@ fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcS
                     Some(sk) => ln_skill_display_values(&sk, &base_vals),
                     None => base_vals,
                 };
-                let g = |name: &str| -> f32 {
-                    disp_vals.iter().find(|(k, _)| k == name).map_or(0.0, |&(_, v)| finite_or_zero(v) as f32)
-                };
-                out.rates[idx] = MkcRateRow {
-                    overall: finite_or_zero(pr.overall()) as f32,
-                    axes: [
-                        g("Jumpstream"), // Chordstream
-                        g("Handstream"), // Bracket
-                        g("JackSpeed"),  // Jack
-                        g("Technical"),  // Tech
-                        g("Speed"),      // Delay / Speed
-                        g("LN"),         // LN
-                        g("Stream"),     // Stream
-                        g("Chordjack"),  // Chordjack
-                    ],
-                };
+                out.rates[idx] = pack_prism_row(&pr, &disp_vals);
                 any_valid = true;
             }
         }
@@ -335,6 +322,40 @@ fn sweep_14_rates_inner(key_count: i32, notes: &[MkcNoteEvent], od: f64) -> MkcS
         }
     }
     out
+}
+
+fn eval_ssr_inner(
+    key_count: i32,
+    notes: &[MkcNoteEvent],
+    rate: f64,
+    od: f64,
+    goal: f64,
+) -> Option<MkcRateRow> {
+    let clean = sanitize_ffi_notes(key_count, notes)?;
+    let eff_rate = if rate.is_finite() && rate > 0.0 { rate.clamp(0.05, 10.0) } else { 1.0 };
+    let od = normalize_od(od);
+    let capped_goal = goal.min(0.9975);
+    let mania_notes: Vec<ManiaNote> = clean
+        .iter()
+        .map(|n| {
+            let hold = n.is_hold != 0 && n.tail_ms > n.head_ms;
+            ManiaNote {
+                column: n.col,
+                time: n.head_ms,
+                end_time: if hold { n.tail_ms } else { n.head_ms },
+                is_hold: hold,
+            }
+        })
+        .collect();
+    let opts = PrismOptions { rate: Some(eff_rate), od: Some(od), goal: Some(capped_goal), overall_only: false };
+    let pr = analyze_prism(&mania_notes, key_count, od, &opts)?;
+    let base_vals: Vec<(String, f64)> = pr.values.iter().map(|&(k, v)| (k.to_string(), v)).collect();
+    let ln_map = LnMap { notes: &mania_notes, key_count, od };
+    let disp_vals = match analyze_ln_ssr(&ln_map, eff_rate, Some(od), capped_goal) {
+        Some(sk) => ln_skill_display_values(&sk, &base_vals),
+        None => base_vals,
+    };
+    Some(pack_prism_row(&pr, &disp_vals))
 }
 
 fn estimate_dan_inner(key_count: i32, notes: &[MkcNoteEvent], rate: f64, od: f64) -> MkcDanResult {
@@ -423,7 +444,7 @@ fn estimate_dan_non_7k(
     out
 }
 
-pub const MKC_CALC_VERSION: i32 = 1;
+pub const MKC_CALC_VERSION: i32 = 2;
 pub const MKC_STATUS_UNSUPPORTED: i32 = -1;
 pub const MKC_STATUS_ERROR: i32 = 0;
 pub const MKC_STATUS_VALID: i32 = 1;
@@ -431,6 +452,41 @@ pub const MKC_STATUS_VALID: i32 = 1;
 #[no_mangle]
 pub extern "C" fn mkc_calc_version() -> i32 {
     MKC_CALC_VERSION
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mkc_eval_ssr(
+    key_count: i32,
+    notes_ptr: *const MkcNoteEvent,
+    notes_len: usize,
+    rate: f64,
+    od: f64,
+    goal: f64,
+    out: *mut MkcRateRow,
+) -> i32 {
+    if out.is_null() {
+        return MKC_STATUS_ERROR;
+    }
+    *out = MkcRateRow::default();
+    if notes_len > 0 && notes_ptr.is_null() {
+        return MKC_STATUS_ERROR;
+    }
+    if !is_prism_key_count(key_count) {
+        return MKC_STATUS_UNSUPPORTED;
+    }
+    if !goal.is_finite() || goal <= 0.80 {
+        return MKC_STATUS_VALID;
+    }
+    let notes = if notes_len == 0 { &[] } else { slice::from_raw_parts(notes_ptr, notes_len) };
+    let res = catch_unwind(AssertUnwindSafe(|| eval_ssr_inner(key_count, notes, rate, od, goal)));
+    match res {
+        Ok(Some(row)) => {
+            *out = row;
+            MKC_STATUS_VALID
+        }
+        Ok(None) => MKC_STATUS_UNSUPPORTED,
+        Err(_) => MKC_STATUS_ERROR,
+    }
 }
 
 #[no_mangle]
@@ -607,8 +663,52 @@ mod tests {
     use std::ptr;
 
     #[test]
-    fn calc_version_is_positive_one() {
-        assert_eq!(mkc_calc_version(), 1);
+    fn calc_version_is_two() {
+        assert_eq!(mkc_calc_version(), 2);
+    }
+
+    #[test]
+    fn eval_ssr_prism_contracts_and_goal_bounds() {
+        let notes7: Vec<MkcNoteEvent> = (0..160)
+            .map(|i| MkcNoteEvent {
+                col: (i % 7) as i32,
+                head_ms: (i as f64) * 110.0,
+                tail_ms: (i as f64) * 110.0 + if i % 4 == 0 { 90.0 } else { 0.0 },
+                is_hold: if i % 4 == 0 { 1 } else { 0 },
+            })
+            .collect();
+        let mut row = MkcRateRow::default();
+        let mut row_cap = MkcRateRow::default();
+        let mut row_over = MkcRateRow::default();
+        let mut sw = empty_sweep_result();
+        unsafe {
+            assert_eq!(mkc_eval_ssr(7, ptr::null(), 1, 1.0, 8.0, 0.95, &mut row), MKC_STATUS_ERROR);
+            assert_eq!(mkc_eval_ssr(7, notes7.as_ptr(), notes7.len(), 1.0, 8.0, 0.95, ptr::null_mut()), MKC_STATUS_ERROR);
+            assert_eq!(mkc_eval_ssr(4, notes7.as_ptr(), notes7.len(), 1.0, 8.0, 0.95, &mut row), MKC_STATUS_UNSUPPORTED);
+            assert_eq!(mkc_eval_ssr(5, notes7.as_ptr(), notes7.len(), 1.0, 8.0, 0.95, &mut row), MKC_STATUS_UNSUPPORTED);
+
+            for low_goal in [f64::NAN, -1.0, 0.0, 0.79, 0.80] {
+                row.overall = 42.0;
+                row.axes = [9.0; 8];
+                assert_eq!(mkc_eval_ssr(7, notes7.as_ptr(), notes7.len(), 1.0, 8.0, low_goal, &mut row), MKC_STATUS_VALID);
+                assert_eq!(row.overall, 0.0);
+                assert_eq!(row.axes, [0.0; 8]);
+            }
+
+            assert_eq!(mkc_eval_ssr(7, notes7.as_ptr(), notes7.len(), 1.0, 8.0, 0.93, &mut row), MKC_STATUS_VALID);
+            assert!(row.overall > 0.0);
+            assert_eq!(row.axes[2], row.axes[7]);
+
+            assert_eq!(mkc_eval_ssr(7, notes7.as_ptr(), notes7.len(), 1.0, 8.0, 0.9975, &mut row_cap), MKC_STATUS_VALID);
+            assert_eq!(mkc_eval_ssr(7, notes7.as_ptr(), notes7.len(), 1.0, 8.0, 1.0, &mut row_over), MKC_STATUS_VALID);
+            assert_eq!(row_cap.overall, row_over.overall);
+            assert_eq!(row_cap.axes, row_over.axes);
+            assert!(row_cap.overall >= row.overall);
+
+            // 7K sweep uses Prism (axes[2] == axes[7] merged Chordjack -> Jack).
+            assert_eq!(mkc_sweep_14_rates(7, notes7.as_ptr(), notes7.len(), 8.0, &mut sw), MKC_STATUS_VALID);
+            assert_eq!(sw.rates[3].axes[2], sw.rates[3].axes[7]);
+        }
     }
 
     #[test]
