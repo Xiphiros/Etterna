@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -2613,6 +2614,179 @@ TestWife3LnRandomReleases()
 	}
 }
 
+void
+TestOsuManiaLazerWindowScale()
+{
+	constexpr double kHrScale = 1.0 / 1.4;
+
+	// Labels and window_scale sanitization.
+	{
+		const auto m1 = DescribeRuleset(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 9.0, false, 1.0 });
+		EXPECT(m1.short_label == "LZ OD9");
+		EXPECT(m1.full_label == "osu! Lazer OD9");
+		EXPECT_NEAR(m1.window_scale, 1.0, 1e-9);
+
+		const auto mHr = DescribeRuleset(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 9.0, false, kHrScale });
+		EXPECT(mHr.short_label == "LZ OD9 HR");
+		EXPECT(mHr.full_label == "osu! Lazer OD9 HR");
+		EXPECT_NEAR(mHr.window_scale, kHrScale, 1e-9);
+
+		const auto m05 = DescribeRuleset(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 9.0, false, 0.5 });
+		EXPECT(m05.short_label == "LZ OD9 0.5x");
+		EXPECT(m05.full_label == "osu! Lazer OD9 (0.5x)");
+		EXPECT_NEAR(m05.window_scale, 0.5, 1e-9);
+
+		const auto m15 = DescribeRuleset(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 9.0, false, 1.5 });
+		EXPECT(m15.short_label == "LZ OD9 1.5x");
+		EXPECT(m15.full_label == "osu! Lazer OD9 (1.5x)");
+		EXPECT_NEAR(m15.window_scale, 1.5, 1e-9);
+
+		const auto mBad = DescribeRuleset(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 9.0, false, 0.0 });
+		EXPECT_NEAR(mBad.window_scale, 1.0, 1e-9);
+		EXPECT(mBad.short_label == "LZ OD9");
+
+		const auto mNan = DescribeRuleset(RulesetSpec{
+		  Family::OsuManiaLazer, 4, 9.0, false,
+		  std::numeric_limits<double>::quiet_NaN() });
+		EXPECT_NEAR(mNan.window_scale, 1.0, 1e-9);
+
+		const auto mClampLo = DescribeRuleset(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 9.0, false, 0.02 });
+		EXPECT_NEAR(mClampLo.window_scale, 0.1, 1e-9);
+		const auto mClampHi = DescribeRuleset(
+		  RulesetSpec{ Family::OsuManiaLazer, 4, 9.0, false, 5.0 });
+		EXPECT_NEAR(mClampHi.window_scale, 2.0, 1e-9);
+
+		const auto mNonLazer =
+		  DescribeRuleset(RulesetSpec{ Family::OsuManiaV1, 4, 9.0, false, 0.5 });
+		EXPECT_NEAR(mNonLazer.window_scale, 1.0, 1e-9);
+	}
+
+	// Pin exact tap window boundaries across OD 9 and OD 5 x {1.0, HR, 0.5}.
+	struct Case
+	{
+		double od;
+		double ws;
+		std::array<double, 6> expected;
+	};
+	const std::array<Case, 6> cases = { {
+	  { 9.0, 1.0, { 14.5, 37.5, 70.5, 100.5, 124.5, 161.5 } },
+	  { 9.0, kHrScale, { 10.5, 26.5, 50.5, 71.5, 88.5, 161.5 } },
+	  { 9.0, 0.5, { 7.5, 18.5, 35.5, 50.5, 62.5, 161.5 } },
+	  { 5.0, 1.0, { 19.5, 49.5, 82.5, 112.5, 136.5, 173.5 } },
+	  { 5.0, kHrScale, { 13.5, 35.5, 58.5, 80.5, 97.5, 173.5 } },
+	  { 5.0, 0.5, { 9.5, 24.5, 41.5, 56.5, 68.5, 173.5 } },
+	} };
+
+	for (const auto& c : cases) {
+		const RulesetSpec spec{ Family::OsuManiaLazer, 4, c.od, false, c.ws };
+		for (int tier = 0; tier < 5; ++tier) {
+			const double edge_ms = c.expected[static_cast<size_t>(tier)];
+			const std::vector<ChartNote> note = {
+				{ 0, 2.0, 2.0, false, false }
+			};
+			// Inside window -> tier
+			const auto res_in = EvaluateReplay(
+			  note,
+			  { { 0, 2.0 + (edge_ms - 0.1) / 1000.0, true } },
+			  1.0,
+			  c.od,
+			  spec);
+			EXPECT(res_in.counts[static_cast<size_t>(tier)] == 1);
+
+			// Just outside window -> tier + 1
+			const auto res_out = EvaluateReplay(
+			  note,
+			  { { 0, 2.0 + (edge_ms + 0.1) / 1000.0, true } },
+			  1.0,
+			  c.od,
+			  spec);
+			EXPECT(res_out.counts[static_cast<size_t>(tier + 1)] == 1);
+		}
+
+		// Pin 1.5x hold release thresholds for MAX (tier 0) and 50/overhold (tier 4).
+		const std::vector<ChartNote> hold = { { 0, 2.0, 3.0, true, false } };
+		const double rel0_ms = c.expected[0] * 1.5;
+		const double rel4_ms = c.expected[4] * 1.5;
+		const auto rel0_in = EvaluateReplay(
+		  hold,
+		  { { 0, 2.0, true }, { 0, 3.0 + (rel0_ms - 0.1) / 1000.0, false } },
+		  1.0,
+		  c.od,
+		  spec);
+		EXPECT(rel0_in.release_counts[0] == 1 && rel0_in.overholds == 0);
+		const auto rel0_out = EvaluateReplay(
+		  hold,
+		  { { 0, 2.0, true }, { 0, 3.0 + (rel0_ms + 0.1) / 1000.0, false } },
+		  1.0,
+		  c.od,
+		  spec);
+		EXPECT(rel0_out.release_counts[1] == 1 && rel0_out.overholds == 0);
+		const auto rel4_in = EvaluateReplay(
+		  hold,
+		  { { 0, 2.0, true }, { 0, 3.0 + (rel4_ms - 0.1) / 1000.0, false } },
+		  1.0,
+		  c.od,
+		  spec);
+		EXPECT(rel4_in.release_counts[4] == 1 && rel4_in.overholds == 0);
+		const auto rel4_over = EvaluateReplay(
+		  hold,
+		  { { 0, 2.0, true }, { 0, 3.0 + (rel4_ms + 0.5) / 1000.0, false } },
+		  1.0,
+		  c.od,
+		  spec);
+		EXPECT(rel4_over.release_counts[5] == 1 && rel4_over.overholds == 1);
+	}
+
+	// Unshrunk early-miss ceiling under ws < 1.0 (OD 9, ws=0.5: r5 = 161.5 ms).
+	{
+		const RulesetSpec spec{ Family::OsuManiaLazer, 4, 9.0, false, 0.5 };
+		const std::vector<ChartNote> note = { { 0, 2.0, 2.0, false, false } };
+		EvaluationResult claimed{};
+		EXPECT(RunLiveVsReplayCase(
+		  note,
+		  { { 0, 1.850, true }, { 0, 1.860, false }, { 0, 2.000, true } },
+		  { 1.9, 2.2 },
+		  1.0,
+		  9.0,
+		  spec,
+		  &claimed));
+		EXPECT(claimed.counts[5] == 1 && claimed.counts[0] == 0);
+
+		EvaluationResult unclaimed{};
+		EXPECT(RunLiveVsReplayCase(
+		  note,
+		  { { 0, 1.835, true }, { 0, 1.845, false }, { 0, 2.000, true } },
+		  { 1.9, 2.2 },
+		  1.0,
+		  9.0,
+		  spec,
+		  &unclaimed));
+		EXPECT(unclaimed.counts[0] == 1 && unclaimed.counts[5] == 0);
+	}
+
+	// Widened early-miss ceiling under ws > 1.0 (OD 9, ws=1.5: r5 = 241.5 ms).
+	{
+		const RulesetSpec spec{ Family::OsuManiaLazer, 4, 9.0, false, 1.5 };
+		const std::vector<ChartNote> note = { { 0, 2.0, 2.0, false, false } };
+		EvaluationResult claimed{};
+		EXPECT(RunLiveVsReplayCase(
+		  note,
+		  { { 0, 1.765, true }, { 0, 1.775, false }, { 0, 2.000, true } },
+		  { 1.9, 2.3 },
+		  1.0,
+		  9.0,
+		  spec,
+		  &claimed));
+		EXPECT(claimed.counts[5] == 1 && claimed.counts[0] == 0);
+	}
+}
+
 } // namespace
 
 int
@@ -2644,6 +2818,7 @@ main()
 	TestWife3LnRollsMatchWife3();
 	TestWife3LnHoldBesideRoll();
 	TestWife3LnRandomReleases();
+	TestOsuManiaLazerWindowScale();
 	if (g_failures > 0) {
 		std::fprintf(stderr, "FAILED: %d assertions failed\n", g_failures);
 		return EXIT_FAILURE;
