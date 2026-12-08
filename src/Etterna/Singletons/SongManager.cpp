@@ -27,6 +27,9 @@
 #include "Etterna/Models/Training/PrivateChartRoot.h"
 #include "Etterna/Globals/SpecialFiles.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
+#include "Etterna/Models/NoteData/NoteDataUtil.h"
+#include "Etterna/Singletons/GameManager.h"
+#include "Etterna/Singletons/MessageManager.h"
 #include "Etterna/Models/Misc/TitleSubstitution.h"
 #include "arch/LoadingWindow/LoadingWindow.h"
 #include "ScreenManager.h"
@@ -38,11 +41,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <mutex>
 #include <numeric>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 
@@ -101,7 +108,96 @@ SONG_GROUP_COLOR_NAME(size_t i) -> std::string
 
 AutoScreenMessage(SM_BackFromNamePlaylist);
 
+struct SongManager::ModRatingWorkerState
+{
+	struct Job
+	{
+		std::string chartkey;
+		uint32_t modMask = 0;
+		int keyCount = 4;
+		float osuOd = -1.0f;
+		bool isMultiKey = false;
+		NoteData noteData;
+		TimingData timingData;
+	};
+	struct Completed
+	{
+		std::string chartkey;
+		uint32_t modMask = 0;
+		std::shared_ptr<const StepsModRatingCache> cache;
+	};
+
+	std::mutex stageMutex;
+	std::deque<std::pair<std::string, uint32_t>> pendingKeys;
+	std::unordered_set<std::string> knownJobKeys;
+
+	std::mutex workerMutex;
+	std::condition_variable workerCv;
+	std::deque<Job> jobs;
+	bool stopRequested = false;
+	bool started = false;
+	std::thread workerThread;
+
+	mutable std::mutex completedMutex;
+	std::vector<Completed> completedQueue;
+	std::unordered_map<std::string, std::shared_ptr<const StepsModRatingCache>>
+	  readyByKey;
+	std::atomic<bool> hasCompleted{ false };
+
+	std::atomic<uint64_t> modRatingsGeneration{ 0 };
+	std::atomic<uint64_t> songListGeneration{ 0 };
+	std::chrono::steady_clock::time_point lastBroadcast{};
+	bool pendingBroadcast = false;
+};
+
+namespace {
+
+auto
+MakeModJobKey(const std::string& chartkey, uint32_t modMask) -> std::string
+{
+	return chartkey + "#" + std::to_string(modMask);
+}
+
+auto
+ExtractSnapshotMultiKeyNotes(const NoteData& nd, const TimingData& td)
+  -> std::vector<MultiKeyCalc::NoteEvent>
+{
+	std::vector<MultiKeyCalc::NoteEvent> notes;
+	const int tracks = nd.GetNumTracks();
+	for (int t = 0; t < tracks; ++t) {
+		for (auto it = nd.begin(t); it != nd.end(t); ++it) {
+			const int row = it->first;
+			const TapNote& tn = it->second;
+			if (tn.type != TapNoteType_Tap && tn.type != TapNoteType_HoldHead) {
+				continue;
+			}
+			if (!td.IsJudgableAtRow(row)) {
+				continue;
+			}
+			const double headMs =
+			  static_cast<double>(td.GetTimeFromRowFastNoOffset(row)) * 1000.0;
+			if (tn.type == TapNoteType_HoldHead && tn.iDuration > 0) {
+				const double tailMs =
+				  static_cast<double>(
+					td.GetTimeFromRowFastNoOffset(row + tn.iDuration)) *
+				  1000.0;
+				if (tailMs > headMs) {
+					notes.push_back(
+					  MultiKeyCalc::NoteEvent{ t, headMs, tailMs, true });
+					continue;
+				}
+			}
+			notes.push_back(
+			  MultiKeyCalc::NoteEvent{ t, headMs, headMs, false });
+		}
+	}
+	return notes;
+}
+
+} // namespace
+
 SongManager::SongManager()
+  : m_ModRatingWorker(std::make_unique<ModRatingWorkerState>())
 {
 	// Register with Lua.
 	{
@@ -123,12 +219,363 @@ SongManager::SongManager()
 
 SongManager::~SongManager()
 {
+	StopModRatingWorker();
+
 	// Unregister with Lua.
 	LUA->UnsetGlobal("SONGMAN");
 
 	// Courses depend on Songs and Songs don't depend on Courses.
 	// So, delete the Courses first.
 	FreeSongs();
+}
+
+namespace {
+
+constexpr size_t kModRatingsDbFlushBatchSize = 64;
+constexpr size_t kMaxWorkerQueuedJobs = 16;
+constexpr size_t kMaxSnapshotsPerPump = 4;
+
+} // namespace
+
+void
+SongManager::RunModRatingWorker(ModRatingWorkerState* w)
+{
+	auto workerCalc = std::make_unique<Calc>();
+	std::vector<SongCacheIndex::ModRatingRow> dbBatch;
+	dbBatch.reserve(kModRatingsDbFlushBatchSize);
+
+	auto flushDbBatch = [&dbBatch]() {
+		if (SONGINDEX == nullptr) {
+			dbBatch.clear();
+			return;
+		}
+		if (!dbBatch.empty()) {
+			SONGINDEX->SaveModRatingsBatch(dbBatch);
+			dbBatch.clear();
+		}
+		if (SONGINDEX->PendingDanWriteCount() > 0) {
+			SONGINDEX->FlushDanCacheBatch();
+		}
+	};
+
+	for (;;) {
+		SongManager::ModRatingWorkerState::Job job;
+		{
+			std::unique_lock<std::mutex> lk(w->workerMutex);
+			if (w->jobs.empty() && !w->stopRequested && !dbBatch.empty()) {
+				lk.unlock();
+				flushDbBatch();
+				lk.lock();
+			}
+			w->workerCv.wait(
+			  lk, [w]() { return w->stopRequested || !w->jobs.empty(); });
+			if (w->stopRequested) {
+				break;
+			}
+			job = std::move(w->jobs.front());
+			w->jobs.pop_front();
+		}
+
+		if (job.modMask == kModMaskInverse) {
+			NoteDataUtil::Inverse(job.noteData, job.timingData);
+		}
+		StepsModRatingCache mrc{};
+		mrc.populated = true;
+		mrc.isMultiKey = job.isMultiKey;
+		bool persistRow = true;
+		if (job.isMultiKey) {
+			const int32_t calcVer = MultiKeyCalc::GetCalcVersion();
+			mrc.calcVer = calcVer;
+			mrc.osuOdCenti = static_cast<int32_t>(std::llround(
+			  MultiKeyCalc::NormalizeOd(static_cast<double>(job.osuOd)) *
+			  100.0));
+			const auto notes =
+			  ExtractSnapshotMultiKeyNotes(job.noteData, job.timingData);
+			if (!notes.empty()) {
+				const auto sweep = MultiKeyCalc::SweepMultiKey14Rates(
+				  job.keyCount, notes, static_cast<double>(job.osuOd));
+				if (sweep.valid) {
+					mrc.valid = true;
+					mrc.multiKey.valid = true;
+					mrc.multiKey.populated = true;
+					mrc.multiKey.calcVer = calcVer;
+					mrc.multiKey.osuOd = job.osuOd;
+					mrc.multiKey.lnRatio = sweep.ln_ratio;
+					mrc.multiKey.rates = sweep.rates;
+				} else if (sweep.status !=
+						   MultiKeyCalc::CalcStatus::Unsupported) {
+					mrc.populated = false;
+					persistRow = false;
+				}
+			}
+		} else {
+			mrc.calcVer = GetCalcVersion();
+			mrc.osuOdCenti = 0;
+			const auto cereal =
+			  job.noteData.SerializeNoteData2(&job.timingData, true, true);
+			if (!cereal.empty()) {
+				const auto table = MinaSDCalc(cereal,
+											  static_cast<unsigned>(job.keyCount),
+											  workerCalc.get());
+				mrc.valid = !table.empty();
+				const size_t rows = std::min(
+				  table.size(), static_cast<size_t>(MultiKeyCalc::kRateCount));
+				for (size_t r = 0; r < rows; ++r) {
+					const size_t cols = std::min(
+					  table[r].size(), static_cast<size_t>(NUM_Skillset));
+					for (size_t s = 0; s < cols; ++s) {
+						mrc.minaRates[r][s] =
+						  std::isfinite(table[r][s]) ? table[r][s] : 0.0f;
+					}
+				}
+			}
+		}
+
+		if (persistRow) {
+			auto shared = std::make_shared<const StepsModRatingCache>(mrc);
+			{
+				std::lock_guard<std::mutex> clk(w->completedMutex);
+				w->readyByKey.insert_or_assign(
+				  MakeModJobKey(job.chartkey, job.modMask), shared);
+				w->completedQueue.push_back(
+				  SongManager::ModRatingWorkerState::Completed{
+					job.chartkey, job.modMask, shared });
+				w->hasCompleted.store(true, std::memory_order_release);
+			}
+			dbBatch.push_back(
+			  SongCacheIndex::ModRatingRow{ job.chartkey, job.modMask, mrc });
+			if (dbBatch.size() >= kModRatingsDbFlushBatchSize) {
+				flushDbBatch();
+			}
+		}
+	}
+	flushDbBatch();
+}
+
+void
+SongManager::StopModRatingWorker()
+{
+	if (m_ModRatingWorker == nullptr) {
+		return;
+	}
+	auto* w = m_ModRatingWorker.get();
+	{
+		std::lock_guard<std::mutex> lk(w->workerMutex);
+		w->stopRequested = true;
+		w->jobs.clear();
+	}
+	w->workerCv.notify_all();
+	if (w->workerThread.joinable()) {
+		w->workerThread.join();
+	}
+	{
+		std::lock_guard<std::mutex> lk(w->workerMutex);
+		w->started = false;
+		w->stopRequested = false;
+	}
+	{
+		std::lock_guard<std::mutex> slk(w->stageMutex);
+		w->pendingKeys.clear();
+		w->knownJobKeys.clear();
+	}
+	{
+		std::lock_guard<std::mutex> clk(w->completedMutex);
+		w->completedQueue.clear();
+		w->readyByKey.clear();
+		w->hasCompleted.store(false, std::memory_order_release);
+	}
+	w->pendingBroadcast = false;
+}
+
+void
+SongManager::EnqueueModRatingCompute(const Steps* steps,
+									 uint32_t modMask,
+									 bool highPriority)
+{
+	if (m_ModRatingWorker == nullptr || steps == nullptr ||
+		modMask != kModMaskInverse) {
+		return;
+	}
+	const std::string& ck = steps->GetChartKey();
+	if (ck.empty()) {
+		return;
+	}
+	auto* w = m_ModRatingWorker.get();
+	const std::string jobKey = MakeModJobKey(ck, modMask);
+	{
+		std::lock_guard<std::mutex> clk(w->completedMutex);
+		if (const auto it = w->readyByKey.find(jobKey);
+			it != w->readyByKey.end()) {
+			steps->SetInverseModCache(it->second);
+			return;
+		}
+	}
+	std::lock_guard<std::mutex> slk(w->stageMutex);
+	if (!w->knownJobKeys.insert(jobKey).second) {
+		return;
+	}
+	if (highPriority) {
+		w->pendingKeys.emplace_front(ck, modMask);
+	} else {
+		w->pendingKeys.emplace_back(ck, modMask);
+	}
+}
+
+auto
+SongManager::TryGetCompletedModRating(const std::string& chartkey,
+									  uint32_t modMask) const
+  -> std::shared_ptr<const StepsModRatingCache>
+{
+	if (m_ModRatingWorker == nullptr || chartkey.empty() || modMask == 0u) {
+		return nullptr;
+	}
+	const auto* w = m_ModRatingWorker.get();
+	std::lock_guard<std::mutex> clk(w->completedMutex);
+	const auto it = w->readyByKey.find(MakeModJobKey(chartkey, modMask));
+	return it != w->readyByKey.end() ? it->second : nullptr;
+}
+
+void
+SongManager::StoreCompletedModRating(
+  const std::string& chartkey,
+  uint32_t modMask,
+  std::shared_ptr<const StepsModRatingCache> cache)
+{
+	if (m_ModRatingWorker == nullptr || chartkey.empty() || modMask == 0u ||
+		cache == nullptr) {
+		return;
+	}
+	auto* w = m_ModRatingWorker.get();
+	const std::string jobKey = MakeModJobKey(chartkey, modMask);
+	{
+		std::lock_guard<std::mutex> clk(w->completedMutex);
+		w->readyByKey.insert_or_assign(jobKey, std::move(cache));
+	}
+	std::lock_guard<std::mutex> slk(w->stageMutex);
+	w->knownJobKeys.insert(jobKey);
+}
+
+void
+SongManager::PumpModRatings()
+{
+	if (m_ModRatingWorker == nullptr) {
+		return;
+	}
+	auto* w = m_ModRatingWorker.get();
+
+	if (w->hasCompleted.exchange(false, std::memory_order_acq_rel)) {
+		std::vector<ModRatingWorkerState::Completed> finished;
+		{
+			std::lock_guard<std::mutex> clk(w->completedMutex);
+			finished.swap(w->completedQueue);
+		}
+		for (const auto& item : finished) {
+			if (const auto it = StepsByKey.find(item.chartkey);
+				it != StepsByKey.end() && it->second != nullptr) {
+				it->second->SetInverseModCache(item.cache);
+			}
+			if (const auto pit = m_PrivateStepsByKey.find(item.chartkey);
+				pit != m_PrivateStepsByKey.end() && pit->second != nullptr) {
+				pit->second->SetInverseModCache(item.cache);
+			}
+			w->modRatingsGeneration.fetch_add(1, std::memory_order_relaxed);
+			w->pendingBroadcast = true;
+		}
+	}
+
+	// Stage a bounded batch of NoteData/TimingData snapshots on the main thread
+	// so the worker thread never dereferences Steps* or Song* pointers.
+	size_t queuedJobs = 0;
+	{
+		std::lock_guard<std::mutex> wlk(w->workerMutex);
+		queuedJobs = w->jobs.size();
+	}
+	bool hasMorePending = false;
+	if (queuedJobs < kMaxWorkerQueuedJobs) {
+		std::vector<std::pair<std::string, uint32_t>> batchKeys;
+		{
+			std::lock_guard<std::mutex> slk(w->stageMutex);
+			const size_t take = std::min(
+			  kMaxSnapshotsPerPump, kMaxWorkerQueuedJobs - queuedJobs);
+			while (batchKeys.size() < take && !w->pendingKeys.empty()) {
+				batchKeys.push_back(std::move(w->pendingKeys.front()));
+				w->pendingKeys.pop_front();
+			}
+			hasMorePending = !w->pendingKeys.empty();
+		}
+		std::vector<ModRatingWorkerState::Job> newJobs;
+		newJobs.reserve(batchKeys.size());
+		for (const auto& [ck, modMask] : batchKeys) {
+			Steps* steps = GetStepsByChartkey(ck);
+			if (steps == nullptr) {
+				steps = GetPrivateStepsByChartkey(ck);
+			}
+			if (steps == nullptr || steps->GetInverseModCache() != nullptr) {
+				continue;
+			}
+			steps->EnsureOsuODFromFile();
+			const TimingData* td = steps->GetTimingData();
+			if (td == nullptr) {
+				continue;
+			}
+			ModRatingWorkerState::Job job;
+			job.chartkey = ck;
+			job.modMask = modMask;
+			job.keyCount =
+			  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
+			job.osuOd = steps->GetOsuOD();
+			job.isMultiKey = steps->IsMultiKeyRatedStepsType();
+			job.timingData = *td;
+			steps->CopyNoteDataSnapshot(job.noteData);
+			newJobs.push_back(std::move(job));
+		}
+		if (!newJobs.empty()) {
+			std::lock_guard<std::mutex> wlk(w->workerMutex);
+			for (auto& j : newJobs) {
+				w->jobs.push_back(std::move(j));
+			}
+			queuedJobs = w->jobs.size();
+			if (!w->started && !w->stopRequested) {
+				w->started = true;
+				w->workerThread = std::thread(RunModRatingWorker, w);
+			}
+			w->workerCv.notify_one();
+		}
+	} else {
+		std::lock_guard<std::mutex> slk(w->stageMutex);
+		hasMorePending = !w->pendingKeys.empty();
+	}
+
+	if (w->pendingBroadcast && MESSAGEMAN != nullptr) {
+		const auto now = std::chrono::steady_clock::now();
+		const bool idle = !hasMorePending && queuedJobs == 0;
+		const bool throttleElapsed =
+		  w->lastBroadcast == std::chrono::steady_clock::time_point{} ||
+		  (now - w->lastBroadcast) >= std::chrono::milliseconds(150);
+		if (idle || throttleElapsed) {
+			w->pendingBroadcast = false;
+			w->lastBroadcast = now;
+			MESSAGEMAN->Broadcast("ModRatingsUpdated");
+		}
+	}
+}
+
+auto
+SongManager::GetModRatingsGeneration() const -> uint64_t
+{
+	return m_ModRatingWorker != nullptr
+			 ? m_ModRatingWorker->modRatingsGeneration.load(
+				 std::memory_order_relaxed)
+			 : 0u;
+}
+
+auto
+SongManager::GetSongListGeneration() const -> uint64_t
+{
+	return m_ModRatingWorker != nullptr
+			 ? m_ModRatingWorker->songListGeneration.load(
+				 std::memory_order_relaxed)
+			 : 0u;
 }
 
 void
@@ -429,6 +876,7 @@ SongManager::DifferentialReloadDir(string dir) -> int
 			}
 			if (group.name == "Unknown Group") {
 				pNewSong->m_sGroupName = "Ungrouped Songs";
+				pNewSong->UpdateSearchStrings();
 			}
 			SONGMAN->AddSongToList(pNewSong);
 			SONGMAN->AddKeyedPointers(pNewSong);
@@ -847,6 +1295,7 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 	};
 	std::unordered_map<std::string, MissingGroup> missingByWorkKey;
 	std::unordered_map<std::string, StepsMultiKeyCache> pendingSaveByKey;
+	std::unordered_map<std::string, float> updatedOsuOdByKey;
 	size_t attachedCount = 0;
 
 	for (auto* song : m_pSongs) {
@@ -880,7 +1329,12 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 			} else {
 				// Pre-populate .osu OD on the main thread before grouping and
 				// parallel worker dispatch so workers never touch FILEMAN here.
+				const float prevOd = steps->GetOsuOD();
 				steps->EnsureOsuODFromFile();
+				if (prevOd > -1.5f && prevOd < 0.0f &&
+					steps->GetOsuOD() != prevOd) {
+					updatedOsuOdByKey.insert_or_assign(ck, steps->GetOsuOD());
+				}
 				const int odBucket =
 				  steps->GetOsuOD() >= 0.0f
 					? static_cast<int>(std::llround(
@@ -1011,12 +1465,80 @@ SongManager::BackfillMultiKeyRatings(LoadingWindow* ld)
 		SONGINDEX->SaveMultiKeyRatingsBatch(toSave);
 	}
 
-	if (attachedCount > 0 || computedCount > 0) {
+	if (!updatedOsuOdByKey.empty()) {
+		std::vector<std::pair<std::string, float>> odBatch;
+		odBatch.reserve(updatedOsuOdByKey.size());
+		for (const auto& [ck, od] : updatedOsuOdByKey) {
+			odBatch.emplace_back(ck, od);
+		}
+		SONGINDEX->UpdateStepsOsuODBatch(odBatch);
+	}
+
+	// Sequentially bulk-load persisted Inverse mod ratings onto Steps so UI
+	// queries and wheel filtering hit RAM in O(1) without blocking.
+	std::unordered_map<std::string, StepsModRatingCache> cachedModRows;
+	SONGINDEX->LoadAllModRatings(kModMaskInverse, cachedModRows);
+	size_t attachedModCount = 0;
+	if (!cachedModRows.empty()) {
+		const int32_t mkCalcVer = MultiKeyCalc::GetCalcVersion();
+		const int32_t minaCalcVer = GetCalcVersion();
+		std::unordered_map<std::string,
+						   std::shared_ptr<const StepsModRatingCache>>
+		  sharedByCk;
+		sharedByCk.reserve(cachedModRows.size());
+		for (auto& [ck, mrc] : cachedModRows) {
+			auto sp = std::make_shared<const StepsModRatingCache>(std::move(mrc));
+			sharedByCk.emplace(ck, sp);
+			StoreCompletedModRating(ck, kModMaskInverse, sp);
+		}
+		auto attachList = [&](const std::vector<Song*>& songs) {
+			for (auto* song : songs) {
+				if (song == nullptr) {
+					continue;
+				}
+				for (auto* steps : song->GetAllSteps()) {
+					if (steps == nullptr || steps->GetChartKey().empty()) {
+						continue;
+					}
+					const auto it = sharedByCk.find(steps->GetChartKey());
+					if (it == sharedByCk.end()) {
+						continue;
+					}
+					const auto& cache = *it->second;
+					if (steps->IsMultiKeyRatedStepsType()) {
+						if ((cache.valid && !cache.isMultiKey) ||
+							cache.calcVer != mkCalcVer) {
+							continue;
+						}
+						const float od = steps->GetOsuOD();
+						if (od >= 0.0f &&
+							cache.osuOdCenti !=
+							  static_cast<int32_t>(
+								std::llround(static_cast<double>(od) * 100.0))) {
+							continue;
+						}
+					} else {
+						if ((cache.valid && cache.isMultiKey) ||
+							cache.calcVer != minaCalcVer) {
+							continue;
+						}
+					}
+					steps->SetInverseModCache(it->second);
+					++attachedModCount;
+				}
+			}
+		};
+		attachList(m_pSongs);
+		attachList(m_pPrivateSongs);
+	}
+
+	if (attachedCount > 0 || computedCount > 0 || attachedModCount > 0) {
 		Locator::getLogger()->info(
-		  "BackfillMultiKeyRatings: attached {} cached, computed {} new in "
-		  "{:.2f}s",
+		  "BackfillMultiKeyRatings: attached {} cached, computed {} new, "
+		  "attached {} mod ratings in {:.2f}s",
 		  attachedCount,
 		  computedCount,
+		  attachedModCount,
 		  tm.GetDeltaTime());
 	}
 }
@@ -1342,6 +1864,10 @@ SongManager::ReconcileChartKeysForReloadedSong(
   Song* reloadedSong,
   const std::vector<std::string>& oldChartkeys)
 {
+	if (m_ModRatingWorker != nullptr) {
+		m_ModRatingWorker->songListGeneration.fetch_add(
+		  1, std::memory_order_relaxed);
+	}
 	if (IsPrivateSong(reloadedSong)) {
 		RefreshPrivateSong(reloadedSong, oldChartkeys);
 		return;
@@ -1711,6 +2237,7 @@ SongManager::LoadStepManiaSongDir(std::string sDir, LoadingWindow* ld)
 				}
 				if (sGroupName == "Unknown Group") {
 					pNewSong->m_sGroupName = "Ungrouped Songs";
+					pNewSong->UpdateSearchStrings();
 				}
 				{
 					std::lock_guard<std::mutex> lk(diskLoadSongMutex);
@@ -1771,6 +2298,11 @@ SongManager::LoadStepManiaSongDir(std::string sDir, LoadingWindow* ld)
 void
 SongManager::FreeSongs()
 {
+	if (m_ModRatingWorker != nullptr) {
+		m_ModRatingWorker->songListGeneration.fetch_add(
+		  1, std::memory_order_relaxed);
+	}
+	StopModRatingWorker();
 	m_sSongGroupNames.clear();
 	m_sSongGroupBannerPaths.clear();
 	// m_sSongGroupBackgroundPaths.clear();
@@ -1911,6 +2443,10 @@ SongManager::UnlistSongInternal(Song* song)
 {
 	if (song == nullptr) {
 		return;
+	}
+	if (m_ModRatingWorker != nullptr) {
+		m_ModRatingWorker->songListGeneration.fetch_add(
+		  1, std::memory_order_relaxed);
 	}
 
 	// Cannot immediately free song data, as it is needed temporarily for smooth
@@ -2090,6 +2626,10 @@ SongManager::SetFavoritedStatus(std::set<string>& favs)
 		}
 
 		song->SetHasFavoritedChart(fav);
+	}
+	if (m_ModRatingWorker != nullptr) {
+		m_ModRatingWorker->songListGeneration.fetch_add(
+		  1, std::memory_order_relaxed);
 	}
 }
 
@@ -2603,6 +3143,10 @@ SongManager::AddSongToList(Song* new_song)
 	m_pSongs.emplace_back(new_song);
 	std::string dir = make_lower(new_song->GetSongDir());
 	m_SongsByDir.insert(make_pair(dir, new_song));
+	if (m_ModRatingWorker != nullptr) {
+		m_ModRatingWorker->songListGeneration.fetch_add(
+		  1, std::memory_order_relaxed);
+	}
 }
 
 void
@@ -3502,7 +4046,7 @@ class LunaSongManager : public Luna<SongManager>
 		lua_createtable(L, 0, 4);
 		lua_pushinteger(L, MultiKeyCalc::GetCalcVersion());
 		lua_setfield(L, -2, "version");
-		lua_pushstring(L, "proj7k");
+		lua_pushstring(L, "prism");
 		lua_setfield(L, -2, "kb7");
 		lua_pushstring(L, "prism");
 		lua_setfield(L, -2, "prism");
