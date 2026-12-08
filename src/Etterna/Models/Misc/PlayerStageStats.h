@@ -40,7 +40,8 @@ class PlayerStageStats
 	// - Mina
 	auto GetWifeGrade() -> Grade;
 	[[nodiscard]] auto CalcSSR(float ssrpercent) const -> std::vector<float>;
-	[[nodiscard]] auto CalcMultiKeySSR(float ssrpercent) const
+	[[nodiscard]] auto CalcMultiKeySSR(float ssrpercent,
+									   bool isInverse = false) const
 	  -> std::vector<float>;
 	void GenerateValidationKeys(HighScore& hs) const;
 	[[nodiscard]] auto GetPercentDancePoints() const -> float;
