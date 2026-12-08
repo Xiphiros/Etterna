@@ -9,6 +9,12 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.8.2] - 2026-12-08 (based on Etterna 0.75.1)
+
+### Fixed
+
+- Sorting top scores by skillset without an explicit modifier flag no longer misreads standard queries as `Inverse` queries, so standard personal bests and ratings stay separated from `Inverse` plays.
+
 ## [0.8.1] - 2026-12-08 (based on Etterna 0.75.1)
 
 ### Added
