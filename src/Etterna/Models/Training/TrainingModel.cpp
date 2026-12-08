@@ -112,9 +112,8 @@ digitsValue(std::string_view s, std::size_t at, std::size_t len) -> int
 auto
 daysInMonth(int year, int month) -> int
 {
-	constexpr std::array<int, 12> lengths = {
-		31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-	};
+	constexpr std::array<int, 12> lengths = { 31, 28, 31, 30, 31, 30,
+											  31, 31, 30, 31, 30, 31 };
 	const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 	if (month == 2 && leap) {
 		return 29;
@@ -593,8 +592,8 @@ applyAttempt(ScoreAttempt& a,
 	}
 
 	// The closed-day check precedes the tempo, completion and failure checks,
-	// so every attempt of a closed play day reads ClosedForDay: one at the tempo
-	// the miss moved the hand to, and one at the old tempo, which would
+	// so every attempt of a closed play day reads ClosedForDay: one at the
+	// tempo the miss moved the hand to, and one at the old tempo, which would
 	// otherwise read OffWorkingBpm.
 	const std::string day = playDayOf(a.dateTime, dayStartHour);
 	if (!day.empty() && day == cur.progress.closedDay) {
@@ -967,14 +966,6 @@ evaluateAll(std::vector<ScoreAttempt> attempts, int dayStartHour)
 					dayStartHour,
 					result.unratedPillars,
 					result.attemptsByUnrated);
-	// evaluatePillar() fills the tempo-to-rating fields; an unrated entry has
-	// no rating, so they are set back to their defaults and no reader takes
-	// them for one.
-	for (PillarSummary& summary : result.unratedPillars) {
-		summary.workingRating = 0.0;
-		summary.peakRating = 0.0;
-		summary.rankIndex = 0;
-	}
 	return result;
 }
 
@@ -987,6 +978,27 @@ layoutRatingSummary(const EvaluationResult& result,
 	for (const PillarSummary& entry : result.layoutPillars) {
 		if (entry.centerKeyHand.empty() || entry.centerKeyHand == hand) {
 			inUse.push_back(entry);
+		}
+	}
+	return computeRatingSummary(inUse);
+}
+
+auto
+longNoteRatingSummary(const EvaluationResult& result,
+					  std::string_view keyMode,
+					  std::string_view centerKeyHand) -> RatingSummary
+{
+	const std::string hand = validCenterKeyHand(centerKeyHand);
+	std::vector<PillarSummary> inUse;
+	for (std::size_t i = 0;
+		 i < result.unratedPillars.size() && i < unratedPillarDefs.size();
+		 ++i) {
+		const UnratedPillarDef& def = unratedPillarDefs[i];
+		if (def.keyMode != keyMode) {
+			continue;
+		}
+		if (def.centerKeyHand.empty() || def.centerKeyHand == hand) {
+			inUse.push_back(result.unratedPillars[i]);
 		}
 	}
 	return computeRatingSummary(inUse);
