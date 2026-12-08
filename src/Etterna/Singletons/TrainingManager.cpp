@@ -66,9 +66,9 @@ IsGameplayRunning() -> bool
 	return DLMAN != nullptr && DLMAN->InGameplay();
 }
 
-/** The evaluation of no attempts: every pillar, layout entry and unrated entry
- * at the starting tempo. The "7k" paths of the Lua bindings read the entries
- * and the seven-key rating from it before the first result exists. */
+/** The evaluation of no attempts: every pillar and layout entry at the
+ * starting tempo. The "7k" paths of the Lua bindings read the entries and the
+ * seven-key rating from it before the first result exists. */
 auto
 StartingResult() -> const Training::EvaluationResult&
 {
@@ -488,9 +488,7 @@ TrainingManager::CheckDayChange(float deltaSeconds)
 	const auto dayChanged = !m_sDayCheckDate.empty() && date != m_sDayCheckDate;
 	const auto changed = dayChanged || hourChanged;
 	m_sDayCheckDate = date;
-	const bool anyBuilt = m_DailySteps4k.built || m_DailySteps7k.built ||
-						  m_DailySteps4kLongNote.built ||
-						  m_DailySteps7kLongNote.built;
+	const bool anyBuilt = m_DailySteps4k.built || m_DailySteps7k.built;
 	if (!trackChanged && (!changed || !anyBuilt)) {
 		return;
 	}
@@ -505,8 +503,6 @@ TrainingManager::InvalidateDailyStepsCaches()
 {
 	m_DailySteps4k.built = false;
 	m_DailySteps7k.built = false;
-	m_DailySteps4kLongNote.built = false;
-	m_DailySteps7kLongNote.built = false;
 }
 
 auto
@@ -552,27 +548,14 @@ auto
 TrainingManager::GetDailySteps(std::string_view keyMode, std::string_view set)
   -> const std::vector<Training::RoutineStep>&
 {
-	const bool longNotes =
-	  set == Training::longNoteRoutineSetId || set == "longnote";
-	const bool taps = set == Training::tapRoutineSetId;
-	if (keyMode == Benchmark::fourKeyModeId) {
-		if (taps) {
+	if (set == Training::tapRoutineSetId) {
+		if (keyMode == Benchmark::fourKeyModeId) {
 			return GetDailyStepsCache(
 			  m_DailySteps4k, keyMode, Training::tapRoutineSetId);
 		}
-		if (longNotes) {
-			return GetDailyStepsCache(
-			  m_DailySteps4kLongNote, keyMode, Training::longNoteRoutineSetId);
-		}
-	}
-	if (keyMode == Benchmark::sevenKeyModeId) {
-		if (taps) {
+		if (keyMode == Benchmark::sevenKeyModeId) {
 			return GetDailyStepsCache(
 			  m_DailySteps7k, keyMode, Training::tapRoutineSetId);
-		}
-		if (longNotes) {
-			return GetDailyStepsCache(
-			  m_DailySteps7kLongNote, keyMode, Training::longNoteRoutineSetId);
 		}
 	}
 	static const std::vector<Training::RoutineStep> noSteps;
@@ -924,7 +907,7 @@ TrainingManager::StartChart(const std::string& chartKey) -> bool
 	}
 	const auto& activeTrack = Training::trackOrDefault(GetActiveTrack());
 	session->scoring =
-	  Training::trainingPlayScoring(chart->scoring, activeTrack.judge);
+	  Training::trainingPlayScoring(chart->scoring, activeTrack.id);
 	session->scoringInForce = true;
 	if (!select->StartPrivateChart(song, steps)) {
 		if (session->hasPreviousPlayerMods &&
@@ -1235,13 +1218,11 @@ PushRatingSummary(lua_State* L,
 	SetBool(L, "ready", ready);
 }
 
-/** The entry of defs with this id (Training::layoutPillarId), or null. */
-template<std::size_t N>
+/** The layout entry with this id (Training::layoutPillarId), or null. */
 auto
-FindEntryDef(const std::array<Training::LayoutPillarDef, N>& defs,
-			 const std::string& entryId) -> const Training::LayoutPillarDef*
+FindLayoutDef(const std::string& entryId) -> const Training::LayoutPillarDef*
 {
-	for (const auto& def : defs) {
+	for (const auto& def : Training::layoutPillarDefs) {
 		if (Training::layoutPillarId(def.pillarId, def.centerKeyHand) ==
 			entryId) {
 			return &def;
@@ -1250,48 +1231,21 @@ FindEntryDef(const std::array<Training::LayoutPillarDef, N>& defs,
 	return nullptr;
 }
 
-/** The layout entry with this id, or null. */
-auto
-FindLayoutDef(const std::string& entryId) -> const Training::LayoutPillarDef*
-{
-	return FindEntryDef(Training::layoutPillarDefs, entryId);
-}
-
-/** The unrated entry with this id, or null. */
-auto
-FindUnratedDef(const std::string& entryId) -> const Training::LayoutPillarDef*
-{
-	return FindEntryDef(Training::unratedPillarDefs, entryId);
-}
-
-/** The scoring family of the charts of a pillar, from the current version of
- * the catalog's families; the family of a pillar that has none is the default,
- * Wife3. */
-auto
-ScoringOfPillar(std::string_view pillarId) -> RulesetEngine::Family
-{
-	const auto& table = Benchmark::families();
-	for (const auto& family : table) {
-		if (family.pillarId == pillarId &&
-			Benchmark::isCurrentVersion(table, family)) {
-			return family.scoring;
-		}
-	}
-	return RulesetEngine::Family::Wife3;
-}
-
 /** The scoring family whose numbers a rules table answers for, from the
- * optional family id at the Lua argument index: the Wife3 LN family when the
- * text names it, Wife3 for any other text and for no argument. */
+ * optional family id at the Lua argument index: Wife3 or Wife3 LN when the
+ * text names either, osu! Lazer for any other text and for no argument. */
 auto
 RulesFamilyFromArg(lua_State* L, int index) -> RulesetEngine::Family
 {
 	std::string text;
-	if (Lua_StringArg(L, index, text) &&
-		RulesetEngine::ParseFamily(text) == RulesetEngine::Family::Wife3Ln) {
-		return RulesetEngine::Family::Wife3Ln;
+	if (Lua_StringArg(L, index, text)) {
+		const auto parsed = RulesetEngine::ParseFamily(text);
+		if (parsed == RulesetEngine::Family::Wife3Ln ||
+			parsed == RulesetEngine::Family::Wife3) {
+			return *parsed;
+		}
 	}
-	return RulesetEngine::Family::Wife3;
+	return RulesetEngine::Family::OsuManiaLazer;
 }
 
 /** The key mode of the optional Lua argument at index, for the routine
@@ -1334,8 +1288,8 @@ RoutineSetArg(lua_State* L, int index, std::string& set) -> bool
 		set = std::string(Training::tapRoutineSetId);
 		return true;
 	}
-	if (raw == Training::longNoteRoutineSetId || raw == "longnote") {
-		set = std::string(Training::longNoteRoutineSetId);
+	if (raw == "longnotes" || raw == "longnote") {
+		set = "longnotes";
 		return true;
 	}
 	LogError("ERR_TRAINING_UNKNOWN_ROUTINE_SET", raw);
@@ -1413,9 +1367,7 @@ class LunaTrainingManager : public Luna<TrainingManager>
 			SetString(L, "keyMode", chart.keyMode);
 			SetString(L, "centerKeyHand", chart.centerKeyHand);
 			// The id of the progress entry the chart's plays count in: the
-			// pillar for a four-key chart, the layout entry for any other. For
-			// a chart of a pillar without a rating it is the id of an entry of
-			// GetUnratedPillars, which the same rule gives.
+			// pillar for a four-key chart, the layout entry for any other.
 			SetString(L,
 					  "progressId",
 					  chart.keyMode == Benchmark::fourKeyModeId
@@ -1443,9 +1395,9 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// entry of GetKeyModes, whose width the loop rows have; centerKeyHand is
 	// "left", "right" or "" when the family does not depend on the owner of the
 	// center key; scoring is the id of the ruleset family the family's plays
-	// are judged and measured under ("wife3", or "wife3_ln" for a family that
-	// holds long notes); version counts the designs of one pillar, hand, key
-	// mode and center-key hand from 1, and current is true for the highest.
+	// are judged and measured under ("osu_lazer"); version counts the designs
+	// of one pillar, hand, key mode and center-key hand from 1, and current is
+	// true for the highest.
 	static int GetFamilies(T* /* p */, lua_State* L)
 	{
 		const auto& families = Benchmark::families();
@@ -1531,8 +1483,8 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// five accuracy numbers cleanPassWife, fastTrackWife, hardFailOverallWife,
 	// hardFailHalfWife and veryRoughWife are those of that family
 	// (Training::passThresholdsFor), and scoring is the id the table answers
-	// for. An id that names the Wife3 LN family answers for it; no argument,
-	// and any other text, answers for "wife3". Fields:
+	// for. An id that names Wife3 or Wife3 LN answers for it; no argument, and
+	// any other text, answers for "osu_lazer". Fields:
 	//   stepBpm, minBpm, maxBpm: the tempo step and the tempo range of counted
 	//     progress.
 	//   lowestBpm: the lowest tempo a chart exists at. Charts below minBpm are
@@ -1644,63 +1596,23 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
-	// The long note pillars (Training::unratedPillarDefs), in the order of that
-	// list: the entries of four keys, or with the argument "7k" those of seven
-	// keys. An entry is a pillar table as GetPillars gives it (including
-	// rating, peakRating, rankIndex and rankId on the tempo line), plus
-	// pillarId (the catalog pillar), keyMode, centerKeyHand ("" for a four-key
-	// entry and for a seven-key entry whose charts name no owner of the center
-	// key), inUse (true for an entry with no center-key hand; for any other,
-	// true when played under the hand the progress measures with, as in
-	// GetPillars("7k")) and scoring (the ruleset family id of the pillar's
-	// charts). Its id is the progressId of the pillar's charts in GetCharts and
-	// the argument of GetAttempts. GetPillars and tap GetRatingSummary calls
-	// exclude these pillars; GetRatingSummary(keyMode, "longnotes") summarizes
-	// them separately. Seven-key hands have no latestSpreadGapMs.
-	static int GetUnratedPillars(T* p, lua_State* L)
+	// Long note trial pillars are not shipped in this catalog; keep the Lua
+	// methods registered returning an empty table for callers that probe them.
+	static int GetUnratedPillars(T* /* p */, lua_State* L)
 	{
-		const auto& progress = p->GetProgress();
-		const auto trackId = p->GetActiveTrack();
-		const auto& result =
-		  progress.HasResult() ? progress.GetResult(trackId) : StartingResult();
-		const auto playDay = CurrentPlayDay(progress.GetDayStartHour());
-		std::string keyMode;
-		const auto sevenKey =
-		  Lua_StringArg(L, 1, keyMode) && keyMode == Benchmark::sevenKeyModeId;
-		const auto& entries = result.unratedPillars;
 		lua_createtable(L, 0, 0);
-		int entryIndex = 1;
-		for (std::size_t i = 0;
-			 i < entries.size() && i < Training::unratedPillarDefs.size();
-			 ++i) {
-			const auto& def = Training::unratedPillarDefs[i];
-			if ((def.keyMode == Benchmark::sevenKeyModeId) != sevenKey) {
-				continue;
-			}
-			PushPillar(L, entries[i], playDay, !sevenKey, true);
-			SetString(L, "pillarId", def.pillarId);
-			SetString(L, "keyMode", def.keyMode);
-			SetString(L, "centerKeyHand", def.centerKeyHand);
-			SetBool(L,
-					"inUse",
-					def.centerKeyHand.empty() ||
-					  def.centerKeyHand == progress.GetCenterKeyHand());
-			const auto scoring = ScoringOfPillar(def.pillarId);
-			SetString(L, "scoring", RulesetEngine::FamilyToString(scoring));
-			lua_rawseti(L, -2, entryIndex);
-			++entryIndex;
-		}
 		return 1;
 	}
 
-	static int GetLongNotePillars(T* p, lua_State* L)
+	static int GetLongNotePillars(T* /* p */, lua_State* L)
 	{
-		return GetUnratedPillars(p, L);
+		lua_createtable(L, 0, 0);
+		return 1;
 	}
 
-	// The four-key or seven-key rating for the active judge track. An optional
-	// second argument selects "taps" (default) or "longnotes" ("longnote" also
-	// accepted) for the separate long note rating summary.
+	// The four-key or seven-key rating for the active track. A second argument
+	// naming "longnotes" or "longnote" returns an unready floor summary while
+	// long note trial drills are absent from the catalog.
 	static int GetRatingSummary(T* p, lua_State* L)
 	{
 		const auto& progress = p->GetProgress();
@@ -1711,16 +1623,10 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		std::string keyMode;
 		const auto sevenKey =
 		  Lua_StringArg(L, 1, keyMode) && keyMode == Benchmark::sevenKeyModeId;
-		const std::string_view resolvedKeyMode =
-		  sevenKey ? Benchmark::sevenKeyModeId : Benchmark::fourKeyModeId;
 		std::string set;
 		if (Lua_StringArg(L, 2, set) &&
-			(set == Training::longNoteRoutineSetId || set == "longnote")) {
-			PushRatingSummary(
-			  L,
-			  Training::longNoteRatingSummary(
-				result, resolvedKeyMode, progress.GetCenterKeyHand()),
-			  ready);
+			(set == "longnotes" || set == "longnote")) {
+			PushRatingSummary(L, Training::computeRatingSummary({}), false);
 			return 1;
 		}
 		if (sevenKey) {
@@ -1734,13 +1640,11 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
-	// The attempts of a four-key pillar id, of a layout entry id (an id of
-	// GetPillars("7k")) or of an unrated entry id (an id of GetUnratedPillars),
-	// in evaluation order. An attempt of a seven-key layout or unrated entry
-	// also has centerKeyHand, keyMode and hasFingerMeasures, and no finger
-	// measure fields (fingerSpreadGapMs, maxFingerCbShare, orderSwaps) when its
-	// hand has no finger measures; an attempt of a four-key unrated entry has
-	// the fields of a four-key pillar's. Any other id gives an empty list.
+	// The attempts of a four-key pillar id or of a layout entry id (an id of
+	// GetPillars("7k")), in evaluation order. An attempt of a seven-key layout
+	// entry also has centerKeyHand, keyMode and hasFingerMeasures, and no
+	// finger measure fields (fingerSpreadGapMs, maxFingerCbShare, orderSwaps)
+	// when its hand has no finger measures. Any other id gives an empty list.
 	static int GetAttempts(T* p, lua_State* L)
 	{
 		std::string pillarId;
@@ -1759,15 +1663,6 @@ class LunaTrainingManager : public Luna<TrainingManager>
 				if (entry != byLayout.end()) {
 					attempts = &entry->second;
 					layout = def;
-				}
-			} else if (const auto* unrated = FindUnratedDef(pillarId)) {
-				const auto& byUnrated = result.attemptsByUnrated;
-				const auto entry = byUnrated.find(pillarId);
-				if (entry != byUnrated.end()) {
-					attempts = &entry->second;
-					if (unrated->keyMode == Benchmark::sevenKeyModeId) {
-						layout = unrated;
-					}
 				}
 			}
 		}
@@ -1871,17 +1766,21 @@ class LunaTrainingManager : public Luna<TrainingManager>
 		return 1;
 	}
 
-	// The shipped judge tracks in table order, with id, judge, scale and
-	// whether the track is the default.
+	// The shipped osu! Lazer timing tracks in table order, with id, family,
+	// od, lnOd, windowScale and whether the track is the default.
 	static int GetTracks(T* /* p */, lua_State* L)
 	{
 		lua_createtable(L, static_cast<int>(Training::tracks.size()), 0);
 		int index = 1;
+		const auto familyId =
+		  RulesetEngine::FamilyToString(RulesetEngine::Family::OsuManiaLazer);
 		for (const auto& track : Training::tracks) {
-			lua_createtable(L, 0, 4);
+			lua_createtable(L, 0, 6);
 			SetString(L, "id", track.id);
-			SetInteger(L, "judge", track.judge);
-			SetNumber(L, "judgeScale", track.judgeScale);
+			SetString(L, "family", familyId);
+			SetNumber(L, "od", track.od);
+			SetNumber(L, "lnOd", track.lnOd);
+			SetNumber(L, "windowScale", track.windowScale);
 			SetBool(L, "isDefault", track.id == Training::defaultTrackId);
 			lua_rawseti(L, -2, index);
 			++index;
@@ -1907,20 +1806,21 @@ class LunaTrainingManager : public Luna<TrainingManager>
 	// Always a ruleset table, as GAMESTATE:GetActiveRuleset builds it, with the
 	// boolean field inForce. During a play it describes the scoring in force.
 	// Outside a play it describes the scoring a start on the active track would
-	// use: that of the chart with the optional chart key argument, else Wife3
-	// at the active track's judge (also for a key the catalog does not know).
+	// use: that of the chart with the optional chart key argument, else
+	// osu! Lazer on the active track (also for a key the catalog does not
+	// know).
 	static int GetActiveScoring(T* p, lua_State* L)
 	{
 		const auto inForce = p->GetScoringInForce();
 		const auto& activeTrack = Training::trackOrDefault(p->GetActiveTrack());
 		auto spec = inForce.value_or(Training::trainingPlayScoring(
-		  RulesetEngine::Family::Wife3, activeTrack.judge));
+		  RulesetEngine::Family::OsuManiaLazer, activeTrack.id));
 		std::string chartKey;
 		if (!inForce.has_value() && Lua_StringArg(L, 1, chartKey)) {
 			const auto* chart = Benchmark::findChart(p->GetCatalog(), chartKey);
 			if (chart != nullptr) {
-				spec = Training::trainingPlayScoring(chart->scoring,
-													 activeTrack.judge);
+				spec =
+				  Training::trainingPlayScoring(chart->scoring, activeTrack.id);
 			}
 		}
 		GameState::PushRulesetMetadataToLua(
