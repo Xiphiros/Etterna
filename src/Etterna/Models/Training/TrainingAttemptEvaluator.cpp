@@ -95,6 +95,16 @@ wifePercentFromPoints(double points, int noteCount) -> double
 		   100.0;
 }
 
+auto
+lazerPercentFromPoints(double points, int noteCount) -> double
+{
+	if (noteCount <= 0) {
+		return 0.0;
+	}
+	return (points / (static_cast<double>(noteCount) * kLazerMaxPoints)) *
+		   100.0;
+}
+
 struct MeanAndSd
 {
 	double mean = 0.0;
@@ -413,7 +423,7 @@ judgeHalf(const std::vector<Benchmark::NotePos>& notes,
 		  const Benchmark::Chart& chart,
 		  const NoteClock& clock,
 		  double rate,
-		  int judge) -> HalfPoints
+		  std::string_view trackId) -> HalfPoints
 {
 	if (notes.empty()) {
 		return {};
@@ -430,7 +440,7 @@ judgeHalf(const std::vector<Benchmark::NotePos>& notes,
 							   : chartNote.head_sec;
 		chartNotes.push_back(chartNote);
 	}
-	const auto spec = trainingPlayScoring(chart.scoring, judge);
+	const auto spec = trainingPlayScoring(chart.scoring, trackId, true);
 	const auto result =
 	  RulesetEngine::EvaluateReplay(chartNotes, inputs, rate, spec.od, spec);
 	if (!result.valid) {
@@ -476,7 +486,8 @@ timedReleasePercents(const Benchmark::Chart& chart,
 					 const std::vector<int>& active,
 					 const Replay& replay,
 					 double rate,
-					 int judge) -> std::optional<TimedReleasePercents>
+					 std::string_view trackId)
+  -> std::optional<TimedReleasePercents>
 {
 	if (chart.bpm <= 0) {
 		return std::nullopt;
@@ -516,9 +527,9 @@ timedReleasePercents(const Benchmark::Chart& chart,
 	}
 
 	const auto half1 =
-	  judgeHalf(half1Notes, half1Inputs, chart, clock, rate, judge);
+	  judgeHalf(half1Notes, half1Inputs, chart, clock, rate, trackId);
 	const auto half2 =
-	  judgeHalf(half2Notes, half2Inputs, chart, clock, rate, judge);
+	  judgeHalf(half2Notes, half2Inputs, chart, clock, rate, trackId);
 	const double points = half1.points + half2.points;
 	const double maxPoints = half1.maxPoints + half2.maxPoints;
 	return TimedReleasePercents{ percentOfPoints(points, maxPoints),
@@ -563,10 +574,8 @@ halvesSeparable(const Benchmark::Chart& chart, double rate) -> bool
 auto
 isCountedPlay(const PlayFacts& facts) -> bool
 {
-	const auto judgeOk =
-	  trackForJudgeScale(facts.judgeScale, judgeScaleTolerance) != nullptr;
 	return withinOneOf(facts.groupRate, rateTolerance) &&
-		   withinOneOf(facts.rate, rateTolerance) && judgeOk &&
+		   withinOneOf(facts.rate, rateTolerance) &&
 		   std::isfinite(facts.wifeScore) && !facts.scoreKey.empty();
 }
 
@@ -620,7 +629,8 @@ evaluateHandAttempt(const PlayFacts& facts,
 					std::string_view hand,
 					const std::optional<Replay>& replay,
 					const PointsFn& pointsFn,
-					std::string_view playerCenterKeyHand) -> ScoreAttempt
+					std::string_view playerCenterKeyHand,
+					std::string_view trackId) -> ScoreAttempt
 {
 	const auto active = handColumns(chart, hand, playerCenterKeyHand);
 	const auto* keyMode = Benchmark::findKeyMode(chart.keyMode);
@@ -667,9 +677,7 @@ evaluateHandAttempt(const PlayFacts& facts,
 	attempt.dateTime = facts.dateTime;
 	attempt.overallWife = savedWife;
 	attempt.xmlWife = savedWife;
-	const auto* matchedTrack =
-	  trackForJudgeScale(facts.judgeScale, judgeScaleTolerance);
-	const auto& track = matchedTrack != nullptr ? *matchedTrack : tracks[0];
+	const auto& track = trackOrDefault(trackId);
 	attempt.rate = facts.rate;
 	attempt.judgeScale = facts.judgeScale;
 	attempt.trackId = std::string(track.id);
@@ -709,6 +717,11 @@ evaluateHandAttempt(const PlayFacts& facts,
 		handKeys.insert(noteKey(note.col, note.noteRow));
 	}
 	const auto claims = claimsOf(*replay, handKeys);
+	const bool lazerScoring =
+	  chart.scoring == RulesetEngine::Family::OsuManiaLazer;
+	const auto lazerWindowsMs =
+	  lazerScoring ? lazerTapWindowsMs(track.od, track.windowScale)
+				   : std::array<double, 6>{};
 	double overallPoints = 0.0;
 	double half1Points = 0.0;
 	double half2Points = 0.0;
@@ -726,8 +739,10 @@ evaluateHandAttempt(const PlayFacts& facts,
 		if (found != claims.hits.end()) {
 			const auto& hit = found->second;
 			const double points =
-			  pointsFn(static_cast<float>(hit.offsetSeconds),
-					   static_cast<float>(track.judgeScale));
+			  lazerScoring
+				? lazerTapWeight(hit.offsetSeconds, lazerWindowsMs)
+				: static_cast<double>(
+					pointsFn(static_cast<float>(hit.offsetSeconds), 1.0F));
 			overallPoints += points;
 			++judged;
 			if (note.half == 2) {
@@ -744,7 +759,8 @@ evaluateHandAttempt(const PlayFacts& facts,
 				++comboBreaks[c];
 			}
 		} else {
-			const double points = wife3MissPoints;
+			const double points =
+			  lazerScoring ? 0.0 : static_cast<double>(wife3MissPoints);
 			overallPoints += points;
 			if (claims.misses.count(key) > 0) {
 				++judged;
@@ -759,17 +775,23 @@ evaluateHandAttempt(const PlayFacts& facts,
 		}
 	}
 
-	attempt.overallWife = wifePercentFromPoints(overallPoints, handNoteCount);
+	attempt.overallWife =
+	  lazerScoring ? lazerPercentFromPoints(overallPoints, handNoteCount)
+				   : wifePercentFromPoints(overallPoints, handNoteCount);
 	attempt.half1.hits = half1Hits;
-	attempt.half1.wifePercent = wifePercentFromPoints(half1Points, half1Total);
+	attempt.half1.wifePercent =
+	  lazerScoring ? lazerPercentFromPoints(half1Points, half1Total)
+				   : wifePercentFromPoints(half1Points, half1Total);
 	attempt.half2.hits = half2Hits;
-	attempt.half2.wifePercent = wifePercentFromPoints(half2Points, half2Total);
+	attempt.half2.wifePercent =
+	  lazerScoring ? lazerPercentFromPoints(half2Points, half2Total)
+				   : wifePercentFromPoints(half2Points, half2Total);
 	// The percents above come from presses alone. Under timed releases the
 	// engine judges the hand again with its releases and replaces the three
 	// percents; every other measure below stays measured from presses.
 	if (timedReleases) {
 		if (const auto percents = timedReleasePercents(
-			  chart, handNotes, active, *replay, facts.rate, track.judge)) {
+			  chart, handNotes, active, *replay, facts.rate, track.id)) {
 			attempt.overallWife = percents->overall;
 			attempt.half1.wifePercent = percents->half1;
 			attempt.half2.wifePercent = percents->half2;
@@ -810,8 +832,28 @@ evaluatePlay(const PlayFacts& facts,
 		return attempts;
 	}
 	for (const auto hand : handsForChart(chart.hand)) {
-		attempts.push_back(evaluateHandAttempt(
-		  facts, chart, hand, replay, pointsFn, playerCenterKeyHand));
+		auto first = evaluateHandAttempt(facts,
+										 chart,
+										 hand,
+										 replay,
+										 pointsFn,
+										 playerCenterKeyHand,
+										 tracks[0].id);
+		const bool emitAllTracks =
+		  first.hasReplay &&
+		  chart.scoring == RulesetEngine::Family::OsuManiaLazer;
+		attempts.push_back(std::move(first));
+		if (emitAllTracks) {
+			for (std::size_t i = 1; i < tracks.size(); ++i) {
+				attempts.push_back(evaluateHandAttempt(facts,
+													   chart,
+													   hand,
+													   replay,
+													   pointsFn,
+													   playerCenterKeyHand,
+													   tracks[i].id));
+			}
+		}
 	}
 	return attempts;
 }
