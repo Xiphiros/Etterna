@@ -52,8 +52,8 @@ namespace Training {
 
 /** Points of one tap for an offset from its note: the engine's accuracy
  * function. The first argument is the offset in seconds, the second the timing
- * scale of the judge (always 1 here). The result lies between
- * wife3MissPoints and wife3MaxPoints. */
+ * scale of the attempt's track. The result lies between wife3MissPoints and
+ * wife3MaxPoints. */
 using PointsFn = std::function<float(float offsetSeconds, float timingScale)>;
 
 /** The best and the worst value of PointsFn. A hand's accuracy percent is its
@@ -72,9 +72,9 @@ constexpr double replayHitWindowSeconds = 0.180;
 constexpr double comboBreakWindowMs = 45.0;
 /** Only plays at a rate within this of 1.0 count. */
 constexpr double rateTolerance = 0.005;
-/** Only plays at a judge scale of 0 or within this of 1.0 count. A scale of 0
- * means the save did not record one. */
-constexpr double judgeScaleTolerance = 0.005;
+/** Only plays at a judge scale of 0 or within this of a shipped track's scale
+ * count. A scale of 0 means the save did not record one (maps to judge 4). */
+constexpr double judgeScaleTolerance = trackJudgeScaleTolerance;
 
 /** What the save file holds about one play. Text is used as given; the caller
  * passes it without surrounding white space.
@@ -165,8 +165,9 @@ struct Replay
 };
 
 /** Whether a play counts for progress: its group rate and its rate within
- * rateTolerance of 1.0, its judge scale 0 or within judgeScaleTolerance of
- * 1.0, a finite saved accuracy, and a score key. */
+ * rateTolerance of 1.0, its judge scale matching a shipped track within
+ * judgeScaleTolerance (0 maps to judge 4), a finite saved accuracy, and a
+ * score key. */
 auto
 isCountedPlay(const PlayFacts& facts) -> bool;
 
@@ -207,9 +208,9 @@ handColumns(const Benchmark::Chart& chart,
  * The first such press on a note and column claims it; later ones, releases,
  * and presses with a column outside the key mode or a non-finite time or
  * offset are ignored, as are presses that match no note of the hand. A note
- * nothing claims is a miss. Hits score pointsFn(offset, 1); a miss scores
- * wife3MissPoints. A chart without a layout has no notes, so its attempt
- * carries the saved accuracy and the completion only.
+ * nothing claims is a miss. Hits score pointsFn(offset, track.judgeScale); a
+ * miss scores wife3MissPoints. A chart without a layout has no notes, so its
+ * attempt carries the saved accuracy and the completion only.
  *
  * Deviations are population deviations over the hits of a column. A column
  * with no hits has mean and deviation 0. The attempt's columns cover every
@@ -227,11 +228,11 @@ handColumns(const Benchmark::Chart& chart,
  *
  * A chart that scores with timed releases (Wife3Ln) takes its three accuracy
  * percents, overall and per half, from RulesetEngine::EvaluateReplay with the
- * scoring of trainingPlayScoring(chart.scoring) and the play's rate; pointsFn
- * is not used for them. The hand's notes enter the engine once each, a long
- * note as a head with its tail, on the clock of the replay: the note row over
- * 48 rows per beat at the chart's tempo, counted from the first beat, plus the
- * shift the engine gives the notes of a saved play, which is
+ * scoring of trainingPlayScoring(chart.scoring, track.judge) and the play's
+ * rate; pointsFn is not used for them. The hand's notes enter the engine once
+ * each, a long note as a head with its tail, on the clock of the replay: the
+ * note row over 48 rows per beat at the chart's tempo, counted from the first
+ * beat, plus the shift the engine gives the notes of a saved play, which is
  * (chartBeatZeroOffsetSeconds - Replay::songOffsetSeconds) - rate *
  * Replay::globalOffsetSeconds, with the fallbacks named on those fields. The
  * engine scales its windows by the rate; the row times are not. The hand's
@@ -256,13 +257,13 @@ handColumns(const Benchmark::Chart& chart,
  * playerCenterKeyHand is the player's setting, see centerKeyOwner().
  * pointsFn must not be empty. */
 auto
-evaluateHandAttempt(
-  const PlayFacts& facts,
-  const Benchmark::Chart& chart,
-  std::string_view hand,
-  const std::optional<Replay>& replay,
-  const PointsFn& pointsFn,
-  std::string_view playerCenterKeyHand = defaultCenterKeyHand) -> ScoreAttempt;
+evaluateHandAttempt(const PlayFacts& facts,
+					const Benchmark::Chart& chart,
+					std::string_view hand,
+					const std::optional<Replay>& replay,
+					const PointsFn& pointsFn,
+					std::string_view playerCenterKeyHand = defaultCenterKeyHand)
+  -> ScoreAttempt;
 
 /** Whether the halves of the chart can be judged apart when its plays are
  * scored with timed releases at this rate: at every change of half the rest
