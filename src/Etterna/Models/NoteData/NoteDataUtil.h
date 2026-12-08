@@ -218,6 +218,11 @@ Floored(NoteData& inout, int iStartIndex = 0, int iEndIndex = MAX_NOTE_ROW);
 void
 Twister(NoteData& inout, int iStartIndex = 0, int iEndIndex = MAX_NOTE_ROW);
 void
+Inverse(NoteData& inout,
+		TimingData const& timing_data,
+		int iStartIndex = 0,
+		int iEndIndex = MAX_NOTE_ROW);
+void
 ConvertTapsToHolds(NoteData& inout,
 				   int iSimultaneousHolds,
 				   int iStartIndex = 0,
