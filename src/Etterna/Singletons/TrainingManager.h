@@ -60,8 +60,8 @@ class TrainingManager
 	 * comfort settings (scroll speed, reverse, mini, noteskin) stay intact.
 	 * Allowed only while ScreenSelectMusic is the top screen and waiting for a
 	 * song. Returns false, with the game state unchanged, otherwise. The play
-	 * is judged, shown and saved with the chart family's scoring at the active
-	 * track's judge (Training::trainingPlayScoring(chart.scoring, judge)).
+	 * is judged, shown and saved with the chart family's scoring on the active
+	 * track (Training::trainingPlayScoring(chart.scoring, track.id)).
 	 *
 	 * A registered chart whose chart file or music file is missing or empty is
 	 * refused (ERR_TRAINING_START_FILES): a private song cannot be unregistered
@@ -115,18 +115,19 @@ class TrainingManager
 		return m_uStepsDuringGameplay;
 	}
 
-	/** The active judge track id ("wife3:j4".."wife3:j9"): the loaded
-	 * profile's setting when a profile is loaded, else the local selection. */
+	/** The active track id ("osu_lazer:od9", "osu_lazer:od9:hr" or
+	 * "osu_lazer:od9:x05"): the loaded profile's setting when a profile is
+	 * loaded, else the local selection. */
 	[[nodiscard]] auto GetActiveTrack() const -> std::string;
 
-	/** Selects one shipped judge track and stores it on the active profile.
+	/** Selects one shipped track and stores it on the active profile.
 	 * Returns false without changes for an unknown id or while a training
 	 * play's forced scoring is in force. Broadcasts TrainingProgressChanged
 	 * and invalidates daily step caches when the track changes. */
 	auto SetActiveTrack(std::string_view trackId) -> bool;
 
 	/** The steps of the full routine of a key mode and set for the current
-	 * play day and active judge track, built from the published result (the
+	 * play day and active track, built from the published result (the
 	 * starting state before one exists). */
 	auto GetDailySteps(std::string_view keyMode = Benchmark::fourKeyModeId,
 					   std::string_view set = Training::tapRoutineSetId)
@@ -191,7 +192,7 @@ class TrainingManager
 		/** The center-key hand the steps were built with; read in seven keys
 		 * only. */
 		std::string centerKeyHand;
-		/** The judge track id the steps were built for. */
+		/** The track id the steps were built for. */
 		std::string trackId;
 	};
 	/** Returns the cache of the steps, rebuilding it when it is stale. */
@@ -202,8 +203,6 @@ class TrainingManager
 	void InvalidateDailyStepsCaches();
 	DailyStepsCache m_DailySteps4k;
 	DailyStepsCache m_DailySteps7k;
-	DailyStepsCache m_DailySteps4kLongNote;
-	DailyStepsCache m_DailySteps7kLongNote;
 	std::string m_sActiveTrackId{ Training::defaultTrackId };
 	/** Time since the last check of the play day. */
 	float m_fSecondsSinceDayCheck = 0.F;
