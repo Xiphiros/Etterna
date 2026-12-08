@@ -1558,7 +1558,9 @@ NoteDisplay::DrawHold(const TapNote& tn,
 	const auto iEndRow = iRow + tn.iDuration;
 	auto top_beat = NoteRowToVisibleBeat(m_pPlayerState, iRow);
 	const auto bottom_beat = NoteRowToVisibleBeat(m_pPlayerState, iEndRow);
-	if (bIsBeingHeld) {
+	// Only snap top_beat to the receptor on active holds; broken holds keep
+	// their unshrunk start beat when re-held.
+	if (bIsBeingHeld && tn.HoldResult.bActive) {
 		top_beat = column_args.song_beat;
 	}
 
@@ -1618,8 +1620,16 @@ NoteDisplay::DrawHold(const TapNote& tn,
 	const auto fYTail = ArrowEffects::GetYPos(
 	  column_args.column, fEndYOffset, m_fYReverseOffsetPixels);
 
-	const auto fColorScale = SCALE(
-	  tn.HoldResult.fLife, 0.0f, 1.0f, cache->m_fHoldLetGoGrayPercent, 1.0f);
+	// Re-held holds render at full brightness while held and dim back to
+	// m_fHoldLetGoGrayPercent on release; rolls still follow roll life decay.
+	const auto fColorScale =
+	  (bIsBeingHeld && tn.subType == TapNoteSubType_Hold)
+		? 1.0f
+		: SCALE(tn.HoldResult.fLife,
+				0.0f,
+				1.0f,
+				cache->m_fHoldLetGoGrayPercent,
+				1.0f);
 
 	const auto bFlipHeadAndTail =
 	  bReverse && cache->m_bFlipHeadAndTailWhenReverse;
@@ -1701,7 +1711,7 @@ NoteDisplay::DrawHold(const TapNote& tn,
 				  bIsAddition,
 				  fPercentFadeToFail,
 				  fColorScale,
-				  bIsBeingHeld);
+				  bIsBeingHeld && tn.HoldResult.bActive);
 
 		DrawReplayActors(tn, field_args, column_args, iRow);
 	}
