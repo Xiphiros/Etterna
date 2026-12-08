@@ -595,12 +595,11 @@ SongUtil::SortSongPointerArrayByWifeScore(std::vector<Song*>& v)
 void
 SongUtil::SortSongPointerArrayByArtist(std::vector<Song*>& vpSongsInOut)
 {
-	for (auto& i : vpSongsInOut)
-		g_mapSongSortVal[i] =
-		  MakeSortString(std::string(i->GetTranslitArtist()));
-	stable_sort(vpSongsInOut.begin(),
-				vpSongsInOut.end(),
-				CompareSongPointersBySortValueAscending);
+	std::stable_sort(vpSongsInOut.begin(),
+					 vpSongsInOut.end(),
+					 [](const Song* a, const Song* b) {
+						 return a->GetSortArtist() < b->GetSortArtist();
+					 });
 }
 
 /* This is for internal use, not display; sorting by Unicode codepoints isn't
@@ -870,8 +869,15 @@ SongUtil::SortSongPointerArrayBySectionName(std::vector<Song*>& vpSongsInOut,
 											SortOrder so)
 {
 	const auto sOther = SORT_OTHER.GetValue();
-	for (auto& i : vpSongsInOut) {
-		auto val = GetSectionNameFromSongAndSort(i, so);
+	struct SectionEntry
+	{
+		std::string key;
+		Song* song;
+	};
+	std::vector<SectionEntry> entries;
+	entries.reserve(vpSongsInOut.size());
+	for (auto* song : vpSongsInOut) {
+		auto val = GetSectionNameFromSongAndSort(song, so);
 
 		// Make sure 0-9 comes first and OTHER comes last.
 		if (val == "0-9")
@@ -880,16 +886,19 @@ SongUtil::SortSongPointerArrayBySectionName(std::vector<Song*>& vpSongsInOut,
 			val = "2";
 		else {
 			MakeSortString(val);
-			val = "1" + val;
+			val.insert(val.begin(), '1');
 		}
-
-		g_mapSongSortVal[i] = val;
+		entries.push_back(SectionEntry{ std::move(val), song });
 	}
 
-	stable_sort(vpSongsInOut.begin(),
-				vpSongsInOut.end(),
-				CompareSongPointersBySortValueAscending);
-	g_mapSongSortVal.clear();
+	std::stable_sort(entries.begin(),
+					 entries.end(),
+					 [](const SectionEntry& a, const SectionEntry& b) {
+						 return a.key < b.key;
+					 });
+	for (size_t i = 0; i < entries.size(); ++i) {
+		vpSongsInOut[i] = entries[i].song;
+	}
 }
 
 void
