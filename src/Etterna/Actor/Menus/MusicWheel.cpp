@@ -23,6 +23,8 @@
 #include "Etterna/Globals/rngthing.h"
 
 #include <algorithm>
+#include <cmath>
+#include <string_view>
 #include <unordered_set>
 
 #define NUM_WHEEL_ITEMS (static_cast<int>(ceil(NUM_WHEEL_ITEMS_TO_DRAW + 2)))
@@ -106,6 +108,7 @@ MusicWheel::Load(const std::string& sType)
 
 	lastvalidsearch.clear();
 	groupnamesearchmatch.clear();
+	m_LastWheelSignature.valid = false;
 	FOREACH_ENUM(SortOrder, so)
 	{
 		m_WheelItemDatasStatus[so] = INVALID;
@@ -113,8 +116,67 @@ MusicWheel::Load(const std::string& sType)
 }
 
 void
+MusicWheel::Update(float fDeltaTime)
+{
+	if (SONGMAN != nullptr) {
+		SONGMAN->PumpModRatings();
+	}
+	WheelBase::Update(fDeltaTime);
+}
+
+auto
+MusicWheel::BuildWheelSignature(bool searching, const std::string& findme) const
+  -> WheelBuildSignature
+{
+	WheelBuildSignature sig;
+	sig.valid = true;
+	sig.sortOrder = GAMESTATE->m_SortOrder;
+	sig.searching = searching;
+	sig.findme = findme;
+	sig.preferredGroup = GAMESTATE->m_sPreferredSongGroup;
+	sig.ratePermille = static_cast<int>(std::llround(
+	  static_cast<double>(
+		GAMESTATE->m_SongOptions.Get(ModsLevel_Current).m_fMusicRate) *
+	  1000.0));
+	if (const auto* style = GAMESTATE->GetCurrentStyle(PLAYER_INVALID);
+		style != nullptr) {
+		sig.currentStyleStepsType = style->m_StepsType;
+	}
+	if (FILTERMAN != nullptr) {
+		sig.keyModeFilter = FILTERMAN->KeyModeFilter;
+		sig.filterStepsType = FILTERMAN->FilterStepsType;
+		sig.exclusiveFilter = FILTERMAN->ExclusiveFilter;
+		sig.highestSkillsetsOnly = FILTERMAN->HighestSkillsetsOnly;
+		sig.highestDifficultyOnly = FILTERMAN->HighestDifficultyOnly;
+		sig.filteringCommonPacks = FILTERMAN->filteringCommonPacks;
+		sig.minFilterRatePermille = static_cast<int>(
+		  std::llround(static_cast<double>(FILTERMAN->MinFilterRate) * 1000.0));
+		sig.maxFilterRatePermille = static_cast<int>(
+		  std::llround(static_cast<double>(FILTERMAN->MaxFilterRate) * 1000.0));
+		sig.filterLower = FILTERMAN->FilterLowerBounds;
+		sig.filterUpper = FILTERMAN->FilterUpperBounds;
+	}
+	if (GAMESTATE->m_pPlayerState != nullptr) {
+		sig.inverseActive =
+		  GAMESTATE->m_pPlayerState->m_PlayerOptions.Get(ModsLevel_Preferred)
+			.m_bTransforms[PlayerOptions::TRANSFORM_INVERSE];
+	}
+	if (PREFSMAN != nullptr) {
+		sig.showNative = PREFSMAN->m_bShowNativeLanguage;
+	}
+	if (SONGMAN != nullptr) {
+		sig.songListGeneration = SONGMAN->GetSongListGeneration();
+		sig.modRatingsGeneration = SONGMAN->GetModRatingsGeneration();
+	}
+	sig.hashList = hashList;
+	sig.outHashList = outHashList;
+	return sig;
+}
+
+void
 MusicWheel::BeginScreen()
 {
+	m_LastWheelSignature.valid = false;
 	std::string times;
 	FOREACH_ENUM(SortOrder, so)
 	{
@@ -202,6 +264,12 @@ MusicWheel::ReloadSongList(bool searching, const std::string& findme)
 		!groupnamesearchmatch.empty()) {
 		return;
 	}
+	const auto curSignature = BuildWheelSignature(searching, findme);
+	if (m_LastWheelSignature.valid && m_LastWheelSignature == curSignature &&
+		m_WheelItemDatasStatus[curSignature.sortOrder] == VALID &&
+		!m_CurWheelItemData.empty()) {
+		return;
+	}
 	if (!searching) {
 		lastvalidsearch.clear();
 		groupnamesearchmatch.clear();
@@ -237,9 +305,9 @@ MusicWheel::ReloadSongList(bool searching, const std::string& findme)
 		FOREACH_ENUM(SortOrder, so)
 		m_WheelItemDatasStatus[so] = INVALID;
 		readyWheelItemsData(GAMESTATE->m_SortOrder, false, findme);
+		m_LastWheelSignature = curSignature;
 		clearStaleExpandedSection();
 		SetOpenSection(m_sExpandedSectionName);
-		RebuildWheelItems();
 		SelectSection(m_sExpandedSectionName);
 		SetOpenSection(m_sExpandedSectionName);
 		SelectSongOrCourse();
@@ -253,17 +321,21 @@ MusicWheel::ReloadSongList(bool searching, const std::string& findme)
 	m_WheelItemDatasStatus[so] = INVALID;
 	// rebuild the info associated with this sort order
 	readyWheelItemsData(GAMESTATE->m_SortOrder, searching, findme);
+	m_LastWheelSignature = curSignature;
 	clearStaleExpandedSection();
 	// re-open the section to refresh song counts, etc.
 	SetOpenSection(m_sExpandedSectionName);
 	// navigate to the song nearest to what was previously selected
-	m_iSelection =
+	const auto clampedSelection =
 	  m_CurWheelItemData.empty()
 		? 0
 		: std::clamp(songIdxToPreserve,
 					 0,
 					 static_cast<int>(m_CurWheelItemData.size()) - 1);
-	RebuildWheelItems();
+	if (clampedSelection != m_iSelection) {
+		m_iSelection = clampedSelection;
+		RebuildWheelItems();
+	}
 	// refresh the song preview
 	SCREENMAN->PostMessageToTopScreen(SM_SongChanged, 0);
 
@@ -486,15 +558,31 @@ MusicWheel::GetSongList(std::vector<Song*>& arraySongs,
 		}
 	}
 }
+namespace {
+
 auto
-contains(std::string container, const std::string& findme) -> bool
+ContainsAsciiLower(std::string_view haystack, std::string_view lowerNeedle)
+  -> bool
 {
-	std::transform(
-	  begin(container), end(container), begin(container), [](unsigned char c) {
-		  return static_cast<char>(std::tolower(c));
+	if (lowerNeedle.empty()) {
+		return true;
+	}
+	if (lowerNeedle.size() > haystack.size()) {
+		return false;
+	}
+	const auto it = std::search(
+	  haystack.begin(),
+	  haystack.end(),
+	  lowerNeedle.begin(),
+	  lowerNeedle.end(),
+	  [](char a, char b) {
+		  return static_cast<char>(
+				   std::tolower(static_cast<unsigned char>(a))) == b;
 	  });
-	return container.find(findme) != std::string::npos;
+	return it != haystack.end();
 }
+
+} // namespace
 
 void
 MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
@@ -580,90 +668,67 @@ MusicWheel::FilterBySearch(std::vector<Song*>& inv, std::string findme)
 	}
 
 	std::vector<Song*> tmp;
-	std::function<bool(Song*)> check;
-	std::function<bool(Song*)> artistcheck;
-	std::function<bool(Song*)> titlecheck;
-	std::function<bool(Song*)> subtitlecheck;
-	std::function<bool(Song*)> authorcheck;
-	std::function<bool(Song*)> groupcheck;
-	std::function<bool(Song*)> ckcheck;
+	tmp.reserve(inv.size());
 
 	if (!super_search) {
-		check = [&findme](Song* x) {
-			return contains(x->GetDisplayMainTitle(), findme);
-		};
+		const std::string_view needle(findme);
+		for (auto* x : inv) {
+			if (x->GetSearchMainTitle().find(needle) !=
+				std::string_view::npos) {
+				tmp.push_back(x);
+			}
+		}
 	} else {
-		if (!findartist.empty())
-			artistcheck = [&findartist](Song* x) {
-				return contains(x->GetDisplayArtist(), findartist);
-			};
-		if (!findtitle.empty())
-			titlecheck = [&findtitle](Song* x) {
-				return contains(x->GetDisplayMainTitle(), findtitle);
-			};
-		if (!findsubtitle.empty())
-			subtitlecheck = [&findsubtitle](Song* x) {
-				return contains(x->GetDisplaySubTitle(), findsubtitle);
-			};
-		if (!findauthor.empty())
-			authorcheck = [&findauthor](Song* x) {
-				return contains(x->GetOrTryAtLeastToGetSimfileAuthor(),
-								findauthor);
-			};
-		if (!findgroup.empty())
-			groupcheck = [&findgroup](Song* x) {
-				return contains(x->m_sGroupName, findgroup);
-			};
-		if (!findck.empty())
-			ckcheck = [&findck](Song* x) {
-				for (auto& steps : x->GetAllSteps())
-					if (contains(steps->GetChartKey(), findck))
-						return true;
-				return false;
-			};
-	}
-
-	for (auto& x : inv) {
-		if (!super_search) {
-			if (check(x)) {
+		const std::string_view artistNeedle(findartist);
+		const std::string_view titleNeedle(findtitle);
+		const std::string_view subtitleNeedle(findsubtitle);
+		const std::string_view authorNeedle(findauthor);
+		const std::string_view groupNeedle(findgroup);
+		const std::string_view ckNeedle(findck);
+		for (auto* x : inv) {
+			if (!artistNeedle.empty() &&
+				x->GetSearchArtist().find(artistNeedle) !=
+				  std::string_view::npos) {
 				tmp.push_back(x);
 				continue;
 			}
-		} else {
-			if (!findartist.empty())
-				if (artistcheck(x)) {
+			if (!titleNeedle.empty() &&
+				x->GetSearchMainTitle().find(titleNeedle) !=
+				  std::string_view::npos) {
+				tmp.push_back(x);
+				continue;
+			}
+			if (!subtitleNeedle.empty() &&
+				x->GetSearchSubTitle().find(subtitleNeedle) !=
+				  std::string_view::npos) {
+				tmp.push_back(x);
+				continue;
+			}
+			if (!authorNeedle.empty() &&
+				x->GetSearchAuthor().find(authorNeedle) !=
+				  std::string_view::npos) {
+				tmp.push_back(x);
+				continue;
+			}
+			if (!groupNeedle.empty() &&
+				x->GetSearchGroup().find(groupNeedle) !=
+				  std::string_view::npos) {
+				tmp.push_back(x);
+				continue;
+			}
+			if (!ckNeedle.empty()) {
+				bool matchedCk = false;
+				for (auto* steps : x->GetAllSteps()) {
+					if (ContainsAsciiLower(steps->GetChartKey(), ckNeedle)) {
+						matchedCk = true;
+						break;
+					}
+				}
+				if (matchedCk) {
 					tmp.push_back(x);
 					continue;
 				}
-
-			if (!findtitle.empty())
-				if (titlecheck(x)) {
-					tmp.push_back(x);
-					continue;
-				}
-
-			if (!findsubtitle.empty())
-				if (subtitlecheck(x)) {
-					tmp.push_back(x);
-					continue;
-				}
-
-			if (!findauthor.empty())
-				if (authorcheck(x)) {
-					tmp.push_back(x);
-					continue;
-				}
-
-			if (!findgroup.empty())
-				if (groupcheck(x)) {
-					tmp.push_back(x);
-					continue;
-				}
-			if (!findck.empty())
-				if (ckcheck(x)) {
-					tmp.push_back(x);
-					continue;
-				}
+			}
 		}
 	}
 	if (!tmp.empty()) {
@@ -688,11 +753,13 @@ void
 MusicWheel::SetHashList(const std::vector<std::string>& newHashList)
 {
 	hashList = newHashList;
+	m_LastWheelSignature.valid = false;
 }
 void
 MusicWheel::SetOutHashList(const std::vector<std::string>& newOutHashList)
 {
 	outHashList = newOutHashList;
+	m_LastWheelSignature.valid = false;
 }
 
 void
@@ -732,12 +799,9 @@ auto
 MusicWheel::SearchGroupNames(const std::string& findme) -> bool
 {
 	const auto& grps = SONGMAN->GetSongGroupNames();
+	const std::string_view needle(findme);
 	for (const auto& grp : grps) {
-		auto lc = make_lower(std::string(grp));
-		const auto droop = lc.find(findme);
-		if (droop != std::basic_string<char,
-									   std::char_traits<char>,
-									   std::allocator<char>>::npos) {
+		if (ContainsAsciiLower(grp, needle)) {
 			groupnamesearchmatch = grp;
 			return true;
 		}
@@ -995,10 +1059,10 @@ MusicWheel::BuildWheelItemDatas(
 		// make WheelItemDatas with sections
 
 		if (SKIP_COMPLEX_SORTING) {
-
-			const auto sLastSection = "";
+			const std::string sLastSection;
+			auto& filteredSongs = allSongsByGroupFiltered.at(so)[sLastSection];
+			filteredSongs.reserve(arraySongs.size());
 			for (auto* pSong : arraySongs) {
-
 				arrayWheelItemDatas.emplace_back(
 				  std::make_unique<MusicWheelItemData>(
 					WheelItemDataType_Song,
@@ -1006,21 +1070,15 @@ MusicWheel::BuildWheelItemDatas(
 					sLastSection,
 					SONGMAN->GetSongColor(pSong),
 					0));
-				if (allSongsByGroupFiltered.at(so).count(sLastSection) != 0u) {
-					allSongsByGroupFiltered.at(so)[sLastSection].emplace_back(
-					  pSong);
-				} else {
-					std::vector<Song*> v;
-					v.emplace_back(pSong);
-					allSongsByGroupFiltered.at(so)[sLastSection] = v;
-				}
+				filteredSongs.emplace_back(pSong);
 			}
-
 		} else {
 
 			if (so != SORT_GROUP) {
 				// the old code, to unbreak title sort etc -mina
 				std::string sLastSection;
+				auto& filteredByGroup = allSongsByGroupFiltered.at(so);
+				std::vector<Song*>* curGroupSongs = nullptr;
 				auto iSectionColorIndex = 0;
 				for (unsigned i = 0; i < arraySongs.size(); i++) {
 					auto* pSong = arraySongs[i];
@@ -1061,6 +1119,7 @@ MusicWheel::BuildWheelItemDatas(
 									iSectionCount));
 							}
 							sLastSection = sThisSection;
+							curGroupSongs = nullptr;
 						}
 					}
 					arrayWheelItemDatas.emplace_back(
@@ -1070,15 +1129,10 @@ MusicWheel::BuildWheelItemDatas(
 						sLastSection,
 						SONGMAN->GetSongColor(pSong),
 						0));
-					if (allSongsByGroupFiltered.at(so).count(sLastSection) !=
-						0u) {
-						allSongsByGroupFiltered.at(so)[sLastSection]
-						  .emplace_back(pSong);
-					} else {
-						std::vector<Song*> v;
-						v.emplace_back(pSong);
-						allSongsByGroupFiltered.at(so)[sLastSection] = v;
+					if (curGroupSongs == nullptr) {
+						curGroupSongs = &filteredByGroup[sLastSection];
 					}
+					curGroupSongs->emplace_back(pSong);
 				}
 			} else {
 
@@ -1536,6 +1590,7 @@ MusicWheel::ChangeSort(SortOrder new_so,
 		GAMESTATE->m_PreferredSortOrder = new_so;
 	}
 	GAMESTATE->m_SortOrder.Set(new_so);
+	m_LastWheelSignature.valid = false;
 
 	return true;
 }
@@ -1810,6 +1865,7 @@ MusicWheel::PlayerJoined()
 	// joining, and not doing it in autogen causes other weird problems. -Kyz
 	lastvalidsearch.clear();
 	groupnamesearchmatch.clear();
+	m_LastWheelSignature.valid = false;
 	FOREACH_ENUM(SortOrder, so)
 	{
 		m_WheelItemDatasStatus[so] = INVALID;
@@ -2041,19 +2097,16 @@ class LunaMusicWheel : public Luna<MusicWheel>
 		lua_newtable(L);
 		const auto* group = SArg(1);
 
-		if (p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)
-			  .count(group) == 0) {
+		const auto& byGroup =
+		  p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder);
+		const auto it = byGroup.find(group);
+		if (it == byGroup.end()) {
 			return 1;
 		}
-
-		for (auto i = 0;
-			 i < static_cast<int>(
-				   p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)[group]
-					 .size());
-			 ++i) {
-			p->allSongsByGroupFiltered.at(GAMESTATE->m_SortOrder)[group][i]
-			  ->PushSelf(L);
-			lua_rawseti(L, -2, i + 1);
+		const auto& songs = it->second;
+		for (size_t i = 0; i < songs.size(); ++i) {
+			songs[i]->PushSelf(L);
+			lua_rawseti(L, -2, static_cast<int>(i) + 1);
 		}
 		return 1;
 	}
