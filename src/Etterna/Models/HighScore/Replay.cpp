@@ -1815,7 +1815,7 @@ Replay::GenerateNoterowsFromTimestamps()
 	// bad
 	GAMESTATE->SetProcessedTimingData(td);
 
-	auto nd = chart->GetNoteData();
+	auto nd = GetNoteData(chart);
 	// non empty noterows
 	auto nerv = nd.BuildAndGetNerv(td);
 	// estimated time all non empty noterows
@@ -2958,8 +2958,11 @@ Replay::GenerateInputData()
 			return false;
 		}
 
-		const auto* song = SONGMAN->GetStepsByChartkey(chartKey);
-		auto nd = song->GetNoteData();
+		auto* song = SONGMAN->GetStepsByChartkey(chartKey);
+		if (song == nullptr) {
+			return false;
+		}
+		auto nd = GetNoteData(song);
 		const auto* td = song->GetTimingData();
 		const auto columns = nd.GetNumTracks();
 		std::map<int, std::set<int>> assignedColumns{};
@@ -3852,11 +3855,20 @@ class LunaReplay : public Luna<Replay>
 			// missing rows but with timestamps instead
 			// we can try our best to show the noterows by approximating
 			auto* chart = SONGMAN->GetStepsByChartkey(p->GetChartKey());
+			if (chart == nullptr) {
+				LuaHelpers::CreateTableFromArray((*v), L);
+				return 1;
+			}
 			auto* td = chart->GetTimingData();
 			GAMESTATE->SetProcessedTimingData(td);
-			auto nd = chart->GetNoteData();
+			auto nd = p->GetNoteData(chart);
 			auto nerv = nd.BuildAndGetNerv(td);
 			auto sdifs = td->BuildAndGetEtaner(nerv);
+			if (nerv.empty() || sdifs.empty()) {
+				GAMESTATE->SetProcessedTimingData(nullptr);
+				LuaHelpers::CreateTableFromArray((*v), L);
+				return 1;
+			}
 			std::vector<int> noterows;
 			for (auto t : timestamps) {
 				auto timestamptobeat =
