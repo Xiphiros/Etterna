@@ -64,6 +64,15 @@ mkc_sweep_14_rates(int32_t key_count,
 				   MkcSweep14Result* out);
 
 int32_t
+mkc_eval_ssr(int32_t key_count,
+			 const MkcNoteEvent* notes_ptr,
+			 size_t notes_len,
+			 double rate,
+			 double od,
+			 double goal,
+			 MkcRateRow* out);
+
+int32_t
 mkc_estimate_dan(int32_t key_count,
 				 const MkcNoteEvent* notes_ptr,
 				 size_t notes_len,
@@ -290,6 +299,46 @@ SweepMultiKey14Rates(int32_t key_count,
 		}
 	}
 	return result;
+}
+
+std::optional<RateRatings>
+EvalMultiKeySSR(int32_t key_count,
+				const std::vector<NoteEvent>& notes,
+				double rate,
+				double od,
+				double goal)
+{
+	if (key_count < 6 || key_count > 8) {
+		return std::nullopt;
+	}
+	if (!std::isfinite(goal) || goal <= 0.80) {
+		return RateRatings{};
+	}
+	const auto sanitized = SanitizeNotes(key_count, notes);
+	if (sanitized.empty() || ExceedsMaxChartTime(sanitized)) {
+		return std::nullopt;
+	}
+	const double eff_rate =
+	  (std::isfinite(rate) && rate > 0.0) ? std::clamp(rate, 0.05, 10.0) : 1.0;
+	const auto ffi_notes = ToFfiNotes(sanitized);
+	MkcRateRow raw{};
+	const int32_t rc = mkc_eval_ssr(key_count,
+									ffi_notes.data(),
+									ffi_notes.size(),
+									eff_rate,
+									NormalizeOd(od),
+									goal,
+									&raw);
+	if (rc <= 0) {
+		return std::nullopt;
+	}
+	RateRatings out{};
+	out.overall = std::isfinite(raw.overall) ? raw.overall : 0.0f;
+	for (int a = 0; a < kAxisCount; ++a) {
+		out.axes[static_cast<size_t>(a)] =
+		  std::isfinite(raw.axes[a]) ? raw.axes[a] : 0.0f;
+	}
+	return out;
 }
 
 DanEstimate
