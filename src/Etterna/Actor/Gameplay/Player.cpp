@@ -905,11 +905,22 @@ Player::UpdateHoldsAndRolls(float fDeltaTime,
 	// update HoldNotes logic
 	{
 
-		// Fast forward to the first that needs hold judging.
+		// Fast forward to the first hold that needs judging or dropped-hold
+		// visual re-press updates while still crossing the receptor.
 		{
 			auto& iter = *m_pIterNeedsHoldJudging;
 			while (!iter.IsAtEnd() && iter.Row() <= iSongRow &&
 				   !NeedsHoldJudging(*iter)) {
+				auto& tn = *iter;
+				if (tn.type == TapNoteType_HoldHead &&
+					tn.subType == TapNoteSubType_Hold &&
+					tn.HoldResult.hns == HNS_LetGo) {
+					if (iter.Row() + tn.iDuration > iSongRow &&
+						m_pPlayerState->m_PlayerController == PC_HUMAN) {
+						break;
+					}
+					tn.HoldResult.bHeld = false;
+				}
 				++iter;
 			}
 		}
@@ -1243,6 +1254,28 @@ Player::UpdateHoldNotes(int iSongRow,
 
 	if (hns != HNS_None) // if this HoldNote already has a result
 	{
+		// Keep dropped holds visually responsive to human key presses while
+		// the body crosses the receptor without altering judgment, life, or
+		// hold progress.
+		if (hns == HNS_LetGo && subType == TapNoteSubType_Hold &&
+			iStartRow <= iSongRow && iSongRow < iMaxEndRow &&
+			m_pPlayerState->m_PlayerController == PC_HUMAN) {
+			auto bIsHoldingButton = true;
+			for (auto& trtn : vTN) {
+				if (!IMMEDIATE_HOLD_LET_GO ||
+					(iStartRow + trtn.pTN->iDuration) > iSongRow) {
+					std::vector<GameInput> GameI;
+					GAMESTATE
+					  ->GetCurrentStyle(GetPlayerState()->m_PlayerNumber)
+					  ->StyleInputToGameInput(trtn.iTrack, GameI);
+					bIsHoldingButton &= INPUTMAPPER->IsBeingPressed(
+					  GameI, m_pPlayerState->m_mp);
+				}
+			}
+			for (auto& trtn : vTN) {
+				trtn.pTN->HoldResult.bHeld = bIsHoldingButton;
+			}
+		}
 		return; // we don't need to update the logic for this group
 	}
 
@@ -1328,11 +1361,16 @@ Player::UpdateHoldNotes(int iSongRow,
 	// If the song beat is in the range of this hold:
 	if (iStartRow <= iSongRow && iStartRow <= iMaxEndRow && bHeadJudged) {
 		switch (subType) {
-			case TapNoteSubType_Hold:
+			case TapNoteSubType_Hold: {
+				// Light missed-head holds while a human holds the lane before
+				// the tail without activating scoring or resetting hold life.
+				const auto bReholdVisual =
+				  !bInitiatedNote && iSongRow < iMaxEndRow &&
+				  m_pPlayerState->m_PlayerController == PC_HUMAN;
 				for (auto& trtn : vTN) {
 					// set hold flag so NoteField can do intelligent drawing
 					trtn.pTN->HoldResult.bHeld =
-					  bIsHoldingButton && bInitiatedNote;
+					  bIsHoldingButton && (bInitiatedNote || bReholdVisual);
 					trtn.pTN->HoldResult.bActive = bInitiatedNote;
 				}
 
@@ -1344,6 +1382,7 @@ Player::UpdateHoldNotes(int iSongRow,
 					fLife = max(0.F, fLife);
 				}
 				break;
+			}
 			case TapNoteSubType_Roll:
 				for (auto& trtn : vTN) {
 
@@ -1459,6 +1498,9 @@ Player::UpdateHoldNotes(int iSongRow,
 	for (auto& trtn : vTN) {
 		trtn.pTN->HoldResult.fLife = fLife;
 		trtn.pTN->HoldResult.hns = hns;
+		if (hns != HNS_None) {
+			trtn.pTN->HoldResult.bActive = false;
+		}
 		// Stop the playing keysound for the hold note.
 		// I think this causes crashes too. -aj
 		// This can still crash. I think it expects a full game and quit
