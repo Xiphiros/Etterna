@@ -9,6 +9,7 @@
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <SQLiteCpp/VariadicBind.h>
 
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -40,8 +41,37 @@ class SongCacheIndex
 	mutable std::mutex m_CacheWriteMutex;
 	mutable std::mutex m_MultiKeyDbMutex;
 
+	struct DanCacheKey
+	{
+		std::string chartkey;
+		uint32_t modMask = 0;
+		int ratePermille = 1000;
+		int odCenti = 800;
+		bool operator==(const DanCacheKey& other) const = default;
+	};
+	struct DanCacheKeyHash
+	{
+		size_t operator()(const DanCacheKey& k) const noexcept
+		{
+			size_t h = std::hash<std::string>{}(k.chartkey);
+			h ^= std::hash<uint32_t>{}(k.modMask) + 0x9e3779b9u + (h << 6) +
+				 (h >> 2);
+			h ^= std::hash<int>{}(k.ratePermille) + 0x9e3779b9u + (h << 6) +
+				 (h >> 2);
+			h ^= std::hash<int>{}(k.odCenti) + 0x9e3779b9u + (h << 6) +
+				 (h >> 2);
+			return h;
+		}
+	};
+	mutable std::mutex m_PendingDanMutex;
+	mutable std::unordered_map<DanCacheKey,
+							   MultiKeyCalc::DanEstimate,
+							   DanCacheKeyHash>
+	  m_PendingDanWrites;
+	mutable std::unordered_map<std::string, float> m_PendingOsuOdUpdates;
+
   public:
-	static constexpr int kMultiKeyCalcVersion = 1;
+	static constexpr int kMultiKeyCalcVersion = 2;
 	SQLite::Database* db{ nullptr };
 	SongCacheIndex();
 	~SongCacheIndex();
@@ -101,6 +131,17 @@ class SongCacheIndex
 	 * holds what was found until then. */
 	auto RemoveMisfiledCharts() const -> MisfiledCharts;
 
+	struct ModRatingRow
+	{
+		std::string chartkey;
+		uint32_t modMask = 0;
+		StepsModRatingCache cache;
+	};
+
+	void QueueStepsOsuODUpdate(const std::string& chartkey, float osuOd) const;
+	void UpdateStepsOsuODBatch(
+	  const std::vector<std::pair<std::string, float>>& rows) const;
+
 	bool LoadMultiKeyRating(const std::string& chartkey,
 							StepsMultiKeyCache& out) const;
 	void LoadAllMultiKeyRatings(
@@ -110,6 +151,18 @@ class SongCacheIndex
 	void SaveMultiKeyRatingsBatch(
 	  const std::vector<std::pair<std::string, StepsMultiKeyCache>>& rows)
 	  const;
+
+	bool LoadModRating(const std::string& chartkey,
+					   uint32_t modMask,
+					   StepsModRatingCache& out) const;
+	void LoadAllModRatings(
+	  uint32_t modMask,
+	  std::unordered_map<std::string, StepsModRatingCache>& out) const;
+	bool SaveModRating(const std::string& chartkey,
+					   uint32_t modMask,
+					   const StepsModRatingCache& cache) const;
+	void SaveModRatingsBatch(const std::vector<ModRatingRow>& rows) const;
+
 	bool LoadDanCache(const std::string& chartkey,
 					  int ratePermille,
 					  int odCenti,
@@ -118,6 +171,18 @@ class SongCacheIndex
 					  int ratePermille,
 					  int odCenti,
 					  const MultiKeyCalc::DanEstimate& est) const;
+	bool LoadDanCacheV2(const std::string& chartkey,
+						uint32_t modMask,
+						int ratePermille,
+						int odCenti,
+						MultiKeyCalc::DanEstimate& out) const;
+	bool SaveDanCacheV2(const std::string& chartkey,
+						uint32_t modMask,
+						int ratePermille,
+						int odCenti,
+						const MultiKeyCalc::DanEstimate& est) const;
+	void FlushDanCacheBatch() const;
+	size_t PendingDanWriteCount() const;
 };
 
 extern SongCacheIndex*
