@@ -11,6 +11,7 @@
 #include "arch/LoadingWindow/LoadingWindow.h"
 #include "RageUtil/Misc/RageThreads.h"
 
+#include <cmath>
 #include <cstdint>
 #include <numeric>
 #include <algorithm>
@@ -1759,8 +1760,12 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 	result.metadata = RulesetEngine::DescribeRuleset(spec, chartOd);
 
 	const std::string rulesetId = ProfileManager::FormatRulesetId(spec);
+	const double hsScale = static_cast<double>(hs->GetJudgeScale());
+	const bool nativeJ4 =
+	  !std::isfinite(hsScale) || hsScale <= 0.0 ||
+	  std::fabs(hsScale - RulesetEngine::Wife3TimingScale(4)) <= 0.005;
 	ProfileStore* activeStore =
-	  (PROFILEMAN != nullptr && rulesetId != "wife3:j4")
+	  (PROFILEMAN != nullptr && (rulesetId != "wife3:j4" || !nativeJ4))
 		? PROFILEMAN->GetActiveProfileStore()
 		: nullptr;
 
