@@ -57,8 +57,8 @@ class TrainingManager
 	/** Starts the chart's gameplay without the music wheel, at rate 1.0.
 	 * Allowed only while ScreenSelectMusic is the top screen and waiting for a
 	 * song. Returns false, with the game state unchanged, otherwise. The play
-	 * is judged, shown and saved with the scoring of the chart's family
-	 * (Training::trainingPlayScoring(Benchmark::Chart::scoring)).
+	 * is judged, shown and saved with the chart family's scoring at the active
+	 * track's judge (Training::trainingPlayScoring(chart.scoring, judge)).
 	 *
 	 * A registered chart whose chart file or music file is missing or empty is
 	 * refused (ERR_TRAINING_START_FILES): a private song cannot be unregistered
@@ -111,18 +111,21 @@ class TrainingManager
 		return m_uStepsDuringGameplay;
 	}
 
-	/** The steps of the full routine of a key mode for the current play day,
-	 * built from the published result (the starting state before one exists).
-	 * Seven keys read the layout entries of the center-key hand the progress
-	 * measures with. A play day starts at the hour the progress is evaluated
-	 * with, which takes the current profile's setting
-	 * (Profile::m_iDayStartHour) at the next day check outside gameplay. Each
-	 * key mode keeps its own list, rebuilt on the first call after the progress
-	 * revision, the hour, the play day or (in seven keys) the center-key hand
-	 * differs from the cached one; any other call returns the cache. A key mode
-	 * with no routines gives an empty list. The reference is valid until the
-	 * next call. */
-	auto GetDailySteps(std::string_view keyMode = Benchmark::fourKeyModeId)
+	/** The active judge track id ("wife3:j4".."wife3:j9"): the loaded
+	 * profile's setting when a profile is loaded, else the local selection. */
+	[[nodiscard]] auto GetActiveTrack() const -> std::string;
+
+	/** Selects one shipped judge track and stores it on the active profile.
+	 * Returns false without changes for an unknown id or while a training
+	 * play's forced scoring is in force. Broadcasts TrainingProgressChanged
+	 * and invalidates daily step caches when the track changes. */
+	auto SetActiveTrack(std::string_view trackId) -> bool;
+
+	/** The steps of the full routine of a key mode and set for the current
+	 * play day and active judge track, built from the published result (the
+	 * starting state before one exists). */
+	auto GetDailySteps(std::string_view keyMode = Benchmark::fourKeyModeId,
+					   std::string_view set = Training::tapRoutineSetId)
 	  -> const std::vector<Training::RoutineStep>&;
 
 	// Lua
@@ -184,12 +187,20 @@ class TrainingManager
 		/** The center-key hand the steps were built with; read in seven keys
 		 * only. */
 		std::string centerKeyHand;
+		/** The judge track id the steps were built for. */
+		std::string trackId;
 	};
 	/** Returns the cache of the steps, rebuilding it when it is stale. */
-	auto GetDailyStepsCache(DailyStepsCache& cache, std::string_view keyMode)
+	auto GetDailyStepsCache(DailyStepsCache& cache,
+							std::string_view keyMode,
+							std::string_view set)
 	  -> const std::vector<Training::RoutineStep>&;
+	void InvalidateDailyStepsCaches();
 	DailyStepsCache m_DailySteps4k;
 	DailyStepsCache m_DailySteps7k;
+	DailyStepsCache m_DailySteps4kLongNote;
+	DailyStepsCache m_DailySteps7kLongNote;
+	std::string m_sActiveTrackId{ Training::defaultTrackId };
 	/** Time since the last check of the play day. */
 	float m_fSecondsSinceDayCheck = 0.F;
 	/** The play day seen at the last check; empty before the first one. */
