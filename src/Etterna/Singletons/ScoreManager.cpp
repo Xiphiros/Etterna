@@ -69,39 +69,51 @@ RateKeyToDisplayString(float rate) -> std::string
 ScoresAtRate::ScoresAtRate()
 {
 	bestGrade = Grade_Invalid;
+	bestWifeScore = 0.F;
+	invBestGrade = Grade_Invalid;
+	invBestWifeScore = 0.F;
 	scores.clear();
 	PBptr = nullptr;
 	noccPBptr = nullptr;
+	invPBptr = nullptr;
+	invNoccPBptr = nullptr;
 }
 
 auto
 ScoresAtRate::AddScore(HighScore& hs) -> HighScore*
 {
 	const auto& key = hs.GetScoreKey();
+	const bool isInv = hs.IsInverse();
 
-	bestGrade = std::min(hs.GetWifeGrade(), bestGrade);
+	Grade& targetBestGrade = isInv ? invBestGrade : bestGrade;
+	float& targetBestWife = isInv ? invBestWifeScore : bestWifeScore;
+	HighScore*& targetPB = isInv ? invPBptr : PBptr;
+	HighScore*& targetNoccPB = isInv ? invNoccPBptr : noccPBptr;
+
+	targetBestGrade = std::min(hs.GetWifeGrade(), targetBestGrade);
 	if (hs.GetWifeGrade() != Grade_Failed) {
-		bestWifeScore = PREFSMAN->m_bSortBySSRNorm
-						  ? std::max(hs.GetSSRNormPercent(), bestWifeScore)
-						  : std::max(hs.GetWifeScore(), bestWifeScore);
+		targetBestWife = PREFSMAN->m_bSortBySSRNorm
+						   ? std::max(hs.GetSSRNormPercent(), targetBestWife)
+						   : std::max(hs.GetWifeScore(), targetBestWife);
 	}
 
 	scores.emplace(key, hs);
-	if ((PBptr == nullptr) ||
-		PBptr->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
-		PBptr = &scores.find(key)->second;
+	auto* const stored = &scores.find(key)->second;
+	if ((targetPB == nullptr) ||
+		targetPB->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
+		targetPB = stored;
 	}
 
 	if (static_cast<int>(hs.GetChordCohesion()) == 0) {
-		if ((noccPBptr == nullptr) ||
-			noccPBptr->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
-			noccPBptr = &scores.find(key)->second;
+		if ((targetNoccPB == nullptr) ||
+			targetNoccPB->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
+			targetNoccPB = stored;
 		}
 	}
 
-	SCOREMAN->RegisterScore(&scores.find(key)->second);
-	SCOREMAN->AddToKeyedIndex(&scores.find(key)->second);
-	return &(scores.find(key)->second);
+	SCOREMAN->RegisterScore(stored);
+	SCOREMAN->AddToKeyedIndex(stored);
+	return stored;
 }
 
 auto
@@ -161,6 +173,10 @@ ScoreManager::PurgeScores()
 	ScoresByKey.clear();
 
 	pscores.clear();
+	m_inverseProfileRatings.clear();
+	m_attemptedInverseMultiKeyRefresh.clear();
+	m_rulesetEvalCache.clear();
+	m_rulesetEvalCacheOrder.clear();
 	InvalidatePackSummaryCache();
 }
 
@@ -187,33 +203,45 @@ ScoreManager::PurgeProfileScores(const std::string& profileID)
 	AllProfileScores[profileID].shrink_to_fit();
 
 	pscores[profileID].clear();
+	m_inverseProfileRatings.erase(profileID);
+	m_attemptedInverseMultiKeyRefresh.clear();
+	m_rulesetEvalCache.clear();
+	m_rulesetEvalCacheOrder.clear();
+	TopSSRsForGame.clear();
 	InvalidatePackSummaryCache();
 }
 
 ScoresForChart::ScoresForChart()
 {
 	bestGrade = Grade_Invalid;
+	bestWifeScore = 0.F;
+	invBestGrade = Grade_Invalid;
+	invBestWifeScore = 0.F;
 	ScoresByRate.clear();
 }
 
 auto
-ScoresForChart::GetPBAt(float rate) -> HighScore*
+ScoresForChart::GetPBAt(float rate, bool isInverse) -> HighScore*
 {
 	const auto key = RateToKey(rate);
-	if (ScoresByRate.count(key) != 0U) {
-		return ScoresByRate.at(key).PBptr;
+	auto it = ScoresByRate.find(key);
+	if (it != ScoresByRate.end()) {
+		return isInverse ? it->second.invPBptr : it->second.PBptr;
 	}
 
 	return nullptr;
 }
 
 auto
-ScoresForChart::GetPBUpTo(float rate) -> HighScore*
+ScoresForChart::GetPBUpTo(float rate, bool isInverse) -> HighScore*
 {
 	const auto key = RateToKey(rate);
 	for (auto& i : ScoresByRate) {
 		if (i.first <= key) {
-			return i.second.PBptr;
+			HighScore* pb = isInverse ? i.second.invPBptr : i.second.PBptr;
+			if (pb != nullptr) {
+				return pb;
+			}
 		}
 	}
 
@@ -223,11 +251,13 @@ ScoresForChart::GetPBUpTo(float rate) -> HighScore*
 auto
 ScoresForChart::AddScore(HighScore& hs) -> HighScore*
 {
-	bestGrade = std::min(hs.GetWifeGrade(), bestGrade);
+	Grade& targetBestGrade = hs.IsInverse() ? invBestGrade : bestGrade;
+	float& targetBestWife = hs.IsInverse() ? invBestWifeScore : bestWifeScore;
+	targetBestGrade = std::min(hs.GetWifeGrade(), targetBestGrade);
 	if (hs.GetWifeGrade() != Grade_Failed) {
-		bestWifeScore = PREFSMAN->m_bSortBySSRNorm
-						  ? std::max(hs.GetSSRNormPercent(), bestWifeScore)
-						  : std::max(hs.GetWifeScore(), bestWifeScore);
+		targetBestWife = PREFSMAN->m_bSortBySSRNorm
+						   ? std::max(hs.GetSSRNormPercent(), targetBestWife)
+						   : std::max(hs.GetWifeScore(), targetBestWife);
 	}
 
 	const auto rate = hs.GetMusicRate();
@@ -278,63 +308,68 @@ ScoresForChart::GetPlayedRateDisplayStrings() const
 void
 ScoresForChart::SetTopScores()
 {
-	std::vector<HighScore*> eligiblescores;
-	for (auto& i : ScoresByRate) {
-		auto& hs = i.second.noccPBptr;
-		if ((hs != nullptr) &&
-			(hs->GetSSRCalcVersion() == GetCalcVersion() ||
-			 hs->HasMultiKeySSRs()) &&
-			hs->GetEtternaValid() &&
-			static_cast<int>(hs->GetChordCohesion()) == 0 &&
-			hs->GetGrade() != Grade_Failed) {
-			eligiblescores.emplace_back(hs);
+	// Clear stale top-score tags before ranking Standard and Inverse variants
+	// independently.
+	for (auto& ratePair : ScoresByRate) {
+		for (auto& scorePair : ratePair.second.scores) {
+			scorePair.second.SetTopScore(0);
 		}
 	}
 
-	// if there aren't 2 noccpbs in top scores we might as well use old cc
-	// scores -mina
-	if (eligiblescores.size() < 2) {
+	auto assignTopTwo = [this](bool isInverse) {
+		std::vector<HighScore*> eligiblescores;
 		for (auto& i : ScoresByRate) {
-
-			auto& hs = i.second.PBptr;
+			HighScore* hs =
+			  isInverse ? i.second.invNoccPBptr : i.second.noccPBptr;
 			if ((hs != nullptr) &&
 				(hs->GetSSRCalcVersion() == GetCalcVersion() ||
 				 hs->HasMultiKeySSRs()) &&
 				hs->GetEtternaValid() &&
-				static_cast<int>(hs->GetChordCohesion()) != 0 &&
+				static_cast<int>(hs->GetChordCohesion()) == 0 &&
 				hs->GetGrade() != Grade_Failed) {
 				eligiblescores.emplace_back(hs);
 			}
 		}
-	}
 
-	if (eligiblescores.empty()) {
-		return;
-	}
+		if (eligiblescores.size() < 2) {
+			for (auto& i : ScoresByRate) {
+				HighScore* hs = isInverse ? i.second.invPBptr : i.second.PBptr;
+				if ((hs != nullptr) &&
+					(hs->GetSSRCalcVersion() == GetCalcVersion() ||
+					 hs->HasMultiKeySSRs()) &&
+					hs->GetEtternaValid() &&
+					static_cast<int>(hs->GetChordCohesion()) != 0 &&
+					hs->GetGrade() != Grade_Failed) {
+					eligiblescores.emplace_back(hs);
+				}
+			}
+		}
 
-	if (eligiblescores.size() == 1) {
+		if (eligiblescores.empty()) {
+			return;
+		}
+		if (eligiblescores.size() == 1) {
+			eligiblescores[0]->SetTopScore(1);
+			return;
+		}
+
+		auto ssrcomp = [](HighScore* a, HighScore* b) {
+			const float av = a->HasMultiKeySSRs()
+							   ? a->GetMultiKeySkillsetSSR(Skill_Overall)
+							   : a->GetSkillsetSSR(Skill_Overall);
+			const float bv = b->HasMultiKeySSRs()
+							   ? b->GetMultiKeySkillsetSSR(Skill_Overall)
+							   : b->GetSkillsetSSR(Skill_Overall);
+			return av > bv;
+		};
+
+		sort(eligiblescores.begin(), eligiblescores.end(), ssrcomp);
 		eligiblescores[0]->SetTopScore(1);
-		return;
-	}
-
-	auto ssrcomp = [](HighScore* a, HighScore* b) {
-		const float av = a->HasMultiKeySSRs()
-						   ? a->GetMultiKeySkillsetSSR(Skill_Overall)
-						   : a->GetSkillsetSSR(Skill_Overall);
-		const float bv = b->HasMultiKeySSRs()
-						   ? b->GetMultiKeySkillsetSSR(Skill_Overall)
-						   : b->GetSkillsetSSR(Skill_Overall);
-		return av > bv;
+		eligiblescores[1]->SetTopScore(2);
 	};
 
-	sort(eligiblescores.begin(), eligiblescores.end(), ssrcomp);
-
-	for (auto& hs : eligiblescores) {
-		hs->SetTopScore(0);
-	}
-
-	eligiblescores[0]->SetTopScore(1);
-	eligiblescores[1]->SetTopScore(2);
+	assignTopTwo(false);
+	assignTopTwo(true);
 }
 
 auto
@@ -399,11 +434,30 @@ ScoresForChart::GetTopScoresForUploading() -> const std::vector<HighScore*>
 }
 
 auto
-ScoresForChart::GetAllPBPtrs() -> const std::vector<HighScore*>
+ScoresForChart::GetAllPBPtrs(bool includeInverse)
+  -> const std::vector<HighScore*>
 {
 	std::vector<HighScore*> o;
 	for (auto& i : ScoresByRate) {
-		o.emplace_back(i.second.PBptr);
+		if (i.second.PBptr != nullptr) {
+			o.emplace_back(i.second.PBptr);
+		}
+		if (includeInverse && i.second.invPBptr != nullptr) {
+			o.emplace_back(i.second.invPBptr);
+		}
+	}
+
+	return o;
+}
+
+auto
+ScoresForChart::GetAllInversePBPtrs() -> const std::vector<HighScore*>
+{
+	std::vector<HighScore*> o;
+	for (auto& i : ScoresByRate) {
+		if (i.second.invPBptr != nullptr) {
+			o.emplace_back(i.second.invPBptr);
+		}
 	}
 
 	return o;
@@ -475,10 +529,11 @@ ScoreManager::GetAllPBPtrs(const std::string& profileID)
 auto
 ScoreManager::GetChartPBAt(const std::string& ck,
 						   float rate,
-						   const std::string& profileID) -> HighScore*
+						   const std::string& profileID,
+						   bool isInverse) -> HighScore*
 {
 	if (KeyHasScores(ck, profileID)) {
-		return pscores.at(profileID).at(ck).GetPBAt(rate);
+		return pscores.at(profileID).at(ck).GetPBAt(rate, isInverse);
 	}
 
 	return nullptr;
@@ -487,10 +542,11 @@ ScoreManager::GetChartPBAt(const std::string& ck,
 auto
 ScoreManager::GetChartPBUpTo(const std::string& ck,
 							 float rate,
-							 const std::string& profileID) -> HighScore*
+							 const std::string& profileID,
+							 bool isInverse) -> HighScore*
 {
 	if (KeyHasScores(ck, profileID)) {
-		return pscores.at(profileID).at(ck).GetPBUpTo(rate);
+		return pscores.at(profileID).at(ck).GetPBUpTo(rate, isInverse);
 	}
 
 	return nullptr;
@@ -510,17 +566,14 @@ ScoreManager::SetAllTopScores(const std::string& profileID)
 auto
 ScoresAtRate::HandleNoCCPB(HighScore& hs) -> bool
 {
-	// lurker says:
-	// don't even TRY to fuck with nocc pb unless the score is nocc
 	if (static_cast<int>(hs.GetChordCohesion()) == 0) {
-		// Set any nocc pb
-		if (noccPBptr == nullptr) {
-			noccPBptr = &hs;
+		HighScore*& targetNoccPB = hs.IsInverse() ? invNoccPBptr : noccPBptr;
+		if (targetNoccPB == nullptr) {
+			targetNoccPB = &hs;
 			return true;
 		}
-		// update nocc pb if a better score is found
-		if (noccPBptr->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
-			noccPBptr = &hs;
+		if (targetNoccPB->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
+			targetNoccPB = &hs;
 			return true;
 		}
 	}
@@ -643,9 +696,16 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 
 				// rescore wife2 to wife3 for eligible scores
 				auto remarried = false;
+				auto ndLoaded = false;
+				auto ndInverted = false;
 				if (hs->GetWifeVersion() != 3 && !hs->GetChordCohesion() &&
 					hs->HasReplayData()) {
 					steps->GetNoteData(nd);
+					ndLoaded = true;
+					if (hs->IsInverse() && td != nullptr) {
+						NoteDataUtil::Inverse(nd, *td);
+						ndInverted = true;
+					}
 					const auto maxpoints = nd.WifeTotalScoreCalc(td);
 					if (maxpoints <= 0) {
 						continue;
@@ -677,10 +737,16 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 
 				const bool needStockCalc =
 				  steps->IsRecalcValid() &&
-				  (remarried || hs->GetSSRCalcVersion() != GetCalcVersion());
+				  (remarried || hs->GetSSRCalcVersion() != GetCalcVersion() ||
+				   (hs->IsInverse() && hs->GetEtternaValid() &&
+					hs->GetGrade() != Grade_Failed &&
+					hs->GetSkillsetSSR(Skill_Overall) <= 0.f));
 				const bool needMultiKeyCalc =
-				  isMultiKey && (remarried || hs->GetMultiKeyCalcVersion() !=
-												Steps::kMultiKeyCalcVersion);
+				  isMultiKey &&
+				  (remarried ||
+				   hs->GetMultiKeyCalcVersion() != Steps::kMultiKeyCalcVersion ||
+				   (hs->IsInverse() && hs->GetEtternaValid() &&
+					hs->GetGrade() != Grade_Failed && !hs->HasMultiKeySSRs()));
 				if (!steps->IsRecalcValid()) {
 					hs->ResetSkillsets();
 					if (isMultiKey) {
@@ -694,12 +760,17 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 				if (needStockCalc) {
 					const std::vector<NoteInfo>* serializednd_ptr = nullptr;
 					std::vector<NoteInfo> serializednd_local;
-					if (!steps->serializenotedatacache.empty()) {
+					if (!hs->IsInverse() &&
+						!steps->serializenotedatacache.empty()) {
 						serializednd_ptr = &(steps->serializenotedatacache);
 					} else {
-						// notedata hasn't been loaded yet if we didn't rescore
-						if (!remarried) {
+						if (!ndLoaded) {
 							steps->GetNoteData(nd);
+							ndLoaded = true;
+						}
+						if (hs->IsInverse() && !ndInverted && td != nullptr) {
+							NoteDataUtil::Inverse(nd, *td);
+							ndInverted = true;
 						}
 						serializednd_local = nd.SerializeNoteData2(td);
 						serializednd_ptr = &serializednd_local;
@@ -725,8 +796,12 @@ ScoreManager::RecalculateSSRs(LoadingWindow* ld)
 						hs->GetGrade() == Grade_Failed) {
 						hs->ResetMultiKeySkillsets();
 					} else {
-						const auto mkVals = ComputeMultiKeyScoreSSRs(
-						  steps, musicrate, ssrpercent, hs->GetGrade());
+						const auto mkVals =
+						  ComputeMultiKeyScoreSSRs(steps,
+												   musicrate,
+												   ssrpercent,
+												   hs->GetGrade(),
+												   hs->IsInverse());
 						if (mkVals.size() >= NUM_Skillset &&
 							mkVals[Skill_Overall] > 0.f) {
 							FOREACH_ENUM(Skillset, ss)
@@ -917,6 +992,9 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 				NoteData nd;
 				if (steps->IsRecalcValid()) {
 					steps->GetNoteData(nd);
+					if (hs->IsInverse() && td != nullptr) {
+						NoteDataUtil::Inverse(nd, *td);
+					}
 					auto serializednd = nd.SerializeNoteData2(td);
 					const unsigned columnCount =
 					  GAMEMAN->GetStepsTypeInfo(steps->m_StepsType).iNumTracks;
@@ -942,8 +1020,12 @@ ScoreManager::RecalculateSSRs(const std::string& profileID)
 						hs->GetGrade() == Grade_Failed) {
 						hs->ResetMultiKeySkillsets();
 					} else {
-						const auto mkVals = ComputeMultiKeyScoreSSRs(
-						  steps, musicrate, ssrpercent, hs->GetGrade());
+						const auto mkVals =
+						  ComputeMultiKeyScoreSSRs(steps,
+												   musicrate,
+												   ssrpercent,
+												   hs->GetGrade(),
+												   hs->IsInverse());
 						if (mkVals.size() >= NUM_Skillset &&
 							mkVals[Skill_Overall] > 0.f) {
 							FOREACH_ENUM(Skillset, ss)
@@ -992,16 +1074,30 @@ auto
 ScoreManager::ComputeMultiKeyScoreSSRs(Steps* steps,
 									   float musicrate,
 									   float ssrpercent,
-									   Grade grade) -> std::vector<float>
+									   Grade grade,
+									   bool isInverse) -> std::vector<float>
 {
 	if (steps == nullptr || !steps->IsMultiKeyRatedStepsType() ||
 		grade == Grade_Failed || ssrpercent <= 0.0f) {
 		return std::vector<float>(NUM_Skillset, 0.0f);
 	}
-	if (!steps->HasMultiKeyCache()) {
-		steps->ComputeMultiKeyCache();
-	}
-	return steps->ComputeMultiKeySSRs(musicrate, ssrpercent);
+	auto compute = [](auto* s, float rate, float pct, bool inv)
+	  -> std::vector<float> {
+		if (inv) {
+			if constexpr (requires {
+							  s->ComputeMultiKeySSRsForMods(
+								rate, pct, std::string("Inverse"));
+						  }) {
+				return s->ComputeMultiKeySSRsForMods(
+				  rate, pct, std::string("Inverse"));
+			}
+		}
+		if (!s->HasMultiKeyCache()) {
+			s->ComputeMultiKeyCache();
+		}
+		return s->ComputeMultiKeySSRs(rate, pct);
+	};
+	return compute(steps, musicrate, ssrpercent, isInverse);
 }
 
 void
@@ -1011,6 +1107,7 @@ ScoreManager::RefreshMultiKeySSRs(const std::string& profileID)
 	if (profIt == AllProfileScores.end()) {
 		return;
 	}
+	std::vector<const HighScore*> changedScores;
 	for (auto* hs : profIt->second) {
 		if (hs == nullptr) {
 			continue;
@@ -1019,20 +1116,36 @@ ScoreManager::RefreshMultiKeySSRs(const std::string& profileID)
 		if (steps == nullptr || !steps->IsMultiKeyRatedStepsType()) {
 			continue;
 		}
+		const float ssrpercent = hs->GetSSRNormPercent();
+		const bool eligible = hs->GetEtternaValid() && ssrpercent > 0.0f &&
+							  ssrpercent <= 1.0f &&
+							  hs->GetGrade() != Grade_Failed;
+		const bool versionCurrent =
+		  hs->GetMultiKeyCalcVersion() == Steps::kMultiKeyCalcVersion;
+		const bool needsUpgradedInverse =
+		  eligible && hs->IsInverse() && !hs->HasMultiKeySSRs() &&
+		  m_attemptedInverseMultiKeyRefresh.count(hs->GetScoreKey()) == 0U;
+		if (versionCurrent && !needsUpgradedInverse) {
+			continue;
+		}
 		if (hs->GetMultiKeyCalcVersion() == 0 &&
 			hs->GetSSRCalcVersion() == GetCalcVersion()) {
 			hs->ResetSkillsets();
 			hs->SetSSRCalcVersion(0);
 		}
-		const float ssrpercent = hs->GetSSRNormPercent();
-		if (!hs->GetEtternaValid() || ssrpercent <= 0.0f || ssrpercent > 1.0f ||
-			hs->GetGrade() == Grade_Failed) {
+		if (!eligible) {
 			hs->ResetMultiKeySkillsets();
 			hs->SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
 			continue;
 		}
-		const auto ssrVals = ComputeMultiKeyScoreSSRs(
-		  steps, hs->GetMusicRate(), ssrpercent, hs->GetGrade());
+		if (hs->IsInverse() && !hs->GetScoreKey().empty()) {
+			m_attemptedInverseMultiKeyRefresh.insert(hs->GetScoreKey());
+		}
+		const auto ssrVals = ComputeMultiKeyScoreSSRs(steps,
+													  hs->GetMusicRate(),
+													  ssrpercent,
+													  hs->GetGrade(),
+													  hs->IsInverse());
 		if (ssrVals.size() >= NUM_Skillset && ssrVals[Skill_Overall] > 0.0f) {
 			FOREACH_ENUM(Skillset, ss)
 			{
@@ -1042,12 +1155,18 @@ ScoreManager::RefreshMultiKeySSRs(const std::string& profileID)
 			hs->ResetMultiKeySkillsets();
 		}
 		hs->SetMultiKeyCalcVersion(Steps::kMultiKeyCalcVersion);
+		changedScores.push_back(hs);
+	}
+
+	if (changedScores.empty()) {
+		return;
 	}
 
 	if (PROFILEMAN != nullptr) {
 		if (auto* store = PROFILEMAN->GetProfileStore(profileID)) {
 			std::vector<RatingByScoreKeyRecord> batch;
-			for (const auto* hs : profIt->second) {
+			batch.reserve(changedScores.size());
+			for (const auto* hs : changedScores) {
 				if (hs == nullptr || hs->GetScoreKey().empty() ||
 					!hs->HasMultiKeySSRs()) {
 					continue;
@@ -1075,7 +1194,12 @@ ScoreManager::UnInvalidateAllScores(const std::string& profileID)
 {
 	for (auto& i : pscores[profileID]) {
 		for (const auto& s : i.second.GetAllScores()) {
+			const bool wasInvalid = !s->GetEtternaValid();
 			s->SetEtternaValid(true);
+			if (wasInvalid && !s->HasMultiKeySSRs()) {
+				s->SetMultiKeyCalcVersion(0);
+				m_attemptedInverseMultiKeyRefresh.erase(s->GetScoreKey());
+			}
 		}
 	}
 }
@@ -1109,6 +1233,84 @@ ScoreManager::CalcPlayerRating(float& prating,
 	prating = std::reduce(skillz.begin(), skillz.end()) /
 			  static_cast<float>(skillz.size());
 	pskillsets[Skill_Overall] = prating;
+
+	// Compute and cache the 4K +Inv rating track independently of Standard.
+	auto& invProfile = m_inverseProfileRatings[profileID];
+	std::vector<float> invSkillz;
+	FOREACH_ENUM(Skillset, ss)
+	{
+		if (ss == Skill_Overall) {
+			continue;
+		}
+		std::vector<float> invSsrs = CollectInverse4KSSRs(ss, profileID);
+		invProfile.m_fInversePlayerSkillsets[ss] =
+		  invSsrs.empty()
+			? 0.F
+			: aggregate_skill(invSsrs, 0.1L, (float)1.05, 0.0, (float)10.24);
+		CLAMP(invProfile.m_fInversePlayerSkillsets[ss], 0.F, 100.F);
+		invSkillz.push_back(invProfile.m_fInversePlayerSkillsets[ss]);
+	}
+	invProfile.m_fInversePlayerRating =
+	  invSkillz.empty() ? 0.F
+						: (std::reduce(invSkillz.begin(), invSkillz.end()) /
+						   static_cast<float>(invSkillz.size()));
+	invProfile.m_fInversePlayerSkillsets[Skill_Overall] =
+	  invProfile.m_fInversePlayerRating;
+}
+
+auto
+ScoreManager::GetInversePlayerRating(const std::string& profileID) const
+  -> float
+{
+	const auto it = m_inverseProfileRatings.find(profileID);
+	return it != m_inverseProfileRatings.end()
+			 ? it->second.m_fInversePlayerRating
+			 : 0.F;
+}
+
+auto
+ScoreManager::GetInversePlayerSkillsetRating(Skillset ss,
+											 const std::string& profileID) const
+  -> float
+{
+	if (ss < 0 || ss >= NUM_Skillset) {
+		return 0.F;
+	}
+	const auto it = m_inverseProfileRatings.find(profileID);
+	return it != m_inverseProfileRatings.end()
+			 ? it->second.m_fInversePlayerSkillsets[ss]
+			 : 0.F;
+}
+
+auto
+ScoreManager::CollectInverse4KSSRs(Skillset ss, const std::string& profileID)
+  -> std::vector<float>
+{
+	std::vector<float> o;
+	for (auto& i : pscores[profileID]) {
+		if (!SONGMAN->IsChartLoaded(i.first) ||
+			Benchmark::IsBenchmarkChart(i.first)) {
+			continue;
+		}
+		for (const auto& hs : i.second.GetAllInversePBPtrs()) {
+			if (hs == nullptr || !hs->IsInverse())
+				continue;
+			if (hs->GetSSRCalcVersion() != GetCalcVersion())
+				continue;
+			if (!hs->GetEtternaValid())
+				continue;
+			if (static_cast<int>(hs->GetChordCohesion()) == 1)
+				continue;
+			if (hs->GetTopScore() == 0)
+				continue;
+			if (SONGMAN->GetStepsByChartkey(hs->GetChartKey())->m_StepsType !=
+				StepsType_dance_single)
+				continue;
+			o.emplace_back(hs->GetSkillsetSSR(ss));
+		}
+	}
+	sort(o.begin(), o.end());
+	return o;
 }
 
 std::vector<float>
@@ -1128,6 +1330,8 @@ ScoreManager::SortTopSSRPtrs(Skillset ss,
 			continue;
 		}
 		for (const auto& hs : i.second.GetAllPBPtrs()) {
+			if (hs == nullptr || hs->IsInverse())
+				continue;
 			TopSSRs.emplace_back(hs);
 
 			if (getSSRs) {
@@ -1238,7 +1442,9 @@ ScoreManager::GetPlayerRatingOverTime(const std::string& profileID)
 }
 
 void
-ScoreManager::SortTopSSRPtrsForGame(Skillset ss, const std::string& profileID)
+ScoreManager::SortTopSSRPtrsForGame(Skillset ss,
+									const std::string& profileID,
+									bool isInverse)
 {
 	TopSSRsForGame.clear();
 	for (auto& i : pscores[profileID]) {
@@ -1251,8 +1457,12 @@ ScoreManager::SortTopSSRPtrsForGame(Skillset ss, const std::string& profileID)
 		if (Benchmark::IsBenchmarkChart(i.first)) {
 			continue;
 		}
-		for (const auto& hs : i.second.GetAllPBPtrs()) {
-			TopSSRsForGame.emplace_back(hs);
+		const auto pbPtrs =
+		  isInverse ? i.second.GetAllInversePBPtrs() : i.second.GetAllPBPtrs();
+		for (const auto& hs : pbPtrs) {
+			if (hs != nullptr && hs->IsInverse() == isInverse) {
+				TopSSRsForGame.emplace_back(hs);
+			}
 		}
 	}
 
@@ -1282,6 +1492,8 @@ ScoreManager::SortTopSSRPtrsByPercent(const std::string& profileID)
 			continue;
 		}
 		for (const auto& hs : i.second.GetAllPBPtrs()) {
+			if (hs == nullptr || hs->IsInverse())
+				continue;
 			TopSSRs.emplace_back(hs);
 		}
 	}
@@ -1473,16 +1685,19 @@ ScoresAtRate::CreateNode(const int& rate) const -> XNode*
 	}
 
 	const auto rs = ssprintf("%.3f", static_cast<float>(rate) / 10000.F);
-	// should be safe as this is only called if there is at least 1 score
-	// (which would be the pb)
-	o->AppendAttr("PBKey", PBptr->GetScoreKey());
-	if (noccPBptr != nullptr) {
-		if (PBptr->GetScoreKey() != noccPBptr->GetScoreKey()) {
-			o->AppendAttr("noccPBKey", noccPBptr->GetScoreKey());
+	const HighScore* xmlPB = PBptr != nullptr ? PBptr : invPBptr;
+	const HighScore* xmlNoccPB = PBptr != nullptr ? noccPBptr : invNoccPBptr;
+	const Grade xmlBestGrade =
+	  bestGrade != Grade_Invalid ? bestGrade : invBestGrade;
+	if (xmlPB != nullptr) {
+		o->AppendAttr("PBKey", xmlPB->GetScoreKey());
+		if (xmlNoccPB != nullptr &&
+			xmlPB->GetScoreKey() != xmlNoccPB->GetScoreKey()) {
+			o->AppendAttr("noccPBKey", xmlNoccPB->GetScoreKey());
 		}
 	}
 
-	o->AppendAttr("BestGrade", GradeToString(bestGrade));
+	o->AppendAttr("BestGrade", GradeToString(xmlBestGrade));
 	o->AppendAttr("Rate", rs);
 
 	return o;
@@ -1566,23 +1781,73 @@ ScoresAtRate::LoadFromNode(const XNode* node,
 									   hs.GetSSRNormPercent());
 		}
 
-		// Set any pb
-		if (PBptr == nullptr) {
-			PBptr = &scores.find(sk)->second;
-		} else {
-			// update pb if a better score is found
-			if (PBptr->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
-				PBptr = &scores.find(sk)->second;
+		// Retroactively upgrade saved Inverse scores whose only invalidating
+		// modifier was Inverse so they enter the +Inv rating track.
+		bool upgradedInverse = false;
+		if (hs.IsInverse() && !hs.GetEtternaValid()) {
+			PlayerOptions po;
+			po.Init();
+			po.SetForReplay(true);
+			po.FromString(hs.GetModifiers());
+			bool disallowed = po.ContainsTransformOrTurn() || po.m_bPractice ||
+							  hs.GetGrade() == Grade_Failed ||
+							  hs.GetWifeScore() < 0.1F;
+			if (!disallowed) {
+				const auto* loadedStepsForMod =
+				  (SONGMAN != nullptr && SONGMAN->IsChartLoaded(ck))
+					? SONGMAN->GetStepsByChartkey(ck)
+					: nullptr;
+				if (loadedStepsForMod != nullptr) {
+					const auto& rv = loadedStepsForMod->GetRadarValues();
+					if (po.m_bTransforms[PlayerOptions::TRANSFORM_NOMINES] &&
+						rv[RadarCategory_Mines] > 0) {
+						disallowed = true;
+					}
+					if ((po.m_bTransforms[PlayerOptions::TRANSFORM_NOHOLDS] ||
+						 po.m_bTransforms[PlayerOptions::TRANSFORM_NOROLLS]) &&
+						(rv[RadarCategory_Holds] > 0 ||
+						 rv[RadarCategory_Rolls] > 0)) {
+						disallowed = true;
+					}
+				} else if (po.m_bTransforms[PlayerOptions::TRANSFORM_NOMINES] ||
+						   po.m_bTransforms[PlayerOptions::TRANSFORM_NOHOLDS] ||
+						   po.m_bTransforms[PlayerOptions::TRANSFORM_NOROLLS]) {
+					disallowed = true;
+				}
 			}
+			int totalTaps = 0;
+			for (int tns = TNS_Miss; tns < NUM_TapNoteScore; ++tns) {
+				totalTaps += hs.GetTapNoteScore(static_cast<TapNoteScore>(tns));
+			}
+			if (totalTaps > 0 && totalTaps < 200 && totalTaps != 4) {
+				disallowed = true;
+			}
+			if (!disallowed) {
+				hs.SetEtternaValid(true);
+				if (!hs.HasMultiKeySSRs()) {
+					hs.SetMultiKeyCalcVersion(0);
+				}
+				upgradedInverse = true;
+			}
+		}
+
+		// Partition PBs and best grades between Standard and Inverse variants.
+		const bool isInv = hs.IsInverse();
+		HighScore*& targetPB = isInv ? invPBptr : PBptr;
+		Grade& targetBestGrade = isInv ? invBestGrade : bestGrade;
+		float& targetBestWife = isInv ? invBestWifeScore : bestWifeScore;
+		if (targetPB == nullptr ||
+			targetPB->GetSSRNormPercent() < hs.GetSSRNormPercent()) {
+			targetPB = &scores.find(sk)->second;
 		}
 
 		HandleNoCCPB(hs);
 
-		bestGrade = std::min(hs.GetWifeGrade(), bestGrade);
+		targetBestGrade = std::min(hs.GetWifeGrade(), targetBestGrade);
 		if (hs.GetWifeGrade() != Grade_Failed) {
-			bestWifeScore = PREFSMAN->m_bSortBySSRNorm
-							  ? std::max(hs.GetSSRNormPercent(), bestWifeScore)
-							  : std::max(hs.GetWifeScore(), bestWifeScore);
+			targetBestWife = PREFSMAN->m_bSortBySSRNorm
+							   ? std::max(hs.GetSSRNormPercent(), targetBestWife)
+							   : std::max(hs.GetWifeScore(), targetBestWife);
 		}
 
 		// Very awkward, need to figure this out better so there isn't
@@ -1611,7 +1876,8 @@ ScoresAtRate::LoadFromNode(const XNode* node,
 		const auto needsMultiKeyCalc =
 		  loadedSteps != nullptr && loadedSteps->IsMultiKeyRatedStepsType() &&
 		  hs.GetGrade() != Grade_Failed && hs.GetEtternaValid() &&
-		  hs.GetMultiKeyCalcVersion() != Steps::kMultiKeyCalcVersion;
+		  (hs.GetMultiKeyCalcVersion() != Steps::kMultiKeyCalcVersion ||
+		   (hs.IsInverse() && !hs.HasMultiKeySSRs()));
 		// don't include cc check here, we want cc scores to filter into the
 		// recalc, just not the rescore
 		const auto getremarried =
@@ -1646,7 +1912,8 @@ ScoresAtRate::LoadFromNode(const XNode* node,
 		 * to allow this, it definitely does not make sense from a clarity
 		 * or consistency perspective */
 		if ((oldcalc || getremarried || notnormalized || broke ||
-			 negbpmrecalc || needsMultiKeyCleanup || needsMultiKeyCalc) &&
+			 negbpmrecalc || upgradedInverse || needsMultiKeyCleanup ||
+			 needsMultiKeyCalc) &&
 			SONGMAN->IsChartLoaded(ck)) {
 			SCOREMAN->scorestorecalc.emplace_back(&hs);
 		}
@@ -1681,6 +1948,9 @@ ScoresForChart::LoadFromNode(const XNode* node,
 
 		bestWifeScore =
 		  std::max(ScoresByRate[rate].bestWifeScore, bestWifeScore);
+		invBestGrade = std::min(ScoresByRate[rate].invBestGrade, invBestGrade);
+		invBestWifeScore =
+		  std::max(ScoresByRate[rate].invBestWifeScore, invBestWifeScore);
 	}
 }
 
@@ -1731,6 +2001,53 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 		invalid.metadata = RulesetEngine::DescribeRuleset(spec, -1.0);
 		return invalid;
 	}
+	const std::string rulesetId = ProfileManager::FormatRulesetId(spec);
+	const double keyGlobalOffset =
+	  (hs->replay != nullptr &&
+	   hs->replay->GetReplayType() == ReplayType_Input)
+		? static_cast<double>(hs->replay->GetGlobalOffset())
+		: (PREFSMAN != nullptr
+			 ? static_cast<double>(PREFSMAN->m_fGlobalOffsetSeconds.Get())
+			 : 0.0);
+	const int64_t globalOffsetUs =
+	  std::isfinite(keyGlobalOffset)
+		? static_cast<int64_t>(std::llround(keyGlobalOffset * 1000000.0))
+		: 0;
+	const bool canCache = !hs->GetScoreKey().empty();
+	RulesetEvalCacheKey cacheKey;
+	if (canCache) {
+		cacheKey =
+		  RulesetEvalCacheKey{ hs->GetScoreKey(), rulesetId, globalOffsetUs };
+		auto cacheIt = m_rulesetEvalCache.find(cacheKey);
+		if (cacheIt != m_rulesetEvalCache.end()) {
+			m_rulesetEvalCacheOrder.splice(m_rulesetEvalCacheOrder.begin(),
+										   m_rulesetEvalCacheOrder,
+										   cacheIt->second.second);
+			return cacheIt->second.first;
+		}
+	}
+	auto storeCache = [&](const RulesetEngine::EvaluationResult& evalResult) {
+		if (!canCache || (!evalResult.valid && steps == nullptr)) {
+			return;
+		}
+		auto existing = m_rulesetEvalCache.find(cacheKey);
+		if (existing != m_rulesetEvalCache.end()) {
+			existing->second.first = evalResult;
+			m_rulesetEvalCacheOrder.splice(m_rulesetEvalCacheOrder.begin(),
+										   m_rulesetEvalCacheOrder,
+										   existing->second.second);
+			return;
+		}
+		if (m_rulesetEvalCache.size() >= kRulesetEvalCacheCapacity &&
+			!m_rulesetEvalCacheOrder.empty()) {
+			m_rulesetEvalCache.erase(m_rulesetEvalCacheOrder.back());
+			m_rulesetEvalCacheOrder.pop_back();
+		}
+		m_rulesetEvalCacheOrder.push_front(cacheKey);
+		m_rulesetEvalCache.emplace(
+		  cacheKey,
+		  std::make_pair(evalResult, m_rulesetEvalCacheOrder.begin()));
+	};
 	if (steps == nullptr && SONGMAN != nullptr) {
 		steps = SONGMAN->GetStepsByChartkey(hs->GetChartKey());
 	}
@@ -1759,7 +2076,6 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 	result.valid = false;
 	result.metadata = RulesetEngine::DescribeRuleset(spec, chartOd);
 
-	const std::string rulesetId = ProfileManager::FormatRulesetId(spec);
 	const double hsScale = static_cast<double>(hs->GetJudgeScale());
 	const bool nativeJ4 =
 	  !std::isfinite(hsScale) || hsScale <= 0.0 ||
@@ -1837,6 +2153,7 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 						"input_data",
 						hs->GetWifeGrade() == Grade_Failed));
 				}
+				storeCache(result);
 				unloadIfNeeded();
 				return result;
 			}
@@ -1902,6 +2219,7 @@ ScoreManager::EvaluateScoreRuleset(HighScore* hs,
 		}
 	}
 
+	storeCache(result);
 	unloadIfNeeded();
 	return result;
 }
@@ -2462,8 +2780,10 @@ ScoreManager::GetOrBuildPackSummaries(const std::string& profileID,
 				}
 				songPlayed = true;
 				const auto& sfc = chartIt->second;
-				if (sfc.bestGrade != Grade_Invalid &&
-					sfc.bestGrade < Grade_Failed) {
+				if ((sfc.bestGrade != Grade_Invalid &&
+					 sfc.bestGrade < Grade_Failed) ||
+					(sfc.invBestGrade != Grade_Invalid &&
+					 sfc.invBestGrade < Grade_Failed)) {
 					songCleared = true;
 				}
 				if (!songFc) {
@@ -2616,7 +2936,10 @@ class LunaScoreManager : public Luna<ScoreManager>
 
 	static auto SortSSRsForGame(T* p, lua_State* L) -> int
 	{
-		p->SortTopSSRPtrsForGame(Enum::Check<Skillset>(L, 1));
+		const auto ss = Enum::Check<Skillset>(L, 1);
+		const bool isInverse =
+		  !lua_isnoneornil(L, 2) && (lua_toboolean(L, 2) != 0);
+		p->SortTopSSRPtrsForGame(ss, ActiveProfileId(), isInverse);
 		return 1;
 	}
 	static auto SortSSRsByPercentForGame(T* p, lua_State* L) -> int
@@ -2848,6 +3171,69 @@ class LunaScoreManager : public Luna<ScoreManager>
 		  L, packName, stepsType, ActiveProfileId());
 	}
 
+	static auto GetChartPBAt(T* p, lua_State* L) -> int
+	{
+		const std::string ck = SArg(1);
+		const float rate = FArg(2);
+		const bool isInverse =
+		  !lua_isnoneornil(L, 3) && (lua_toboolean(L, 3) != 0);
+		auto* hs = p->GetChartPBAt(ck, rate, ActiveProfileId(), isInverse);
+		if (hs != nullptr) {
+			hs->PushSelf(L);
+		} else {
+			lua_pushnil(L);
+		}
+		return 1;
+	}
+
+	static auto GetChartPBUpTo(T* p, lua_State* L) -> int
+	{
+		const std::string ck = SArg(1);
+		const float rate = FArg(2);
+		const bool isInverse =
+		  !lua_isnoneornil(L, 3) && (lua_toboolean(L, 3) != 0);
+		auto* hs = p->GetChartPBUpTo(ck, rate, ActiveProfileId(), isInverse);
+		if (hs != nullptr) {
+			hs->PushSelf(L);
+		} else {
+			lua_pushnil(L);
+		}
+		return 1;
+	}
+
+	static auto GetBestGradeFor(T* p, lua_State* L) -> int
+	{
+		const std::string ck = SArg(1);
+		const bool isInverse =
+		  !lua_isnoneornil(L, 2) && (lua_toboolean(L, 2) != 0);
+		LuaHelpers::Push(L, p->GetBestGradeFor(ck, ActiveProfileId(), isInverse));
+		return 1;
+	}
+
+	static auto GetBestWifeScoreFor(T* p, lua_State* L) -> int
+	{
+		const std::string ck = SArg(1);
+		const bool isInverse =
+		  !lua_isnoneornil(L, 2) && (lua_toboolean(L, 2) != 0);
+		lua_pushnumber(
+		  L, p->GetBestWifeScoreFor(ck, ActiveProfileId(), isInverse));
+		return 1;
+	}
+
+	static auto GetInversePlayerRating(T* p, lua_State* L) -> int
+	{
+		lua_pushnumber(L, p->GetInversePlayerRating(ActiveProfileId()));
+		return 1;
+	}
+
+	static auto GetInversePlayerSkillsetRating(T* p, lua_State* L) -> int
+	{
+		const auto ss = Enum::Check<Skillset>(L, 1);
+		lua_pushnumber(
+		  L, p->GetInversePlayerSkillsetRating(ss, ActiveProfileId()));
+		return 1;
+	}
+
 	static auto GetAllPackSummaries(T* p, lua_State* L) -> int
 	{
 		const std::string stepsType =
@@ -2884,6 +3270,12 @@ class LunaScoreManager : public Luna<ScoreManager>
 		ADD_METHOD(GetWheelSongSummary);
 		ADD_METHOD(GetPackSummary);
 		ADD_METHOD(GetAllPackSummaries);
+		ADD_METHOD(GetChartPBAt);
+		ADD_METHOD(GetChartPBUpTo);
+		ADD_METHOD(GetBestGradeFor);
+		ADD_METHOD(GetBestWifeScoreFor);
+		ADD_METHOD(GetInversePlayerRating);
+		ADD_METHOD(GetInversePlayerSkillsetRating);
 	}
 };
 
