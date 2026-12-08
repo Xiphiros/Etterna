@@ -91,10 +91,8 @@ struct FamilyDef
 	 * key: the family its hand plays when the center key belongs to that hand.
 	 * Empty when the family does not depend on the owner. */
 	std::string centerKeyHand{};
-	/** The ruleset family a play of this family is scored with. Wife3 judges
-	 * the presses only; Wife3Ln also times the release of every long note, so a
-	 * family that holds long notes names it. */
-	RulesetEngine::Family scoring{ RulesetEngine::Family::Wife3 };
+	/** The ruleset family a play of this family is scored with. */
+	RulesetEngine::Family scoring{ RulesetEngine::Family::OsuManiaLazer };
 	/** 1 for the first design of a family. Families that share a pillar id, a
 	 * hand, a key mode and a center-key hand are versions of one family, and a
 	 * changed design is appended with the next number. Only the highest version
@@ -162,7 +160,7 @@ struct Chart
 	/** The family's key mode id, center-key hand and scoring family. */
 	std::string keyMode{ fourKeyModeId };
 	std::string centerKeyHand{};
-	RulesetEngine::Family scoring{ RulesetEngine::Family::Wife3 };
+	RulesetEngine::Family scoring{ RulesetEngine::Family::OsuManiaLazer };
 	/** The version of the chart's family, and whether it is the highest of its
 	 * family. A chart that is not current is still found by its key and its
 	 * plays still count; the lookups that choose a chart to play skip it. */
