@@ -4,10 +4,14 @@
 #define MUSIC_WHEEL_H
 
 #include "Etterna/Models/Misc/GameConstantsAndTypes.h"
+#include "Etterna/Singletons/FilterManager.h"
 #include "MusicWheelItem.h"
 #include "RageUtil/Sound/RageSound.h"
 #include "Etterna/Models/Misc/ThemeMetric.h"
 #include "WheelBase.h"
+
+#include <array>
+#include <cstdint>
 
 class Song;
 
@@ -21,6 +25,7 @@ class MusicWheel : public WheelBase
 	MusicWheel();
 	~MusicWheel() override = default;
 	void Load(const std::string& sType) override;
+	void Update(float fDeltaTime) override;
 	void BeginScreen();
 
 	auto ChangeSort(SortOrder new_so,
@@ -141,6 +146,38 @@ class MusicWheel : public WheelBase
 
 	// this should be freed automatically because it is owned by m__UnFilteredWheelItemDatas
 	MusicWheelItemData* m_nearestCompatibleWheelItemData = nullptr;
+
+	struct WheelBuildSignature
+	{
+		bool valid = false;
+		SortOrder sortOrder = SortOrder_Invalid;
+		bool searching = false;
+		std::string findme;
+		std::string preferredGroup;
+		int ratePermille = 1000;
+		StepsType currentStyleStepsType = StepsType_Invalid;
+		StepsType keyModeFilter = StepsType_Invalid;
+		StepsType filterStepsType = StepsType_Invalid;
+		bool inverseActive = false;
+		bool exclusiveFilter = false;
+		bool highestSkillsetsOnly = false;
+		bool highestDifficultyOnly = false;
+		bool filteringCommonPacks = false;
+		bool showNative = true;
+		int minFilterRatePermille = 1000;
+		int maxFilterRatePermille = 1000;
+		std::array<float, FilterManager::NUM_FILTERS> filterLower{};
+		std::array<float, FilterManager::NUM_FILTERS> filterUpper{};
+		uint64_t songListGeneration = 0;
+		uint64_t modRatingsGeneration = 0;
+		std::vector<std::string> hashList;
+		std::vector<std::string> outHashList;
+		bool operator==(const WheelBuildSignature& other) const = default;
+	};
+	WheelBuildSignature m_LastWheelSignature;
+	[[nodiscard]] auto BuildWheelSignature(bool searching,
+										   const std::string& findme) const
+	  -> WheelBuildSignature;
 
 	void BuildWheelItemDatas(
 	  std::vector<std::unique_ptr<MusicWheelItemData>>& arrayWheelItemDatas,
