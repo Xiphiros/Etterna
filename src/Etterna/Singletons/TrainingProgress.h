@@ -193,11 +193,11 @@ class TrainingProgress
 	 * display. */
 	[[nodiscard]] auto GetScoresDone() const -> int { return m_ScoresDone; }
 	[[nodiscard]] auto GetScoresTotal() const -> int;
-	/** Empty until HasResult(). */
-	[[nodiscard]] auto GetResult() const -> const Training::EvaluationResult&
-	{
-		return m_Result;
-	}
+	/** Empty until HasResult(). Returns the published result for trackId (an
+	 * unknown id reads as Training::defaultTrackId). */
+	[[nodiscard]] auto GetResult(
+	  std::string_view trackId = Training::defaultTrackId) const
+	  -> const Training::EvaluationResult&;
 	/** Changes whenever the published result changes, so a screen knows when to
 	 * repaint. */
 	[[nodiscard]] auto GetRevision() const -> std::uint32_t
@@ -251,7 +251,7 @@ class TrainingProgress
 	std::string m_sCenterKeyHand{ Training::defaultCenterKeyHand };
 
 	bool m_bHasResult = false;
-	Training::EvaluationResult m_Result;
+	std::map<std::string, Training::EvaluationResult> m_ResultsByTrack;
 	std::uint32_t m_Revision = 0;
 };
 
