@@ -4,6 +4,8 @@
 #include "Core/Services/Locator.hpp"
 #include "Etterna/Models/HighScore/HighScore.h"
 #include "Etterna/Models/Misc/DateTime.h"
+#include "Etterna/Models/Misc/PlayerOptions.h"
+#include "Etterna/Models/Misc/PlayerState.h"
 #include "Etterna/Models/Misc/Profile.h"
 #include "Etterna/Models/Songs/Song.h"
 #include "Etterna/Models/Songs/SongCacheIndex.h"
@@ -291,6 +293,75 @@ Lua_StringArg(lua_State* L, int index, std::string& out) -> bool
 	return true;
 }
 
+/** Note-changing and disqualifying PlayerOptions fields stripped for one
+ * ModsLevel during a training play and restored afterwards. Visual comfort
+ * settings (scroll speed, reverse, mini, noteskin, appearances) stay intact. */
+struct SavedTrialPlayerMods
+{
+	std::array<bool, PlayerOptions::NUM_TRANSFORMS> transforms{};
+	std::array<bool, PlayerOptions::NUM_TURNS> turns{};
+	float effectInvert = 0.F;
+	bool practice = false;
+};
+
+using SavedTrialPlayerModsGroup = std::array<SavedTrialPlayerMods, 4>;
+
+auto
+SnapshotAndStripTrialMods(PlayerOptions& options) -> SavedTrialPlayerMods
+{
+	SavedTrialPlayerMods saved;
+	for (int i = 0; i < PlayerOptions::NUM_TRANSFORMS; ++i) {
+		saved.transforms[static_cast<std::size_t>(i)] =
+		  options.m_bTransforms[i];
+		options.m_bTransforms[i] = false;
+	}
+	for (int i = 0; i < PlayerOptions::NUM_TURNS; ++i) {
+		saved.turns[static_cast<std::size_t>(i)] = options.m_bTurns[i];
+		options.m_bTurns[i] = false;
+	}
+	saved.effectInvert = options.m_fEffects[PlayerOptions::EFFECT_INVERT];
+	options.m_fEffects[PlayerOptions::EFFECT_INVERT] = 0.F;
+	saved.practice = options.m_bPractice;
+	options.m_bPractice = false;
+	return saved;
+}
+
+void
+RestoreTrialMods(PlayerOptions& options, const SavedTrialPlayerMods& saved)
+{
+	for (int i = 0; i < PlayerOptions::NUM_TRANSFORMS; ++i) {
+		options.m_bTransforms[i] =
+		  saved.transforms[static_cast<std::size_t>(i)];
+	}
+	for (int i = 0; i < PlayerOptions::NUM_TURNS; ++i) {
+		options.m_bTurns[i] = saved.turns[static_cast<std::size_t>(i)];
+	}
+	options.m_fEffects[PlayerOptions::EFFECT_INVERT] = saved.effectInvert;
+	options.m_bPractice = saved.practice;
+}
+
+auto
+SnapshotAndStripTrialModsGroup(ModsGroup<PlayerOptions>& group)
+  -> SavedTrialPlayerModsGroup
+{
+	return {
+		SnapshotAndStripTrialMods(group.GetPreferred()),
+		SnapshotAndStripTrialMods(group.GetSong()),
+		SnapshotAndStripTrialMods(group.GetCurrent()),
+		SnapshotAndStripTrialMods(group.GetStage()),
+	};
+}
+
+void
+RestoreTrialModsGroup(ModsGroup<PlayerOptions>& group,
+					  const SavedTrialPlayerModsGroup& saved)
+{
+	RestoreTrialMods(group.GetPreferred(), saved[0]);
+	RestoreTrialMods(group.GetSong(), saved[1]);
+	RestoreTrialMods(group.GetCurrent(), saved[2]);
+	RestoreTrialMods(group.GetStage(), saved[3]);
+}
+
 } // namespace
 
 /** What StartChart replaced, kept until song select is entered again. */
@@ -301,6 +372,9 @@ struct TrainingManager::PlaySession
 	Steps* pPreviousSteps = nullptr;
 	/** Preferred, Song, Current and Stage levels, in that order. */
 	std::array<float, 4> previousRates{};
+	/** Preferred, Song, Current and Stage stripped player modifiers. */
+	SavedTrialPlayerModsGroup previousPlayerMods{};
+	bool hasPreviousPlayerMods = false;
 	/** What the play is judged, shown and saved with. */
 	RulesetEngine::RulesetSpec scoring;
 	/** Cleared when song select is built; GetScoringInForce also requires
@@ -843,11 +917,21 @@ TrainingManager::StartChart(const std::string& chartKey) -> bool
 		GAMESTATE->m_SongOptions.GetCurrent().m_fMusicRate,
 		GAMESTATE->m_SongOptions.GetStage().m_fMusicRate,
 	};
+	if (GAMESTATE->m_pPlayerState != nullptr) {
+		session->previousPlayerMods = SnapshotAndStripTrialModsGroup(
+		  GAMESTATE->m_pPlayerState->m_PlayerOptions);
+		session->hasPreviousPlayerMods = true;
+	}
 	const auto& activeTrack = Training::trackOrDefault(GetActiveTrack());
 	session->scoring =
 	  Training::trainingPlayScoring(chart->scoring, activeTrack.judge);
 	session->scoringInForce = true;
 	if (!select->StartPrivateChart(song, steps)) {
+		if (session->hasPreviousPlayerMods &&
+			GAMESTATE->m_pPlayerState != nullptr) {
+			RestoreTrialModsGroup(GAMESTATE->m_pPlayerState->m_PlayerOptions,
+								  session->previousPlayerMods);
+		}
 		LogError("ERR_TRAINING_START_REFUSED", chartKey);
 		return false;
 	}
@@ -885,7 +969,19 @@ TrainingManager::RestoreAfterPlay()
 		  session->previousRates[2];
 		GAMESTATE->m_SongOptions.GetStage().m_fMusicRate =
 		  session->previousRates[3];
-		MESSAGEMAN->Broadcast("RateChanged");
+		if (session->hasPreviousPlayerMods &&
+			GAMESTATE->m_pPlayerState != nullptr) {
+			RestoreTrialModsGroup(GAMESTATE->m_pPlayerState->m_PlayerOptions,
+								  session->previousPlayerMods);
+		}
+		if (MESSAGEMAN != nullptr) {
+			MESSAGEMAN->Broadcast("RateChanged");
+			if (session->hasPreviousPlayerMods) {
+				Message msg("PlayerOptionsChanged");
+				msg.SetParam("PlayerNumber", PLAYER_1);
+				MESSAGEMAN->Broadcast(msg);
+			}
+		}
 	}
 }
 
