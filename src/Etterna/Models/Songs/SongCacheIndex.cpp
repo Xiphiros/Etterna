@@ -11,6 +11,7 @@
 #include "SongCacheRepair.h"
 #include "arch/LoadingWindow/LoadingWindow.h"
 #include "Etterna/Globals/SpecialFiles.h"
+#include "Etterna/MinaCalc/MinaCalc.h"
 #include "Etterna/Models/Misc/CommonMetrics.h"
 #include "Etterna/Models/StepsAndStyles/Steps.h"
 #include "Etterna/Models/NoteLoaders/NotesLoaderSSC.h"
@@ -159,6 +160,106 @@ UnpackMultiKeyBlob(const void* data,
 	return true;
 }
 
+constexpr uint32_t kMinaModBlobMagic = 0x4D494E31u; // "MIN1"
+constexpr size_t kMinaModBlobBytes =
+  sizeof(uint32_t) + sizeof(uint32_t) +
+  static_cast<size_t>(MultiKeyCalc::kRateCount) *
+	static_cast<size_t>(NUM_Skillset) * sizeof(float);
+static_assert(kMinaModBlobBytes == 456u, "MIN1 blob must be 456 bytes");
+
+using MinaModBlob = std::array<uint8_t, kMinaModBlobBytes>;
+
+MinaModBlob
+PackMinaModBlob(const StepsModRatingCache& cache)
+{
+	MinaModBlob buf{};
+	size_t off = 0;
+	auto append = [&](const void* src, size_t n) {
+		std::memcpy(buf.data() + off, src, n);
+		off += n;
+	};
+	const auto calcVer = static_cast<uint32_t>(cache.calcVer);
+	append(&kMinaModBlobMagic, sizeof(kMinaModBlobMagic));
+	append(&calcVer, sizeof(calcVer));
+	for (int r = 0; r < MultiKeyCalc::kRateCount; ++r) {
+		for (int s = 0; s < NUM_Skillset; ++s) {
+			append(&cache.minaRates[r][s], sizeof(float));
+		}
+	}
+	return buf;
+}
+
+bool
+UnpackModRatingBlob(const void* data,
+					int bytes,
+					int32_t calcVer,
+					int32_t osuOdCenti,
+					StepsModRatingCache& out)
+{
+	if (bytes == 0) {
+		StepsModRatingCache sentinel;
+		sentinel.populated = true;
+		sentinel.valid = false;
+		sentinel.calcVer = calcVer;
+		sentinel.osuOdCenti = osuOdCenti;
+		out = sentinel;
+		return true;
+	}
+	if (data == nullptr || bytes < static_cast<int>(sizeof(uint32_t))) {
+		return false;
+	}
+	uint32_t magic = 0;
+	std::memcpy(&magic, data, sizeof(magic));
+	if (magic == kMultiKeyBlobMagic) {
+		StepsMultiKeyCache mk;
+		const float odFloat =
+		  osuOdCenti >= 0 ? static_cast<float>(osuOdCenti) / 100.0f : -1.0f;
+		if (!UnpackMultiKeyBlob(data, bytes, calcVer, odFloat, mk)) {
+			return false;
+		}
+		StepsModRatingCache res;
+		res.populated = true;
+		res.valid = mk.valid;
+		res.isMultiKey = true;
+		res.calcVer = calcVer;
+		res.osuOdCenti = osuOdCenti;
+		res.multiKey = mk;
+		out = res;
+		return true;
+	}
+	if (magic != kMinaModBlobMagic ||
+		bytes != static_cast<int>(kMinaModBlobBytes) ||
+		calcVer != GetCalcVersion()) {
+		return false;
+	}
+	const auto* ptr = static_cast<const uint8_t*>(data);
+	uint32_t blobVer = 0;
+	std::memcpy(&blobVer, ptr + sizeof(uint32_t), sizeof(blobVer));
+	if (static_cast<int32_t>(blobVer) != calcVer) {
+		return false;
+	}
+	StepsModRatingCache res;
+	res.populated = true;
+	res.valid = true;
+	res.isMultiKey = false;
+	res.calcVer = calcVer;
+	res.osuOdCenti = osuOdCenti;
+	size_t off = sizeof(uint32_t) * 2;
+	for (int r = 0; r < MultiKeyCalc::kRateCount; ++r) {
+		for (int s = 0; s < NUM_Skillset; ++s) {
+			float v = 0.0f;
+			std::memcpy(&v, ptr + off, sizeof(float));
+			off += sizeof(float);
+			if (!std::isfinite(v)) {
+				return false;
+			}
+			res.minaRates[r][s] = v;
+		}
+	}
+	out = res;
+	return true;
+}
+
 void
 WriteDanBadgeJson(rapidjson::Writer<rapidjson::StringBuffer>& w,
 				  const MultiKeyCalc::DanBadge& b)
@@ -304,6 +405,45 @@ DeserializeDanEstimateJson(const std::string& json,
 	}
 	out = est;
 	return true;
+}
+
+constexpr uint32_t kDanV2BlobMagic = 0x44414E32u; // "DAN2"
+constexpr size_t kDanV2HeaderBytes = sizeof(uint32_t) + sizeof(int32_t);
+constexpr size_t kDanCacheAutoFlushThreshold = 32;
+
+std::vector<uint8_t>
+PackDanV2Blob(const MultiKeyCalc::DanEstimate& est, int32_t calcVer)
+{
+	const std::string json = SerializeDanEstimateJson(est);
+	std::vector<uint8_t> out(kDanV2HeaderBytes + json.size());
+	std::memcpy(out.data(), &kDanV2BlobMagic, sizeof(kDanV2BlobMagic));
+	std::memcpy(out.data() + sizeof(kDanV2BlobMagic), &calcVer, sizeof(calcVer));
+	if (!json.empty()) {
+		std::memcpy(out.data() + kDanV2HeaderBytes, json.data(), json.size());
+	}
+	return out;
+}
+
+bool
+UnpackDanV2Blob(const void* data,
+				int bytes,
+				int32_t expectedCalcVer,
+				MultiKeyCalc::DanEstimate& out)
+{
+	if (data == nullptr || bytes <= static_cast<int>(kDanV2HeaderBytes)) {
+		return false;
+	}
+	const auto* ptr = static_cast<const uint8_t*>(data);
+	uint32_t magic = 0;
+	int32_t calcVer = 0;
+	std::memcpy(&magic, ptr, sizeof(magic));
+	std::memcpy(&calcVer, ptr + sizeof(magic), sizeof(calcVer));
+	if (magic != kDanV2BlobMagic || calcVer != expectedCalcVer) {
+		return false;
+	}
+	const std::string json(reinterpret_cast<const char*>(ptr + kDanV2HeaderBytes),
+						   static_cast<size_t>(bytes) - kDanV2HeaderBytes);
+	return DeserializeDanEstimateJson(json, out);
 }
 
 } // namespace
@@ -547,12 +687,16 @@ SongCacheIndex::InsertSteps(Steps* pSteps, int64_t songID) const
 	if (db == nullptr || pSteps == nullptr) {
 		return -1;
 	}
-	SQLite::Statement insertSteps(*db,
-								  "INSERT INTO steps VALUES (NULL, "
-								  "?, ?, ?, ?, ?, "
-								  "?, ?, ?, "
-								  "?, ?, ?, "
-								  "?, ?, ?, ?, ?, ?, ?, ?)");
+	SQLite::Statement insertSteps(
+	  *db,
+	  "INSERT INTO steps (CHARTNAME, STEPSTYPE, DESCRIPTION, CHARTSTYLE, "
+	  "DIFFICULTY, METER, MSD, CHARTKEY, MUSIC, RADARVALUES, CREDIT, "
+	  "TIMINGDATAID, DISPLAYBPMMIN, DISPLAYBPMMAX, FIRSTSECOND, LASTSECOND, "
+	  "STEPFILENAME, SERIALIZEDNOTEDATA, SONGID, OSU_OD) VALUES ("
+	  "?, ?, ?, ?, ?, "
+	  "?, ?, ?, "
+	  "?, ?, ?, "
+	  "?, ?, ?, ?, ?, ?, ?, ?, ?)");
 	std::vector<std::string> lines;
 	auto stepsIndex = 1;
 	insertSteps.bind(stepsIndex++, pSteps->GetChartName());
@@ -617,6 +761,7 @@ SongCacheIndex::InsertSteps(Steps* pSteps, int64_t songID) const
 					 serializednd.data(),
 					 static_cast<int>(serializednd.size() * sizeof(NoteInfo)));
 	insertSteps.bind(stepsIndex++, static_cast<int64_t>(songID));
+	insertSteps.bind(stepsIndex++, static_cast<double>(pSteps->GetOsuOD()));
 	try {
 		insertSteps.exec();
 	} catch (std::exception& e) {
@@ -982,6 +1127,7 @@ SongCacheIndex::CreateDBTables() const
 		  "TIMINGDATAID INTEGER, DISPLAYBPMMIN FLOAT, DISPLAYBPMMAX FLOAT, "
 		  "FIRSTSECOND FLOAT, LASTSECOND FLOAT, "
 		  "STEPFILENAME TEXT, SERIALIZEDNOTEDATA BLOB, SONGID INTEGER, "
+		  "OSU_OD REAL DEFAULT -1.0, "
 		  "CONSTRAINT fk_songid FOREIGN KEY (SONGID) REFERENCES songs(ID), "
 		  "CONSTRAINT fk_timingdataid FOREIGN KEY (TIMINGDATAID) REFERENCES "
 		  "timingdatas(ID), "
@@ -1201,11 +1347,33 @@ SongCacheIndex::EnsureMultiKeyTables() const
 				 "ON steps(CHARTKEY)");
 		db->exec("CREATE INDEX IF NOT EXISTS idx_steps_timingdataid "
 				 "ON steps(TIMINGDATAID)");
+		bool hasOsuOdCol = false;
+		{
+			SQLite::Statement q(*db, "PRAGMA table_info(steps)");
+			while (q.executeStep()) {
+				const std::string colName =
+				  make_lower(q.getColumn(1).getString());
+				if (colName == "osu_od") {
+					hasOsuOdCol = true;
+					break;
+				}
+			}
+		}
+		if (!hasOsuOdCol) {
+			db->exec("ALTER TABLE steps ADD COLUMN OSU_OD REAL DEFAULT -1.0");
+		}
 		db->exec("CREATE TABLE IF NOT EXISTS multikey_ratings ("
 				 "chartkey TEXT PRIMARY KEY, "
 				 "calc_ver INTEGER NOT NULL, "
 				 "osu_od REAL NOT NULL, "
 				 "blob BLOB NOT NULL) WITHOUT ROWID");
+		db->exec("CREATE TABLE IF NOT EXISTS mod_ratings ("
+				 "chartkey TEXT NOT NULL, "
+				 "mod_mask INTEGER NOT NULL, "
+				 "calc_ver INTEGER NOT NULL, "
+				 "osu_od_centi INTEGER NOT NULL, "
+				 "payload BLOB NOT NULL, "
+				 "PRIMARY KEY (chartkey, mod_mask)) WITHOUT ROWID");
 		db->exec(
 		  "CREATE TABLE IF NOT EXISTS dan_cache ("
 		  "chartkey TEXT NOT NULL, "
@@ -1214,6 +1382,14 @@ SongCacheIndex::EnsureMultiKeyTables() const
 		  "calc_ver INTEGER NOT NULL, "
 		  "payload TEXT NOT NULL, "
 		  "PRIMARY KEY (chartkey, rate_permille, od_centi)) WITHOUT ROWID");
+		db->exec("CREATE TABLE IF NOT EXISTS dan_cache_v2 ("
+				 "chartkey TEXT NOT NULL, "
+				 "mod_mask INTEGER NOT NULL, "
+				 "rate_permille INTEGER NOT NULL, "
+				 "od_centi INTEGER NOT NULL, "
+				 "payload BLOB NOT NULL, "
+				 "PRIMARY KEY (chartkey, mod_mask, rate_permille, od_centi)) "
+				 "WITHOUT ROWID");
 	} catch (SQLite::Exception& e) {
 		Locator::getLogger()->warn(
 		  "Failed to create multi-key Cache DB Tables: {}", e.what());
@@ -1282,6 +1458,7 @@ SongCacheIndex::OpenDB()
 
 SongCacheIndex::~SongCacheIndex()
 {
+	FlushDanCacheBatch();
 	if (curTransaction != nullptr) {
 		try {
 			curTransaction->commit();
@@ -1738,6 +1915,7 @@ SongCacheIndex::StartTransaction()
 void
 SongCacheIndex::FinishTransaction()
 {
+	FlushDanCacheBatch();
 	if (curTransaction == nullptr)
 		return;
 	try {
@@ -2087,6 +2265,16 @@ SongCacheIndex::SongFromStatement(Song* song, SQLite::Statement& query) const
 				  serialized_notedata_data,
 				  static_cast<const NoteInfo*>(serialized_notedata_data +
 											   serialized_notedata_size));
+			// Skip SONGID (column 19) and read optional OSU_OD (column 20).
+			++stepsIndex;
+			if (stepsIndex < qSteps.getColumnCount() &&
+				!qSteps.isColumnNull(stepsIndex)) {
+				const float cachedOd =
+				  static_cast<float>(qSteps.getColumn(stepsIndex).getDouble());
+				if (std::isfinite(cachedOd)) {
+					pNewNotes->SetOsuOD(cachedOd);
+				}
+			}
 			song->AddSteps(pNewNotes);
 		}
 
@@ -2296,10 +2484,10 @@ SongCacheIndex::SaveMultiKeyRatingsBatch(
 	if (db == nullptr || rows.empty()) {
 		return;
 	}
-	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
+	std::scoped_lock lk(m_CacheWriteMutex, m_MultiKeyDbMutex);
 	try {
 		std::unique_ptr<SQLite::Transaction> localTxn;
-		if (curTransaction == nullptr) {
+		if (sqlite3_get_autocommit(db->getHandle()) != 0) {
 			localTxn = std::make_unique<SQLite::Transaction>(*db);
 		}
 		const int32_t calcVer = MultiKeyCalc::GetCalcVersion();
@@ -2337,35 +2525,200 @@ SongCacheIndex::SaveMultiKeyRatingsBatch(
 	}
 }
 
+void
+SongCacheIndex::QueueStepsOsuODUpdate(const std::string& chartkey,
+									  float osuOd) const
+{
+	if (db == nullptr || chartkey.empty() || !std::isfinite(osuOd)) {
+		return;
+	}
+	bool shouldFlush = false;
+	{
+		std::lock_guard<std::mutex> pendingLk(m_PendingDanMutex);
+		m_PendingOsuOdUpdates.insert_or_assign(chartkey, osuOd);
+		shouldFlush = (m_PendingDanWrites.size() +
+					   m_PendingOsuOdUpdates.size()) >=
+					  kDanCacheAutoFlushThreshold;
+	}
+	if (shouldFlush) {
+		FlushDanCacheBatch();
+	}
+}
+
+void
+SongCacheIndex::UpdateStepsOsuODBatch(
+  const std::vector<std::pair<std::string, float>>& rows) const
+{
+	if (db == nullptr || rows.empty()) {
+		return;
+	}
+	std::scoped_lock lk(m_CacheWriteMutex, m_MultiKeyDbMutex);
+	try {
+		std::unique_ptr<SQLite::Transaction> localTxn;
+		if (sqlite3_get_autocommit(db->getHandle()) != 0) {
+			localTxn = std::make_unique<SQLite::Transaction>(*db);
+		}
+		SQLite::Statement stmt(
+		  *db, "UPDATE steps SET OSU_OD = ? WHERE CHARTKEY = ?");
+		for (const auto& [ck, od] : rows) {
+			if (ck.empty() || !std::isfinite(od)) {
+				continue;
+			}
+			stmt.reset();
+			stmt.clearBindings();
+			stmt.bind(1, static_cast<double>(od));
+			stmt.bind(2, ck);
+			stmt.exec();
+		}
+		if (localTxn != nullptr) {
+			localTxn->commit();
+		}
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to batch-update steps.OSU_OD ({} rows): {}",
+		  rows.size(),
+		  e.what());
+	}
+}
+
+bool
+SongCacheIndex::LoadModRating(const std::string& chartkey,
+							  uint32_t modMask,
+							  StepsModRatingCache& out) const
+{
+	if (db == nullptr || chartkey.empty() || modMask == 0u) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
+	try {
+		SQLite::Statement q(*db,
+							"SELECT calc_ver, osu_od_centi, payload FROM "
+							"mod_ratings WHERE chartkey = ? AND mod_mask = ?");
+		q.bind(1, chartkey);
+		q.bind(2, static_cast<int64_t>(modMask));
+		if (!q.executeStep()) {
+			return false;
+		}
+		const int32_t calcVer = q.getColumn(0).getInt();
+		const int32_t odCenti = q.getColumn(1).getInt();
+		const auto blobCol = q.getColumn(2);
+		return UnpackModRatingBlob(
+		  blobCol.getBlob(), blobCol.getBytes(), calcVer, odCenti, out);
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to load mod_ratings row for {}: {}", chartkey, e.what());
+		return false;
+	}
+}
+
+void
+SongCacheIndex::LoadAllModRatings(
+  uint32_t modMask,
+  std::unordered_map<std::string, StepsModRatingCache>& out) const
+{
+	out.clear();
+	if (db == nullptr || modMask == 0u) {
+		return;
+	}
+	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
+	try {
+		SQLite::Statement q(*db,
+							"SELECT chartkey, calc_ver, osu_od_centi, payload "
+							"FROM mod_ratings WHERE mod_mask = ?");
+		q.bind(1, static_cast<int64_t>(modMask));
+		while (q.executeStep()) {
+			const std::string ck = static_cast<const char*>(q.getColumn(0));
+			const int32_t calcVer = q.getColumn(1).getInt();
+			const int32_t odCenti = q.getColumn(2).getInt();
+			const auto blobCol = q.getColumn(3);
+			StepsModRatingCache cache;
+			if (!ck.empty() &&
+				UnpackModRatingBlob(blobCol.getBlob(),
+									blobCol.getBytes(),
+									calcVer,
+									odCenti,
+									cache)) {
+				out.emplace(ck, cache);
+			}
+		}
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn("Failed to bulk-load mod_ratings: {}",
+								   e.what());
+	}
+}
+
+bool
+SongCacheIndex::SaveModRating(const std::string& chartkey,
+							  uint32_t modMask,
+							  const StepsModRatingCache& cache) const
+{
+	if (db == nullptr || chartkey.empty() || modMask == 0u ||
+		(!cache.valid && !cache.populated)) {
+		return false;
+	}
+	SaveModRatingsBatch({ ModRatingRow{ chartkey, modMask, cache } });
+	return true;
+}
+
+void
+SongCacheIndex::SaveModRatingsBatch(const std::vector<ModRatingRow>& rows) const
+{
+	if (db == nullptr || rows.empty()) {
+		return;
+	}
+	std::scoped_lock lk(m_CacheWriteMutex, m_MultiKeyDbMutex);
+	try {
+		std::unique_ptr<SQLite::Transaction> localTxn;
+		if (sqlite3_get_autocommit(db->getHandle()) != 0) {
+			localTxn = std::make_unique<SQLite::Transaction>(*db);
+		}
+		static constexpr uint8_t kEmptyBlob = 0;
+		SQLite::Statement stmt(
+		  *db,
+		  "INSERT OR REPLACE INTO mod_ratings "
+		  "(chartkey, mod_mask, calc_ver, osu_od_centi, payload) "
+		  "VALUES (?, ?, ?, ?, ?)");
+		for (const auto& row : rows) {
+			if (row.chartkey.empty() || row.modMask == 0u ||
+				(!row.cache.valid && !row.cache.populated)) {
+				continue;
+			}
+			stmt.reset();
+			stmt.clearBindings();
+			stmt.bind(1, row.chartkey);
+			stmt.bind(2, static_cast<int64_t>(row.modMask));
+			stmt.bind(3, row.cache.calcVer);
+			stmt.bind(4, row.cache.osuOdCenti);
+			if (!row.cache.valid) {
+				stmt.bind(5, static_cast<const void*>(&kEmptyBlob), 0);
+				stmt.exec();
+			} else if (row.cache.isMultiKey) {
+				const auto blob = PackMultiKeyBlob(row.cache.multiKey);
+				stmt.bind(5, blob.data(), static_cast<int>(blob.size()));
+				stmt.exec();
+			} else {
+				const auto blob = PackMinaModBlob(row.cache);
+				stmt.bind(5, blob.data(), static_cast<int>(blob.size()));
+				stmt.exec();
+			}
+		}
+		if (localTxn != nullptr) {
+			localTxn->commit();
+		}
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn("Failed to batch-save mod_ratings ({} rows): {}",
+								   rows.size(),
+								   e.what());
+	}
+}
+
 bool
 SongCacheIndex::LoadDanCache(const std::string& chartkey,
 							 int ratePermille,
 							 int odCenti,
 							 MultiKeyCalc::DanEstimate& out) const
 {
-	if (db == nullptr || chartkey.empty()) {
-		return false;
-	}
-	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
-	try {
-		SQLite::Statement q(
-		  *db,
-		  "SELECT payload FROM dan_cache WHERE chartkey = ? AND "
-		  "rate_permille = ? AND od_centi = ? AND calc_ver = ?");
-		q.bind(1, chartkey);
-		q.bind(2, ratePermille);
-		q.bind(3, odCenti);
-		q.bind(4, MultiKeyCalc::GetCalcVersion());
-		if (!q.executeStep()) {
-			return false;
-		}
-		const std::string payload = static_cast<const char*>(q.getColumn(0));
-		return DeserializeDanEstimateJson(payload, out);
-	} catch (std::exception& e) {
-		Locator::getLogger()->warn(
-		  "Failed to load dan_cache row for {}: {}", chartkey, e.what());
-		return false;
-	}
+	return LoadDanCacheV2(chartkey, kModMaskNone, ratePermille, odCenti, out);
 }
 
 bool
@@ -2374,30 +2727,155 @@ SongCacheIndex::SaveDanCache(const std::string& chartkey,
 							 int odCenti,
 							 const MultiKeyCalc::DanEstimate& est) const
 {
+	return SaveDanCacheV2(chartkey, kModMaskNone, ratePermille, odCenti, est);
+}
+
+bool
+SongCacheIndex::LoadDanCacheV2(const std::string& chartkey,
+							   uint32_t modMask,
+							   int ratePermille,
+							   int odCenti,
+							   MultiKeyCalc::DanEstimate& out) const
+{
+	if (chartkey.empty()) {
+		return false;
+	}
+	const DanCacheKey key{ chartkey, modMask, ratePermille, odCenti };
+	{
+		std::lock_guard<std::mutex> pendingLk(m_PendingDanMutex);
+		if (const auto it = m_PendingDanWrites.find(key);
+			it != m_PendingDanWrites.end()) {
+			out = it->second;
+			return true;
+		}
+	}
+	if (db == nullptr) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
+	try {
+		SQLite::Statement q(
+		  *db,
+		  "SELECT payload FROM dan_cache_v2 WHERE chartkey = ? AND "
+		  "mod_mask = ? AND rate_permille = ? AND od_centi = ?");
+		q.bind(1, chartkey);
+		q.bind(2, static_cast<int64_t>(modMask));
+		q.bind(3, ratePermille);
+		q.bind(4, odCenti);
+		if (!q.executeStep()) {
+			return false;
+		}
+		const auto blobCol = q.getColumn(0);
+		return UnpackDanV2Blob(blobCol.getBlob(),
+							   blobCol.getBytes(),
+							   MultiKeyCalc::GetCalcVersion(),
+							   out);
+	} catch (std::exception& e) {
+		Locator::getLogger()->warn(
+		  "Failed to load dan_cache_v2 row for {}: {}", chartkey, e.what());
+		return false;
+	}
+}
+
+bool
+SongCacheIndex::SaveDanCacheV2(const std::string& chartkey,
+							   uint32_t modMask,
+							   int ratePermille,
+							   int odCenti,
+							   const MultiKeyCalc::DanEstimate& est) const
+{
 	const bool isUnsupportedSentinel =
 	  !est.valid && est.status == MultiKeyCalc::CalcStatus::Unsupported;
 	if (db == nullptr || chartkey.empty() ||
 		(!est.valid && !isUnsupportedSentinel)) {
 		return false;
 	}
-	std::lock_guard<std::mutex> lk(m_MultiKeyDbMutex);
+	bool shouldFlush = false;
+	{
+		std::lock_guard<std::mutex> pendingLk(m_PendingDanMutex);
+		m_PendingDanWrites.insert_or_assign(
+		  DanCacheKey{ chartkey, modMask, ratePermille, odCenti }, est);
+		shouldFlush = (m_PendingDanWrites.size() +
+					   m_PendingOsuOdUpdates.size()) >=
+					  kDanCacheAutoFlushThreshold;
+	}
+	if (shouldFlush) {
+		FlushDanCacheBatch();
+	}
+	return true;
+}
+
+size_t
+SongCacheIndex::PendingDanWriteCount() const
+{
+	std::lock_guard<std::mutex> pendingLk(m_PendingDanMutex);
+	return m_PendingDanWrites.size() + m_PendingOsuOdUpdates.size();
+}
+
+void
+SongCacheIndex::FlushDanCacheBatch() const
+{
+	if (db == nullptr) {
+		return;
+	}
+	std::unordered_map<DanCacheKey, MultiKeyCalc::DanEstimate, DanCacheKeyHash>
+	  batch;
+	std::unordered_map<std::string, float> odBatch;
+	{
+		std::lock_guard<std::mutex> pendingLk(m_PendingDanMutex);
+		if (m_PendingDanWrites.empty() && m_PendingOsuOdUpdates.empty()) {
+			return;
+		}
+		batch.swap(m_PendingDanWrites);
+		odBatch.swap(m_PendingOsuOdUpdates);
+	}
+	std::scoped_lock lk(m_CacheWriteMutex, m_MultiKeyDbMutex);
 	try {
-		const std::string payload = SerializeDanEstimateJson(est);
-		SQLite::Statement stmt(
-		  *db,
-		  "INSERT OR REPLACE INTO dan_cache "
-		  "(chartkey, rate_permille, od_centi, calc_ver, payload) "
-		  "VALUES (?, ?, ?, ?, ?)");
-		stmt.bind(1, chartkey);
-		stmt.bind(2, ratePermille);
-		stmt.bind(3, odCenti);
-		stmt.bind(4, MultiKeyCalc::GetCalcVersion());
-		stmt.bind(5, payload);
-		stmt.exec();
-		return true;
+		std::unique_ptr<SQLite::Transaction> localTxn;
+		if (sqlite3_get_autocommit(db->getHandle()) != 0) {
+			localTxn = std::make_unique<SQLite::Transaction>(*db);
+		}
+		if (!batch.empty()) {
+			const int32_t calcVer = MultiKeyCalc::GetCalcVersion();
+			SQLite::Statement stmt(
+			  *db,
+			  "INSERT OR REPLACE INTO dan_cache_v2 "
+			  "(chartkey, mod_mask, rate_permille, od_centi, payload) "
+			  "VALUES (?, ?, ?, ?, ?)");
+			for (const auto& [key, est] : batch) {
+				const auto blob = PackDanV2Blob(est, calcVer);
+				stmt.reset();
+				stmt.clearBindings();
+				stmt.bind(1, key.chartkey);
+				stmt.bind(2, static_cast<int64_t>(key.modMask));
+				stmt.bind(3, key.ratePermille);
+				stmt.bind(4, key.odCenti);
+				stmt.bind(5, blob.data(), static_cast<int>(blob.size()));
+				stmt.exec();
+			}
+		}
+		if (!odBatch.empty()) {
+			SQLite::Statement odStmt(
+			  *db, "UPDATE steps SET OSU_OD = ? WHERE CHARTKEY = ?");
+			for (const auto& [ck, od] : odBatch) {
+				if (ck.empty() || !std::isfinite(od)) {
+					continue;
+				}
+				odStmt.reset();
+				odStmt.clearBindings();
+				odStmt.bind(1, static_cast<double>(od));
+				odStmt.bind(2, ck);
+				odStmt.exec();
+			}
+		}
+		if (localTxn != nullptr) {
+			localTxn->commit();
+		}
 	} catch (std::exception& e) {
 		Locator::getLogger()->warn(
-		  "Failed to save dan_cache row for {}: {}", chartkey, e.what());
-		return false;
+		  "Failed to batch-flush dan_cache_v2/OSU_OD ({} dan, {} od rows): {}",
+		  batch.size(),
+		  odBatch.size(),
+		  e.what());
 	}
 }
