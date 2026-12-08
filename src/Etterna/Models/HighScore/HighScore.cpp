@@ -54,6 +54,7 @@ struct HighScoreImpl
 	std::vector<int> vRescoreJudgeVector;
 	unsigned int iMaxCombo; // maximum combo obtained [SM5 alpha 1a+]
 	std::string sModifiers;
+	bool bInverse = false;
 	DateTime dateTime; // return value of time() for when the highscore object
 					   // was created (immediately after achieved)
 	std::string sPlayerGuid;  // who made this high score
@@ -141,6 +142,7 @@ HighScoreImpl::HighScoreImpl()
 	played_seconds = 0.F;
 	iMaxCombo = 0;
 	sModifiers = "";
+	bInverse = false;
 	dateTime.Init();
 	sPlayerGuid = "";
 	sMachineGuid = "";
@@ -330,6 +332,10 @@ HighScoreImpl::LoadFromEttNode(const XNode* pNode)
 	pNode->GetChildValue("MaxCombo", iMaxCombo);
 	if (pNode->GetChildValue("Modifiers", s)) {
 		sModifiers = s;
+		bInverse = HighScore::HasInverseModifier(sModifiers);
+	} else {
+		sModifiers.clear();
+		bInverse = false;
 	}
 	if (pNode->GetChildValue("DateTime", s)) {
 		dateTime.FromString(s);
@@ -738,6 +744,74 @@ HighScore::GetModifiers() const -> const std::string&
 	return m_Impl->sModifiers;
 }
 auto
+HighScore::IsInverse() const -> bool
+{
+	return m_Impl->bInverse;
+}
+auto
+HighScore::HasInverseModifier(std::string_view mods) -> bool
+{
+	auto iequals = [](std::string_view a, std::string_view b) -> bool {
+		if (a.size() != b.size()) {
+			return false;
+		}
+		for (size_t i = 0; i < a.size(); ++i) {
+			auto ca = static_cast<unsigned char>(a[i]);
+			auto cb = static_cast<unsigned char>(b[i]);
+			if (ca >= 'A' && ca <= 'Z') {
+				ca = static_cast<unsigned char>(ca + ('a' - 'A'));
+			}
+			if (cb >= 'A' && cb <= 'Z') {
+				cb = static_cast<unsigned char>(cb + ('a' - 'A'));
+			}
+			if (ca != cb) {
+				return false;
+			}
+		}
+		return true;
+	};
+	auto isSpace = [](char ch) -> bool {
+		return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
+			   ch == '\f' || ch == '\v';
+	};
+
+	bool enabled = false;
+	size_t pos = 0;
+	while (pos < mods.size()) {
+		size_t comma = mods.find(',', pos);
+		if (comma == std::string_view::npos) {
+			comma = mods.size();
+		}
+		const std::string_view clause = mods.substr(pos, comma - pos);
+		pos = comma + 1;
+
+		bool sawNo = false;
+		size_t wpos = 0;
+		while (wpos < clause.size()) {
+			while (wpos < clause.size() && isSpace(clause[wpos])) {
+				++wpos;
+			}
+			const size_t wstart = wpos;
+			while (wpos < clause.size() && !isSpace(clause[wpos])) {
+				++wpos;
+			}
+			if (wstart == wpos) {
+				break;
+			}
+			const std::string_view tok = clause.substr(wstart, wpos - wstart);
+			if (iequals(tok, "no")) {
+				sawNo = true;
+			} else if (iequals(tok, "inverse")) {
+				enabled = !sawNo;
+				sawNo = false;
+			} else {
+				sawNo = false;
+			}
+		}
+	}
+	return enabled;
+}
+auto
 HighScore::GetDateTime() const -> DateTime
 {
 	return m_Impl->dateTime;
@@ -1006,6 +1080,7 @@ void
 HighScore::SetModifiers(const std::string& s)
 {
 	m_Impl->sModifiers = s;
+	m_Impl->bInverse = HasInverseModifier(s);
 }
 void
 HighScore::SetDateTime(DateTime d)
@@ -1802,6 +1877,7 @@ class LunaHighScore : public Luna<HighScore>
 	DEFINE_METHOD(ConvertDpToWife, ConvertDpToWife())
 	DEFINE_METHOD(GetChordCohesion, GetChordCohesion())
 	DEFINE_METHOD(GetEtternaValid, GetEtternaValid())
+	DEFINE_METHOD(IsInverse, IsInverse())
 	DEFINE_METHOD(HasReplayData, HasReplayData())
 	DEFINE_METHOD(GetChartKey, GetChartKey())
 	DEFINE_METHOD(GetScoreKey, GetScoreKey())
@@ -1828,6 +1904,7 @@ class LunaHighScore : public Luna<HighScore>
 		ADD_METHOD(GetPlayedSeconds);
 		ADD_METHOD(IsFillInMarker);
 		ADD_METHOD(GetModifiers);
+		ADD_METHOD(IsInverse);
 		ADD_METHOD(GetTapNoteScore);
 		ADD_METHOD(GetTNSNormalized);
 		ADD_METHOD(GetHoldNoteScore);
