@@ -5,6 +5,7 @@
 #include "Etterna/Models/Misc/GameConstantsAndTypes.h"
 #include "Etterna/Models/Misc/Grade.h"
 #include "Etterna/Models/HighScore/Replay.h"
+#include <string_view>
 
 class XNode;
 struct RadarValues;
@@ -90,6 +91,8 @@ struct HighScore
 	 * @brief Get the modifiers used for this run.
 	 * @return the modifiers. */
 	[[nodiscard]] auto GetModifiers() const -> const std::string&;
+	[[nodiscard]] auto IsInverse() const -> bool;
+	[[nodiscard]] static auto HasInverseModifier(std::string_view mods) -> bool;
 	[[nodiscard]] auto GetDateTime() const -> DateTime;
 	[[nodiscard]] auto GetPlayerGuid() const -> const std::string&;
 	[[nodiscard]] auto GetMachineGuid() const -> const std::string&;
