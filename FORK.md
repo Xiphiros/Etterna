@@ -9,6 +9,24 @@ below. The changes are not offered to the upstream project.
 - Upstream is `https://github.com/etternagame/etterna`; its `master` is the latest release and its
   `develop` is unreleased work.
 
+## [0.8.1] - 2026-12-08 (based on Etterna 0.75.1)
+
+### Added
+
+- Six-key, seven-key, and eight-key charts compute per-play skill ratings on the Prism scale for both standard and `Inverse` plays, and expose non-blocking modifier-aware rating queries backed by a background worker thread and persistent song-cache tables.
+- `Inverse` plays count as valid scores evaluated under `Wife3 LN` at judge 4, retroactively validate previously saved `Inverse` plays on load, keep separate personal bests and top-two badges from standard plays, and expose a separate `+Inv` player rating track.
+- Repeated ruleset score evaluations use a bounded in-memory cache so browsing score lists avoids reopening saved input files on disk.
+
+### Changed
+
+- Seven-key chart ratings move from the earlier star-scaled rating model to the unified Prism MSD-equivalent scale with eight distinct axes (`Overall`, `Chordstream`, `Bracket`, `Jack`, `Tech`, `Delay`, `LN`, and `Stream`).
+- Song filtering, wheel search, and sorting reuse precomputed lowercase search keys, cached osu! overall-difficulty values, and wheel build signatures to avoid frame stalls while typing or toggling `Inverse`.
+
+### Fixed
+
+- Pressing a dropped or head-missed hold note again while its body crosses the receptor lights the hold note up without shrinking its broken head or granting extra hold score.
+- Starting a training chart temporarily strips note-changing and disqualifying player modifiers (transforms, turns, invert, and practice mode) across all modifier levels while preserving scroll speed, reverse, receptor size, and visual settings, and restores them when returning to song select or if starting the chart is refused.
+
 ## [0.8.0] - 2026-12-08 (based on Etterna 0.75.1)
 
 ### Added
